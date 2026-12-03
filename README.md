@@ -20,9 +20,8 @@
                                     │
                 ┌───────────────────▼──────────────────────────┐
                 │            LangGraph 问答图 (D5)              │
-                │  查询理解 → 混合检索 → 充分性守卫 → 带引用生成 → 引用校验 │
-                │                  │ 证据不足 → 拒答（零 LLM 调用）        │
-                │                  ▼ 校验不过 → 改写查询重检索（拒答不重试）│
+                │ 查询理解 → 混合检索 → 草稿生成 → 答案审核     │
+                │          审核结束后发布答案与引用           │
                 └───────────────────┬──────────────────────────┘
                                     │
        ┌────────────────────────────┼────────────────────────────┐
@@ -43,37 +42,23 @@
 
 **数据流**：语料生成器产研报 + 事实登记表 → 分块器切块（带章节路径元数据）
 → embedder 向量化 → pgvector 入库。问答时查询向量与关键词双路召回、
-min-max 归一后加权融合，生成阶段强制引用 chunk，引用校验不过则拒答。
-
-问答状态机图（节点名与 app/rag/graph.py 一致）：
+min-max 归一后加权融合。问答以本次检索证据生成草稿，审核完成后发布正文和引用。
 
 ```mermaid
 stateDiagram-v2
     [*] --> understand_query
     understand_query --> retrieve
-    retrieve --> check_sufficiency
-    check_sufficiency --> [*] : 证据不足（年份/指标不在证据中、空检索）：拒答，不生成
-    check_sufficiency --> generate : 证据充分
-    generate --> verify
-    verify --> [*] : 校验通过：带引用答案
-    verify --> rewrite_query : 校验不过且无拒答原因、retry 小于 2
-    rewrite_query --> retrieve
-    verify --> [*] : 校验不过且重试已达上限：拒答
+    understand_query --> aggregate
+    understand_query --> disclosure
+    retrieve --> generate : 有检索结果
+    retrieve --> review_answer : 无检索结果，返回缺证据
+    generate --> review_answer
+    review_answer --> [*] : 审核后发布
+    aggregate --> [*]
+    disclosure --> [*]
 ```
 
-重试环的设计：改写查询时只把 verdict 里的真实缺失证据词（数字/中文实词）
-拼回问题——状态词（如无对应引用）拼进去会污染下一轮检索。
-拒答是正常终态：宁可说没有依据，也不放行无引用或引用对不上的数字论断。
-
-**守卫的位置（D13 后续修正）**：充分性守卫是**独立节点**
-（`check_sufficiency`），插在 retrieve 与 generate 之间，命中即条件边直达 END；
-`route_after_verify` 也不再对"有拒答原因"的题重试。早期版把守卫写在 verify
-节点入口，而 generate 在 verify 之前——"生成前拒答"只是文档里的说法：
-实测错年份问题会 `retrieve → generate → verify 拒答 → rewrite → retrieve → …`
-烧掉 **3 次生成**（初次 + 2 次重试），"零 LLM 成本"并不成立。修正后同一问题的
-trace 是 `retrieve → check_sufficiency`，**generate 零次执行**。
-位置由 `tests/test_graph_integration.py::test_sufficiency_refusal_skips_generate`
-（"一调用就炸"的 LLM 探针）与 `::test_拒答路由不重试` 两条测试守死。
+小 Agent 审核草稿是否回应问题、所引原文能否支持其中的事实。发现问题时，生成器基于同一批证据修订一次。真实模式可用 `LLM_REVIEW_MODEL` 选择审核模型，留空使用 `LLM_MODEL`。SSE 在审核期间发送进度，结束时发布正文。 [ADR-16](docs/adr/0016-post-generation-answer-review.md)
 
 ## 2. 目录结构
 
@@ -87,10 +72,11 @@ app/
   rag/embeddings.py   Embedder 协议：本地 ONNX + 确定性 mock
   rag/store.py        pgvector：schema/写入/向量召回/关键词召回
   rag/retrieve.py     混合检索（向量+关键词 IDF 加权）
-  rag/graph.py        LangGraph 问答图：理解/检索/重写/生成/校验
+  rag/graph.py        LangGraph 问答图：理解、检索、生成与答案审核
   rag/llm.py          DeepSeek 客户端（tenacity 重试 + 进程级单例）
   rag/verify.py       引用校验：数字论断词面回溯（拒答机制）
-  rag/sufficiency.py  证据充分性守卫：问题年份/指标不在证据中 -> 检索后、生成前拒答（D13）
+  rag/answer_review.py  生成后审核、一次修订与发布
+  rag/sufficiency.py  历史充分性规则，用于评测对照
   rag/corpus.py       合成研报语料 + FactRegistry + 分级题面（易混干扰/同义改写/无答案题/污染探针）
   rag/ingest.py       入库流水线编排（CLI: python -m app.rag）
   api/main.py         FastAPI：/ask SSE 问答 + /ask/sync + /health
@@ -140,11 +126,16 @@ tests/                198 个测试：分块（含表格）/向量契约/语料�
 - **ADR-08 HNSW 索引算子类必须与查询运算符一一对应**：查询用 `<=>`（余弦距离），索引就必须是 vector_cosine_ops。曾经索引建成 vector_ip_ops——向量已 L2 归一化时两者数值等价，但 pgvector 的算子类与运算符是绑定关系，计划器直接用不上该索引，万行 chunks 全表扫描。D7 实测（150 行演示库，SET enable_seqscan=off 强制索引）：cosine 索引 → Index Scan，ip 索引 → Seq Scan。小表时规划器自己也会选 Seq Scan，这个 fix 的价值在数据量上来之后。
 - **ADR-09 引用校验是结构性的词面校验，不是语义相似**：金融场景幻觉零容忍，但"让 LLM 自己保证不编"不可靠。校验器抽取答案中每个含数字的论断，要求其数字与关键词**词面出现**在它引用的 chunk 文本里；任一论断无依据 -> 整篇降级为"资料不足"拒答。语义相似要再上一个模型，而词面校验对"编数字"这类最高危幻觉已足够（编的数字几乎不可能恰好出现在语料里），且确定、可单测、零依赖。
 - **ADR-13 评测分级：100% 是基准的属性，不是系统的能力（D13 重构）**：早期评测集与语料同源到没有难度——30 篇一篇一公司、问题里公司名与指标逐字出现，关键词检索（中文二元组 ILIKE 子查询）必然全中，recall@5=100% 是**结构性必然**；幻觉题又全部撞中 mock 触发词，拒答 100% 是规则假模型的产物（真实模式同题 0.1）。这种基准写进简历等于自曝其假。重构：①语料加**易混公司干扰报告**（同行业共享前缀、不同数字）与**同义改写题**（指标换成语料里没有的写法）；②新增**三类无答案题**（错年份/语料外指标/未来预测，全部不含触发词）与**跨公司污染探针**（问 A 不能答出 B 的数字）；③判据从"源文档命中"升级为**源文档 + 证据块双口径**；④检索加**实体锚定**（问题点到名的公司文档 ×2.0 加权，生产 RAG 的 entity-aware retrieval 标准做法，带消融位）；⑤新增**证据充分性守卫**（`app/rag/sufficiency.py`：问题年份/指标不在证据中 -> 拒答，确定性判据）——它关掉了真实模式拒答率 0.1 的缺口；⑥评测按 exact/paraphrase/refusal/contamination **分档报告 + 多种子均值**，exact 档诚实标注为**管线自检**（小语料 + 实体逐字出现，接近饱和是基准属性，不作为质量声明）。方法论：**基准太容易时要改基准，不是把数字改小**。
-- **ADR-14 守卫的位置：拒答必须发生在生成之前，而"写在 verify 里"不等于**（D13 后续修正）：ADR-13 的守卫初版写在 **verify 节点入口**，而 `generate` 在 `verify` 之前——于是"生成前拒答、零 LLM 成本"只是**文档里的说法**：实测错年份问题走的是 `retrieve → generate → verify 拒答 → rewrite_query → retrieve → generate → verify 拒答 → rewrite_query → retrieve → generate → verify 拒答`，**烧掉 3 次生成**（初次 + 2 次重试）。两个根因：①守卫的位置在生成之后；②`route_after_verify` 只看 `status == "done"`，不区分拒答原因，所以"改写查询也救不回来"的题被老老实实重试到底。修正：守卫独立成 `check_sufficiency` 节点插在 `retrieve` 与 `generate` 之间，命中即条件边直达 END；`route_after_verify` 增加"有拒答原因则不重试"。修正后同一问题的 trace 只剩 `retrieve → check_sufficiency`，**generate 零次执行、LLM 零次调用**。**通用的教训：判据写在哪一层，决定了它省不省钱——"我先拒答"必须验证到"生成确实没跑"这一层，而不是看状态字段对不对。** 由两条测试守死：`test_sufficiency_refusal_skips_generate`（把 LLM 换成"一调用就炸"的探针，守卫一旦挪回生成之后立刻红）与 `test_拒答路由不重试`（纯函数级锁死"拒答 = 终态"语义）。
+- **历史 ADR-14 守卫的位置：拒答必须发生在生成之前，而"写在 verify 里"不等于**（D13 后续修正）：ADR-13 的守卫初版写在 **verify 节点入口**，而 `generate` 在 `verify` 之前——于是"生成前拒答、零 LLM 成本"只是**文档里的说法**：实测错年份问题走的是 `retrieve → generate → verify 拒答 → rewrite_query → retrieve → generate → verify 拒答 → rewrite_query → retrieve → generate → verify 拒答`，**烧掉 3 次生成**（初次 + 2 次重试）。两个根因：①守卫的位置在生成之后；②`route_after_verify` 只看 `status == "done"`，不区分拒答原因，所以"改写查询也救不回来"的题被老老实实重试到底。修正：守卫独立成 `check_sufficiency` 节点插在 `retrieve` 与 `generate` 之间，命中即条件边直达 END；`route_after_verify` 增加"有拒答原因则不重试"。修正后同一问题的 trace 只剩 `retrieve → check_sufficiency`，**generate 零次执行、LLM 零次调用**。**通用的教训：判据写在哪一层，决定了它省不省钱——"我先拒答"必须验证到"生成确实没跑"这一层，而不是看状态字段对不对。** 由两条测试守死：`test_sufficiency_refusal_skips_generate`（把 LLM 换成"一调用就炸"的探针，守卫一旦挪回生成之后立刻红）与 `test_拒答路由不重试`（纯函数级锁死"拒答 = 终态"语义）。
   重建/挂掉不影响另一侧。两个项目的代码也零共享——差异化是刻意的，
   不是懒。
 
-## 4. 评测结果（D13 分级，可复现）
+- [ADR-15 多格式财务文档入库与充分性守卫](docs/adr/0015-financial-document-evidence.md)
+- [多格式财务文档导入、核验和评测操作](docs/document-ingestion.md)
+
+## 4. 历史评测结果（D13 链路）
+
+下列数据来自引入生成后审核之前的版本。新版审核能力需要用独立真实样本重新评测。
 
 跑法（每次 run 落库 eval.runs，metrics JSONB 可下钻；多种子用逗号分隔）：
     pwsh:     $env:EMBEDDING_MODE="mock"; python -m app.eval.runner

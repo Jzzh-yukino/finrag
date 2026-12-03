@@ -17,6 +17,20 @@ export const API_BASE: string = import.meta.env.VITE_API_BASE ?? ''
  *  生产由 VITE_API_KEY 注入，绝不把真实 key 写进仓库。 */
 const API_KEY: string = import.meta.env.VITE_API_KEY ?? 'dev-key-001'
 
+export async function downloadOriginal(documentId: string, filename: string) {
+  if (!/^[a-f0-9]{64}$/.test(documentId)) throw new Error('无效的原件标识')
+  const response = await fetch(API_BASE + '/documents/' + documentId + '/original', {
+    headers: { 'X-API-Key': API_KEY },
+  })
+  if (!response.ok) throw new Error('下载失败，请稍后重试')
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename.split('/').at(-1) || '原件'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export async function* askStream(
   question: string,
   sessionId: string,

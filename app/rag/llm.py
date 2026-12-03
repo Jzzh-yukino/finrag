@@ -11,6 +11,7 @@ mock 的生成策略：从检索到的 chunk 里抽取含数字的句子拼答�
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from functools import lru_cache
@@ -48,6 +49,8 @@ class MockLLM:
 
     def generate(self, prompt: str, **kwargs: Any) -> str:
         self.calls += 1
+        if kwargs.get("review"):
+            return _mock_review(prompt)
         question = _extract_field(prompt, "问题")
         evidence = _extract_evidence(prompt)
         if any(t in question for t in _HALLUCINATION_TRIGGERS):
@@ -137,20 +140,50 @@ class OpenAILLM:
         self._model = settings.llm_model
         self.calls = 0
 
+    def generate(self, prompt: str, **kwargs: Any) -> str:
+        if kwargs.get("single_attempt"):
+            return self._complete(prompt, **kwargs)
+        return self._retry_generate(prompt, **kwargs)
+
     @retry(
         retry=retry_if_exception(_is_retryable),
         stop=stop_after_attempt(LLM_MAX_ATTEMPTS),
         wait=wait_exponential(multiplier=1, min=1, max=8),
         reraise=True,
     )
-    def generate(self, prompt: str, **kwargs: Any) -> str:
+    def _retry_generate(self, prompt: str, **kwargs: Any) -> str:
+        return self._complete(prompt, **kwargs)
+
+    def _complete(self, prompt: str, **kwargs: Any) -> str:
         self.calls += 1
         resp = self._client.chat.completions.create(
-            model=self._model,
+            model=kwargs.get("model") or self._model,
             messages=[{"role": "user", "content": prompt}],
             temperature=kwargs.get("temperature", 0.1),
+            timeout=kwargs.get("timeout", LLM_TIMEOUT_S),
         )
         return resp.choices[0].message.content or ""
+
+
+def _mock_review(prompt: str) -> str:
+    """Predictable review responses for offline pipeline tests."""
+    from app.rag.metric_lexicon import unsupported_terms_in
+
+    payload = json.loads(prompt.split("\n", 1)[1])
+    question = payload["question"]
+    evidence = " ".join(c["text"] for c in payload["evidence"])
+    terms = [*re.findall(r"(?:19|20)\d{2}", question), *unsupported_terms_in(question)]
+    coverage = "complete" if all(term in evidence for term in terms) else "none"
+    valid = {c["citation_id"] for c in payload["evidence"]}
+    checks = []
+    for item in payload["statements"]:
+        citations = re.findall(r"\[(c\d+)\]", item["text"])
+        found = [cid for cid in citations if cid in valid]
+        decision = "supported" if found and citations == found else "missing"
+        if item["text"] == "根据检索到的研报内容。":
+            decision = "non_claim"
+        checks.append({"id": item["id"], "decision": decision, "citations": found, "reason": ""})
+    return json.dumps({"coverage": coverage, "checks": checks})
 
 
 def _extract_field(prompt: str, field: str) -> str:

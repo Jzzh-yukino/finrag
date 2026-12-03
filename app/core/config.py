@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com"
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
+    llm_review_model: str = ""
 
     # ---- Redis / API 安全（FR-8）----
     redis_url: str = "redis://localhost:6379/0"

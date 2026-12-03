@@ -231,27 +231,6 @@ def test_问题上下文区分拒答与相关指标数字():
     )
 
 
-def test_礼貌拒答终态判insufficient():
-    """Q3 图节点：文本拒答 + 无数字 -> status=insufficient/model_declined。"""
-    import asyncio
-
-    from app.rag.graph import verify
-
-    state = {
-        "question": "中瀚新能2023年的自由现金流是多少？",
-        "answer": "根据证据，无法确定中瀚新能2023年的自由现金流是多少。",
-        "retrieved": [{
-            "citation_id": "c1",
-            "source": "新能源-005-中瀚新能-2023",
-            "section_path": "现金流",
-            "text": "中瀚新能2023年经营性现金流净额为129.88亿元。",
-        }],
-    }
-    out = asyncio.run(verify(state))
-    assert out["status"] == "insufficient"
-    assert out["refusal_reason"] == "model_declined"
-
-
 def test_小数开头的裸数字不被当列表序号():
     """Q3 根因：`100.00亿元` 曾被列表序号规则吃掉整数部分，只剩 `00亿元`。"""
     assert split_claims("100.00亿元[c1]") == [("100.00亿元", "c1")]

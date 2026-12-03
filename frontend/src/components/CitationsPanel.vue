@@ -1,13 +1,38 @@
 <script setup lang="ts">
 // 引用面板：每个论断的出处（来源报告 / 章节路径 / 相关度 / 原文片段）。
 // 相关度用横向占比条可视化——0.83 这种数字不如一根条直观。
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import Badge from './base/Badge.vue'
-import type { Citation } from '@/types/events'
+import type { Citation, SourceLocation } from '@/types/events'
+import { downloadOriginal } from '@/services/api'
 
 const props = defineProps<{ citations: Citation[] }>()
 // 最高分作为 100% 基准：面板内相对可比，不和外部比绝对
 const maxScore = computed(() => Math.max(...props.citations.map((c) => c.score), 0.0001))
+const downloadError = ref('')
+
+function position(loc: SourceLocation) {
+  const parts = []
+  if (loc.page) parts.push('第 ' + loc.page + ' 页')
+  if (loc.sheet) parts.push(loc.sheet + (loc.cell ? '!' + loc.cell : ''))
+  if (loc.table) parts.push('第 ' + loc.table + ' 张表')
+  if (loc.row && loc.column) parts.push('第 ' + loc.row + ' 行、第 ' + loc.column + ' 列')
+  if (loc.paragraph) parts.push('段落 ' + loc.paragraph)
+  if (loc.image) parts.push('图 ' + loc.image)
+  if (!parts.length && loc.block) parts.push('文档区块 ' + loc.block)
+  if (loc.bbox) parts.push('区域 ' + loc.bbox.join(', '))
+  return parts.join(' · ')
+}
+
+async function download(citation: Citation) {
+  if (!citation.document_id) return
+  downloadError.value = ''
+  try {
+    await downloadOriginal(citation.document_id, citation.source)
+  } catch {
+    downloadError.value = '未能下载原件，请稍后重试。'
+  }
+}
 </script>
 
 <template>
@@ -28,7 +53,17 @@ const maxScore = computed(() => Math.max(...props.citations.map((c) => c.score),
         </span>
       </div>
       <blockquote class="text">{{ c.text }}</blockquote>
+      <div v-if="c.location" class="location">
+        <div>{{ position(c.location) }}</div>
+        <div v-if="c.location.headers?.length">
+          表头与口径出处 {{ [...new Set(c.location.headers.map(position).filter(Boolean))].join(' / ') }}
+        </div>
+        <button v-if="c.document_id" type="button" class="btn btn-ghost btn-sm" @click="download(c)">
+          下载原件
+        </button>
+      </div>
     </div>
+    <p v-if="downloadError" role="alert">{{ downloadError }}</p>
   </div>
 </template>
 
@@ -64,4 +99,5 @@ const maxScore = computed(() => Math.max(...props.citations.map((c) => c.score),
   border-left: 2px solid var(--line-strong); padding-left: 12px;
   font-family: var(--serif);
 }
+.location { margin: 8px 0 0 28px; color: var(--ink-dim); font-size: 12px; line-height: 1.6; }
 </style>

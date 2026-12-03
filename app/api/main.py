@@ -3,7 +3,6 @@
 SSE 事件契约（扁平 dict，无 data 包装——与 DataCrew 保持一致）：
     {"event": "node",    "node": "retrieve", "latency_ms": 12.3, "detail": {...}}
     {"event": "status",  "status": "done", "retry_count": 1}
-    {"event": "answer",  "answer": "..."}                      # 生成节点的流式中继
     {"event": "answer",  "answer": "...", "citations": [...], "total_ms": 90.2}  # 终态（带全字段）
     {"event": "refuse",  "reason": "...", "verdicts": [...]}     # 证据不足拒答（终态）
     {"event": "error",   "detail": "..."}
@@ -20,10 +19,11 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
@@ -81,6 +81,7 @@ app.add_middleware(
 class AskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=500)
     session_id: str = "default"
+    document_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 async def require_api_key(
@@ -113,13 +114,29 @@ async def health() -> dict:
     return {"status": "ok", "service": "finrag"}
 
 
+@app.get("/documents/{document_id}/original")
+async def download_original(document_id: str, _key: str = Depends(require_api_key)) -> Response:
+    from app.rag.documents.catalog import original_document
+
+    original = await original_document(document_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="找不到该版本原件")
+    filename = quote(original["filename"].rsplit("/", 1)[-1], safe="")
+    return Response(
+        content=original["original"], media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+                 "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    )
+
+
 @app.post("/ask/sync")
 async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dict:
     """同步问答：跑完整状态机，返回终态（评测脚本用这个）。"""
     started = time.perf_counter()
     trace = start_trace(req.question, req.session_id)
     try:
-        final = await ask(req.question, session_id=req.session_id)
+        extras = {"document_id": req.document_id} if req.document_id else {}
+        final = await ask(req.question, session_id=req.session_id, **extras)
     except Exception:
         # 错误详情只进日志，不出接口（FR-8）：异常原文可能带 DSN / 路径 / key
         log.exception("api.ask_sync_failed")
@@ -148,6 +165,7 @@ async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dic
         "answer": final.get("answer", ""),
         "status": final.get("status", "failed"),
         "refusal_reason": final.get("refusal_reason", ""),
+        "evidence_gap": final.get("evidence_gap", ""),
         "citations": _citations(final),
         "verdicts": final.get("verdicts") or [],
         "retry_count": final.get("retry_count", 0),
@@ -168,7 +186,7 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
         try:
             graph = get_rag_graph()
             # stream_mode=["updates","values"]：一次跑完同时拿两种数据——
-            #   updates：每节点增量（node/status/answer 事件从这里推）
+            #   updates：每节点增量，用于 node/status 进度事件
             #   values ：每节点后的全量快照（最后一个就是终态，citations 要全量）
             # 曾经 astream(updates) 之后又 await ask() 重跑一遍完整图：
             # 一次 SSE 请求触发两轮 LLM 调用（成本翻倍、延迟翻倍）。
@@ -179,8 +197,8 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                 async for mode, chunk in graph.astream(
                     {
                         "question": req.question,
+                        "document_id": req.document_id,
                         "session_id": req.session_id,
-                        "original_question": req.question,
                         "status": "running",
                         "retry_count": 0,
                     },
@@ -205,8 +223,6 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                                 "status": delta["status"],
                                 "retry_count": delta.get("retry_count", 0),
                             })
-                        if "answer" in delta:
-                            yield _sse({"event": "answer", "answer": delta["answer"]})
             total_ms = round((time.perf_counter() - started) * 1000, 1)
             end_trace(
                 trace,
@@ -230,10 +246,13 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                     # reason 保持前端既有契约（拒答横幅直接展示）；
                     # 有确定性归因时给出具体原因（D13 充分性守卫的三档），
                     # 前端零改动——只是文案从"一律证据不足"变成可解释的拒答
-                    "reason": _refusal_text(final.get("refusal_reason", "")),
+                    "reason": final.get("evidence_gap") or _refusal_text(
+                        final.get("refusal_reason", "")
+                    ),
                     "refusal_reason": final.get("refusal_reason", ""),
                     "verdicts": final.get("verdicts") or [],
                     "answer": final.get("answer", ""),
+                    "citations": _citations(final),
                     "total_ms": total_ms,
                 })
         except TimeoutError:
@@ -258,13 +277,14 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
-# 拒答归因码 -> 用户可读文案（与 app/rag/sufficiency.py、graph.py 的
-# refusal_reason 一一对应）。没有归因码时回退通用话术——契约不变。
+# 拒答归因码对应的用户可读文案。
 _REFUSAL_TEXTS = {
     "retrieval_empty": "未检索到与问题相关的研报内容",
     "year_not_in_evidence": "问题所问年份在知识库中没有数据",
     "metric_not_in_evidence": "知识库不覆盖该指标，无法回答",
     "future_not_in_evidence": "问题涉及未来/预测数据，知识库只有历史数据",
+    "answer_review_unavailable": "答案校验未完成，请稍后重试。",
+    "answer_review_insufficient": "现有证据无法核实所问结论。",
 }
 
 
@@ -280,6 +300,7 @@ def _citations(final: dict) -> list[dict]:
             "section_path": c.get("section_path", ""),
             "text": c["text"],
             "score": round(c["score"], 4),
+            **{key: c[key] for key in ("document_id", "location", "original_url") if key in c},
         }
         for c in (final.get("retrieved") or [])
     ]

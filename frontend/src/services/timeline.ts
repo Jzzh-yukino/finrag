@@ -9,6 +9,7 @@ export const NODE_LABELS: Record<string, string> = {
   generate: '带引用生成',
   verify: '引用校验',
   rewrite_query: '查询改写',
+  review_answer: '答案审核',
 }
 
 export const NODE_TONES: Record<string, string> = {
@@ -17,6 +18,7 @@ export const NODE_TONES: Record<string, string> = {
   generate: 'violet',
   verify: 'gold',
   rewrite_query: 'warn',
+  review_answer: 'gold',
 }
 
 export interface TimelineRow {

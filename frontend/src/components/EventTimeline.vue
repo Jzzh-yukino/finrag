@@ -1,6 +1,5 @@
 <script setup lang="ts">
 // 执行时间线：问答图的节点耗时与补偿检索次数一目了然。
-// retrieve/generate 出现多次 = 引用校验不过后的补偿检索环（有上限 2 次）。
 // 展示规则在 services/timeline.ts（纯函数，有单测），组件只渲染。
 import { computed } from 'vue'
 import { buildTimelineRows, formatLatency, totalLatency } from '@/services/timeline'
@@ -23,7 +22,7 @@ const total = computed(() => totalLatency(rows.value))
         <div class="tl-body">
           <div class="tl-line">
             <span class="tl-label">{{ row.label }}</span>
-            <span v-if="row.attempt > 1" class="tl-retry" title="补偿检索：引用校验未通过，改写查询后重跑">×{{ row.attempt }}</span>
+            <span v-if="row.attempt > 1" class="tl-retry" title="节点执行次数">×{{ row.attempt }}</span>
             <span class="tl-node mono">{{ row.node }}</span>
             <span class="tl-latency mono">{{ formatLatency(row.latency_ms) }}</span>
           </div>

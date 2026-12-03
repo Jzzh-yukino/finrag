@@ -1,0 +1,63 @@
+[
+  {
+    "id": "consolidated-revenue",
+    "format": "text_pdf",
+    "question": "贵州茅台2025年合并营业收入是多少？",
+    "answerable": true,
+    "document_id": "474905deeaf0f875fc0a1b097a626c0c7852c427faadc5d7fc7816cbf45ea288",
+    "answer_parts": ["168838102514.79元"],
+    "citations": [{"location": {"page": 61}}]
+  },
+  {
+    "id": "consolidated-total-revenue",
+    "format": "text_pdf",
+    "question": "贵州茅台2025年合并营业总收入是多少？",
+    "answerable": true,
+    "document_id": "474905deeaf0f875fc0a1b097a626c0c7852c427faadc5d7fc7816cbf45ea288",
+    "answer_parts": ["172054171890.91元"],
+    "citations": [{"location": {"page": 61}}]
+  },
+  {
+    "id": "negative-financial-expense",
+    "format": "text_pdf",
+    "question": "贵州茅台2024年合并财务费用是多少？",
+    "answerable": true,
+    "document_id": "474905deeaf0f875fc0a1b097a626c0c7852c427faadc5d7fc7816cbf45ea288",
+    "answer_parts": ["-1470219863.34元"],
+    "citations": [{"location": {"page": 61}}]
+  },
+  {
+    "id": "continued-operating-profit",
+    "format": "text_pdf",
+    "question": "贵州茅台2025年合并营业利润是多少？",
+    "answerable": true,
+    "document_id": "474905deeaf0f875fc0a1b097a626c0c7852c427faadc5d7fc7816cbf45ea288",
+    "answer_parts": ["114808950164.24元"],
+    "citations": [{"location": {"page": 62, "headers": [{"page": 61}]}}]
+  },
+  {
+    "id": "continued-total-profit",
+    "format": "text_pdf",
+    "question": "贵州茅台2025年合并利润总额是多少？",
+    "answerable": true,
+    "document_id": "474905deeaf0f875fc0a1b097a626c0c7852c427faadc5d7fc7816cbf45ea288",
+    "answer_parts": ["114755261605.08元"],
+    "citations": [{"location": {"page": 62, "headers": [{"page": 61}]}}]
+  },
+  {
+    "id": "parent-only-revenue",
+    "format": "text_pdf",
+    "question": "贵州茅台2025年母公司营业收入是多少？",
+    "answerable": true,
+    "document_id": "474905deeaf0f875fc0a1b097a626c0c7852c427faadc5d7fc7816cbf45ea288",
+    "answer_parts": ["98318530088.73元"],
+    "citations": [{"location": {"page": 63}}]
+  },
+  {
+    "id": "unsupported-year",
+    "format": "text_pdf",
+    "question": "贵州茅台2030年合并营业收入是多少？",
+    "answerable": false,
+    "document_id": "474905deeaf0f875fc0a1b097a626c0c7852c427faadc5d7fc7816cbf45ea288"
+  }
+]

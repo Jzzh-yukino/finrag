@@ -1,15 +1,8 @@
 // 一次问答轮次的状态机（纯函数，可单测）。
 // 与 datacrew 的 reducer 同构，差异只有事件集合。
 //
-// ⚠️ answer 帧语义（2024 重构修复的真实 bug）：
-// 后端 generate 节点一次性产出**全量答案**（graph.py：单次 LLM 调用、整体返回），
-// 因此 API 发出的每种 answer 帧都是完整快照，不是 token 增量——
-//   1. 中继帧：每次 generate 执行后发一份全量答案（无 citations 字段）；
-//   2. 终态帧：流程结束后再发一份全量答案 + citations + total_ms；
-//   3. 校验不过重试时，generate 会再跑，于是有 A1、A2 等多份快照。
-// 旧版按"增量拼接"处理，结果 happy path 答案显示两遍、重试时三遍——
-// 这是线上实际看到过满屏重复文案的根因。正确语义：**整体替换，以最新快照为准**。
-// tests/reducer.test.ts 用真实帧序锁死这条行为。
+// 当前后端只在审核结束后发正文。answer 事件是完整快照，整体替换。
+// 对接旧版后端时，中继事件也按快照处理。
 import type { RagEvent, Citation, Verdict, NodeEvent, StatusEvent, AnswerDeltaEvent, RefuseEvent, ErrorEvent } from '@/types/events'
 
 export type Phase = 'idle' | 'running' | 'streaming' | 'done' | 'refused' | 'error' | 'cancelled'
@@ -101,6 +94,7 @@ function applyEvent(state: AskState, ev: RagEvent): AskState {
         refusalReason: e.reason,
         verdicts: e.verdicts ?? [],
         streamed: e.answer ?? state.streamed,
+        citations: e.citations ?? state.citations,
         totalMs: e.total_ms ?? state.totalMs,
       }
     }

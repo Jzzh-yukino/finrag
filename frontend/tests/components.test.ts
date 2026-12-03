@@ -54,9 +54,9 @@ describe('AnswerCard', () => {
     expect(w.text()).toContain('生成中')
   })
 
-  it('补偿检索次数 >0 时展示', () => {
-    const w = mount(AnswerCard, { props: { ...base, retryCount: 2 } })
-    expect(w.text()).toContain('补偿检索 2 次')
+  it('展示答案修订次数', () => {
+    const w = mount(AnswerCard, { props: { ...base, retryCount: 1 } })
+    expect(w.text()).toContain('答案修订 1 次')
   })
 })
 
@@ -84,6 +84,22 @@ describe('CitationsPanel', () => {
 
   it('空引用不渲染面板', () => {
     expect(mount(CitationsPanel, { props: { citations: [] } }).find('.citations').exists()).toBe(false)
+  })
+
+  it('显示跨页财务引用的数值页、表头页和原件入口', () => {
+    const financialCite = {
+      ...cite,
+      document_id: 'a'.repeat(64),
+      original_url: '/documents/' + 'a'.repeat(64) + '/original',
+      location: {
+        kind: 'pdf', page: 39, bbox: [4, 5, 28, 39],
+        headers: [{ kind: 'pdf', page: 38, bbox: [1, 2, 25, 34] }],
+      },
+    }
+    const wrapper = mount(CitationsPanel, { props: { citations: [financialCite] } })
+    expect(wrapper.text()).toContain('第 39 页')
+    expect(wrapper.text()).toContain('第 38 页')
+    expect(wrapper.find('button').text()).toBe('下载原件')
   })
 
   it('渲染序号/来源/章节/分数与占比条', () => {

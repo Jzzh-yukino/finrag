@@ -1,0 +1,16 @@
+[
+  {"id":"revenue","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并营业收入是多少？","answer_parts":["2082141811千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"restated-revenue","format":"scan_pdf","answerable":true,"question":"中国建筑2024年合并营业收入是多少？","answer_parts":["2187334286千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"cost-of-sales","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并营业成本是多少？","answer_parts":["1876058765千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"selling-expenses","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并销售费用是多少？","answer_parts":["9038614千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"administrative-expenses","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并管理费用是多少？","answer_parts":["33873816千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"research-expenses","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并研发费用是多少？","answer_parts":["44009417千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"financing-expenses","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并财务费用是多少？","answer_parts":["17641773千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"operating-profit","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并营业利润是多少？","answer_parts":["68948834千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"net-profit","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并净利润是多少？","answer_parts":["53557640千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":1}}]},
+  {"id":"negative-comprehensive-income","format":"scan_pdf","answerable":true,"question":"中国建筑2024年合并其他综合收益的税后净额是多少？","answer_parts":["-1293201千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":2}}]},
+  {"id":"comprehensive-income","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并综合收益总额是多少？","answer_parts":["54583222千元"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":2}}]},
+  {"id":"earnings-per-share","format":"scan_pdf","answerable":true,"question":"中国建筑2025年合并基本每股收益是多少？","answer_parts":["0.94元/股"],"citations":[{"source":"CSCEC-2025-pp149-150.pdf","location":{"page":2}}]},
+  {"id":"unsupported-year","format":"scan_pdf","answerable":false,"question":"中国建筑2030年合并营业收入是多少？"},
+  {"id":"no-parent-only-statement","format":"scan_pdf","answerable":false,"question":"中国建筑2025年母公司营业收入是多少？"}
+]

@@ -153,6 +153,9 @@ async def init_store(dsn: str | None = None) -> asyncpg.Pool:
         # 用字面替换而不是 .format()：SQL 里有 JSONB 默认值的花括号，
         # format 会把它们当占位符直接炸（IndexError）
         await conn.execute(SCHEMA_SQL.replace("{dim}", str(settings.embedding_dim)))
+        from app.rag.documents.catalog import SCHEMA_SQL as DISCLOSURE_SCHEMA_SQL
+
+        await conn.execute(DISCLOSURE_SCHEMA_SQL)
         # 旧库升级：RW-1 给 rag.facts 增加 chunk_index（CREATE IF NOT EXISTS 不改旧表）
         await conn.execute(
             "ALTER TABLE rag.facts ADD COLUMN IF NOT EXISTS"

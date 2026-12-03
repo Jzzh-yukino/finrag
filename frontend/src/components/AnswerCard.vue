@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 答案纸面：流式生成时显示打字光标 + "生成中"，终态显示耗时/引用数/补偿检索次数。
+// 答案纸面：终态显示耗时、引用数和答案修订次数。
 // 复制按钮：答案可一键复制（金融场景要粘进报告里），剪贴板不可用时静默降级。
 // 注意：streamed 是最新一份全量快照（reducer 的快照语义，见 services/reducer.ts 注释）——
 // 流式中继帧到达即整体刷新，不是字符串拼接。
@@ -19,7 +19,7 @@ const meta = computed(() => {
   const items: string[] = []
   if (props.totalMs != null) items.push(props.totalMs + ' ms')
   if (props.citationCount > 0) items.push('引用 × ' + props.citationCount)
-  if (props.retryCount > 0) items.push('补偿检索 ' + props.retryCount + ' 次')
+  if (props.retryCount > 0) items.push('答案修订 ' + props.retryCount + ' 次')
   return items
 })
 

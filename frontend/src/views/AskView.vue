@@ -2,7 +2,7 @@
 // 问答主页面：接线层（判断逻辑在 reducer/api/解析器中，均有单测覆盖）。
 // 重构点：
 //   1. 答案抽出 AnswerCard（流式光标/耗时/复制按钮）；
-//   2. 执行轨迹 EventTimeline 上屏（节点耗时 + 补偿检索 ×N，之前只存不显）；
+//   2. 执行轨迹 EventTimeline 显示各节点耗时；
 //   3. 健康门控与报头灯共用 useHealth 单例，附"立即重试"。
 import { computed, onUnmounted, ref } from 'vue'
 import AskForm from '@/components/AskForm.vue'
@@ -33,7 +33,12 @@ const PHASE_LABEL: Record<string, string> = {
   error: '失败',
   cancelled: '已取消',
 }
-const phaseLabel = computed(() => PHASE_LABEL[state.value.phase] ?? state.value.phase)
+const reviewIncomplete = computed(() => state.value.refusalReason.startsWith('答案校验未完成'))
+const phaseLabel = computed(() => {
+  if (running.value && state.value.timeline.at(-1)?.node === 'generate') return '正在核对原文'
+  if (state.value.phase === 'refused' && reviewIncomplete.value) return '校验未完成'
+  return PHASE_LABEL[state.value.phase] ?? state.value.phase
+})
 </script>
 
 <template>
@@ -80,11 +85,9 @@ const phaseLabel = computed(() => PHASE_LABEL[state.value.phase] ?? state.value.
       </div>
 
       <div v-if="state.phase === 'refused'" class="refuse-banner rise">
-        <div class="stamp">拒答</div>
+        <div class="stamp">{{ reviewIncomplete ? '未完成' : '证据不足' }}</div>
         <div class="refuse-body">
-          <b>证据不足或引用校验未通过，本系统选择不猜。</b>
-          <p v-if="state.refusalReason">{{ state.refusalReason }}</p>
-          <span class="muted">——零幻觉原则：没有引用支撑的论断，宁可拒答。</span>
+          <b>{{ state.refusalReason || '现有证据无法核实所问结论。' }}</b>
         </div>
       </div>
 
@@ -111,12 +114,12 @@ const phaseLabel = computed(() => PHASE_LABEL[state.value.phase] ?? state.value.
         <div class="path ok">
           <div class="path-tag">有据可答</div>
           <p>"宁德润能的毛利率是多少？"</p>
-          <span class="path-flow">混合检索（向量 + IDF 关键词）→ 引用校验 → 带引用生成</span>
+          <span class="path-flow">混合检索 → 带引用生成 → 审核后发布</span>
         </div>
         <div class="path err">
           <div class="path-tag">零幻觉原则</div>
           <p>证据不足时选择拒答</p>
-          <span class="path-flow">引用校验不通过的论断，系统明说"证据不足"而非硬答（当前 mock 演示环境只走作答路径，真实模式/缺证据时触发拒答）</span>
+          <span class="path-flow">证据只支持部分答案时，显示已核实内容和出处。</span>
         </div>
       </div>
     </div>

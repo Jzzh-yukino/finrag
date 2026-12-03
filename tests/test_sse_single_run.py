@@ -80,6 +80,7 @@ def test_sse_does_not_run_graph_twice():
     assert [e for e in events if e.get("event") in ("answer", "refuse")], events
     # 事件流里有全量引用字段（values 模式的产物）
     terminal = [e for e in events if e.get("event") in ("answer", "refuse")][-1]
+    assert [e for e in events if e.get("event") in ("answer", "refuse")] == [terminal]
     if terminal["event"] == "answer":
         assert "citations" in terminal
 
@@ -90,6 +91,7 @@ def test_sse_整体超时返回错误终态(monkeypatch):
 
     class SlowGraph:
         async def astream(self, *_args, **_kwargs):
+            yield ("updates", {"generate": {"answer": "未经核验的草稿"}})
             await asyncio.sleep(5)
             yield ("values", {})
 
@@ -108,3 +110,108 @@ def test_sse_整体超时返回错误终态(monkeypatch):
     errors = [e for e in events if e.get("event") == "error"]
     assert errors, events
     assert "超时" in errors[0].get("detail", "")
+    assert not [event for event in events if "answer" in event], events
+
+
+def test_answer_review_revises_unsupported_explanation_before_publish(monkeypatch):
+    fact = _reset_and_seed()[0].facts[0]
+    from app.api.main import app
+    from app.rag.llm import get_llm
+
+    calls = []
+
+    def model(prompt, **kwargs):
+        if kwargs.get("review"):
+            calls.append("review")
+            data = json.loads(prompt.split("\n", 1)[1])
+            supported = "涨价" not in data["statements"][0]["text"]
+            return json.dumps({
+                "coverage": "complete" if supported else "none",
+                "checks": [{
+                    "id": 1, "decision": "supported" if supported else "missing",
+                    "citations": ["c1"], "reason": "原文没有给出归因",
+                }],
+            }, ensure_ascii=False)
+        if "原文没有给出归因" in prompt:
+            calls.append("revise")
+            return f"{fact.answer}[c1]"
+        calls.append("generate")
+        return "报告认为涨价是收入下降的主要原因。[c1]"
+
+    monkeypatch.setattr(get_llm(), "generate", model)
+    with TestClient(app) as client:
+        request = {"question": fact.question}
+        headers = {"X-API-Key": "dev-key-001"}
+        sync = client.post("/ask/sync", json=request, headers=headers).json()
+        stream = client.post("/ask", json=request, headers=headers)
+    assert sync["status"] == "done", sync
+    assert sync["answer"] == f"{fact.answer}[c1]"
+    assert calls == ["generate", "review", "revise", "review"] * 2
+    events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+    assert "涨价" not in stream.text
+    assert events[-1]["answer"] == sync["answer"]
+    assert events[-1]["citations"] == sync["citations"]
+    for result in (sync["trace"], events):
+        nodes = [entry.get("node") for entry in result]
+        assert nodes.count("retrieve") == 1
+        assert not {"check_sufficiency", "rewrite_query"}.intersection(nodes)
+
+
+def test_answer_review_preserves_supported_part_if_revision_loses_it(monkeypatch):
+    fact = _reset_and_seed()[0].facts[0]
+    from app.api.main import app
+    from app.rag.llm import get_llm
+
+    def model(prompt, **kwargs):
+        if kwargs.get("review"):
+            data = json.loads(prompt.split("\n", 1)[1])
+            checks = []
+            for item in data["statements"]:
+                supported = fact.answer in item["text"]
+                checks.append({
+                    "id": item["id"], "decision": "supported" if supported else "missing",
+                    "citations": ["c1"], "reason": "原因暂无依据",
+                })
+            return json.dumps({"coverage": "partial" if len(checks) == 2 else "none",
+                               "checks": checks}, ensure_ascii=False)
+        if "原因暂无依据" in prompt:
+            return "报告认为涨价造成利润下滑。[c1]"
+        return f"{fact.answer}[c1]。报告认为降价造成利润下滑。[c1]"
+
+    monkeypatch.setattr(get_llm(), "generate", model)
+    with TestClient(app) as client:
+        reply = client.post(
+            "/ask/sync", json={"question": fact.question + "为什么？"},
+            headers={"X-API-Key": "dev-key-001"},
+        ).json()
+
+    assert reply["status"] == "insufficient", reply
+    assert fact.answer in reply["answer"]
+    assert "利润下滑" not in reply["answer"]
+    assert [c["citation_id"] for c in reply["citations"]] == ["c1"]
+    assert reply["retry_count"] == 1
+
+
+def test_reviewer_timeout_returns_unavailable_without_a_draft(monkeypatch):
+    fact = _reset_and_seed()[0].facts[0]
+    from app.api.main import app
+    from app.rag.llm import get_llm
+
+    def model(_prompt, **kwargs):
+        if kwargs.get("review"):
+            raise TimeoutError
+        return f"未审核草稿 {fact.answer}[c1]"
+
+    monkeypatch.setattr(get_llm(), "generate", model)
+    with TestClient(app) as client:
+        request = {"question": fact.question}
+        headers = {"X-API-Key": "dev-key-001"}
+        sync = client.post("/ask/sync", json=request, headers=headers).json()
+        stream = client.post("/ask", json=request, headers=headers)
+    assert sync["refusal_reason"] == "answer_review_unavailable"
+    assert sync["citations"] == []
+    assert "校验未完成" in sync["answer"]
+    assert "未审核草稿" not in stream.text
+    events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+    assert events[-1]["answer"] == sync["answer"]
+    assert events[-1]["refusal_reason"] == sync["refusal_reason"]
