@@ -20,6 +20,7 @@ async def _main() -> None:
     mode.add_argument("--directory", type=Path, help="本地财务披露文件目录")
     mode.add_argument("--corrections", type=Path, help="审核后更正的 JSON 文件")
     mode.add_argument("--history", help="查看指定原件 ID 的更正和重解析记录")
+    mode.add_argument("--reparse-stored", help="本地重解析数据库中的旧文档，传原件 ID 或 all")
     parser.add_argument("--manifest", type=Path, help="按目录相对文件名配置文档元数据")
     parser.add_argument("--reparse", action="store_true", help="重新解析已导入的相同原件")
     args = parser.parse_args()
@@ -27,10 +28,11 @@ async def _main() -> None:
 
     await store.init_store()
     try:
-        if args.directory or args.corrections or args.history:
+        if args.directory or args.corrections or args.history or args.reparse_stored:
             from app.rag.documents.catalog import (
                 apply_corrections,
                 import_directory,
+                reparse_stored,
                 revision_history,
             )
 
@@ -39,6 +41,8 @@ async def _main() -> None:
                 result = await import_directory(args.directory, metadata, reparse=args.reparse)
             elif args.corrections:
                 result = await apply_corrections(_read_json(args.corrections))
+            elif args.reparse_stored:
+                result = await reparse_stored(args.reparse_stored)
             else:
                 result = await revision_history(args.history)
             print(json.dumps(result, ensure_ascii=True))

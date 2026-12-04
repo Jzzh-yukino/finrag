@@ -145,3 +145,27 @@ def test_无数据时拒答而不是拿别家凑():
         assert final["refusal_reason"] == "aggregate_empty"
 
     _run(body)
+
+
+def test_aggregate_api_publishes_only_a_cited_winner():
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app.api.main import app
+
+    async def seed():
+        for report in build_corpus(n_companies=8, years=(2024,), seed=42):
+            await ingest_report(report)
+
+    _run(seed)
+    request = {"question": "新能源行业2024年营业收入最高的公司是哪家？"}
+    with TestClient(app, headers={"X-API-Key": "dev-key-001"}) as client:
+        sync = client.post("/ask/sync", json=request)
+        stream = client.post("/ask", json=request)
+    terminal = [json.loads(line[6:]) for line in stream.text.splitlines()
+                if line.startswith("data: ")][-1]
+    assert sync.status_code == 200
+    assert sync.json()["status"] == "done"
+    assert terminal["answer"] == sync.json()["answer"]
+    assert terminal["citations"] == sync.json()["citations"]

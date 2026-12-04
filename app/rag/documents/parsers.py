@@ -18,7 +18,9 @@ EXTENSIONS = {".xlsx", ".xls", ".html", ".htm", ".pdf", ".docx", ".doc"}
 _PERCENT_FORMAT = re.compile(r"^0(?:\.(0{1,12}))?%")
 
 
-def parse(path: Path, data: bytes, *, external: bool = False) -> list[Table]:
+def parse(path: Path, data: bytes, *, external: bool = False,
+          passages: list[Cell] | None = None) -> list[Table]:
+    passages = [] if passages is None else passages
     extension = path.suffix.lower()
     if extension in {".doc", ".xls"}:
         data = _convert(data, extension)
@@ -26,12 +28,12 @@ def parse(path: Path, data: bytes, *, external: bool = False) -> list[Table]:
     if extension == ".pdf":
         from app.rag.documents.pdf import parse_pdf
 
-        return parse_pdf(data, external=external)
+        return parse_pdf(data, external=external, passages=passages)
     if extension in {".html", ".htm"}:
-        return _html(data, external=external)
+        return _html(data, external=external, passages=passages)
     if extension == ".docx":
-        return _docx(data, external=external)
-    return _xlsx(data, external=external)
+        return _docx(data, external=external, passages=passages)
+    return _xlsx(data, external=external, passages=passages)
 
 
 def _convert(data: bytes, extension: str) -> bytes:
@@ -68,7 +70,7 @@ def _convert(data: bytes, extension: str) -> bytes:
         return output.read_bytes()
 
 
-def _docx(data: bytes, *, external: bool) -> list[Table]:
+def _docx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
     from docx import Document
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
@@ -96,6 +98,7 @@ def _docx(data: bytes, *, external: bool) -> list[Table]:
                 context = []
             if block.text:
                 context.append(Cell(block.text, {"kind": "word", "paragraph": block_index}))
+                passages.append(context[-1])
             for image, location in figures:
                 tables.extend(image_tables(image, location, section, context, external=external))
             continue
@@ -118,7 +121,7 @@ def _docx(data: bytes, *, external: bool) -> list[Table]:
     return tables
 
 
-def _html(data: bytes, *, external: bool) -> list[Table]:
+def _html(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
     from bs4 import BeautifulSoup
 
     from app.rag.documents.vision import image_tables
@@ -153,6 +156,7 @@ def _html(data: bytes, *, external: bool) -> list[Table]:
             continue
         if node.name == "p":
             context.append(Cell(node.get_text(" ", strip=True), {"kind": "html", "block": index}))
+            passages.append(context[-1])
             continue
         ordinal += 1
         caption = node.find("caption", recursive=False)
@@ -184,7 +188,7 @@ def _span(raw: str | None) -> int:
     return min(max(int(raw), 1), 100) if raw and raw.isdecimal() and len(raw) <= 3 else 1
 
 
-def _xlsx(data: bytes, *, external: bool) -> list[Table]:
+def _xlsx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
     from openpyxl import load_workbook
 
     from app.rag.documents.vision import image_tables
@@ -221,6 +225,9 @@ def _xlsx(data: bytes, *, external: bool) -> list[Table]:
                     cells.append(Cell(cell, {
                         "kind": "excel", "sheet": sheet.title, "cell": anchor.coordinate,
                     }, uncertain))
+                    if (isinstance(value, str) and anchor.data_type != "f" and len(value) >= 12
+                            and source.coordinate == anchor.coordinate):
+                        passages.append(cells[-1])
                 if any(c.text for c in cells):
                     rows.append(cells)
             tables.append(Table(sheet.title, rows, is_worksheet=True))

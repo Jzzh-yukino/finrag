@@ -19,6 +19,7 @@ from app.rag.documents.vision import (
     CONTINUED,
     chart_values,
     layout,
+    line_groups,
     printed_values,
     read_heading_without_red,
     read_image,
@@ -43,7 +44,8 @@ class _NativeTail:
     grid: list[tuple[float, float]]
 
 
-def parse_pdf(data: bytes, *, external: bool = False) -> list[Table]:
+def parse_pdf(data: bytes, *, external: bool = False,
+              passages: list[Cell] | None = None) -> list[Table]:
     import pdfplumber
 
     tables = []
@@ -53,6 +55,7 @@ def parse_pdf(data: bytes, *, external: bool = False) -> list[Table]:
     with pdfplumber.open(BytesIO(data)) as pdf:
         for page in pdf.pages:
             origin = {"kind": "pdf", "page": page.page_number}
+            words = _words(page, origin)
             native = page.find_tables() if page.chars else []
             if native:
                 scan, anchors = None, None
@@ -95,9 +98,6 @@ def parse_pdf(data: bytes, *, external: bool = False) -> list[Table]:
                             grid = []
                     previous_bottom = tab.bbox[3]
                     native_tail = _NativeTail(table, page, previous_bottom, grid)
-                if not page.images:
-                    continue
-            words = _words(page, origin)
             scan_raster = None
             if not words:
                 scan_raster = page.to_image(resolution=144)
@@ -114,6 +114,16 @@ def parse_pdf(data: bytes, *, external: bool = False) -> list[Table]:
                     words.extend(read_image(
                         image.original, origin, scale=image.scale, offset=bounds[:2], external=external,
                     ))
+            if passages is not None:
+                for line in line_groups(words):
+                    text = " ".join(c.text for c in line)
+                    if len(text) >= 12 and not any(c.uncertain for c in line):
+                        boxes = [c.location["bbox"] for c in line]
+                        bounds = [min(b[0] for b in boxes), min(b[1] for b in boxes),
+                                  max(b[2] for b in boxes), max(b[3] for b in boxes)]
+                        passages.append(Cell(text, {**origin, "bbox": bounds}))
+            if native and not page.images:
+                continue
             continuation = any(CONTINUED.search(c.text) for c in words[:12])
             rows, columns = layout(words, anchors if continuation else None)
             if not columns:

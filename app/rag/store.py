@@ -271,7 +271,7 @@ async def aggregate_facts(
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             f"""
-            SELECT f.source, f.value, f.unit, f.answer, f.metric, f.year,
+            SELECT f.source, f.value, f.unit, f.answer, f.metric, f.year, f.chunk_index,
                    d.title, d.industry
               FROM rag.facts f
               JOIN rag.documents d ON d.source = f.source

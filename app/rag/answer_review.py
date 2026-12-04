@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from openai import OpenAIError
 
@@ -37,9 +37,11 @@ class DraftReview:
     coverage: str
     supported: list[str]
     issues: list[dict]
+    withdrawn: set[int] = field(default_factory=set)
 
 
-async def _review(question: str, draft: str, chunks: list[dict]) -> DraftReview:
+async def _review(question: str, draft: str, chunks: list[dict],
+                  previous: list[str] | None = None) -> DraftReview:
     statements = [m[0].strip() for m in _STATEMENT.finditer(draft) if m[0].strip()]
     evidence = {c["citation_id"]: c for c in chunks}
     payload = {
@@ -50,7 +52,17 @@ async def _review(question: str, draft: str, chunks: list[dict]) -> DraftReview:
             for c in chunks
         ],
     }
-    prompt = _REVIEW_INSTRUCTIONS + "\n" + json.dumps(payload, ensure_ascii=False)
+    instructions = _REVIEW_INSTRUCTIONS
+    if previous:
+        payload["previously_supported"] = [
+            {"id": i, "text": part} for i, part in enumerate(previous, 1)
+        ]
+        instructions += (
+            "另外检查 previously_supported。仅当原证据明确与该陈述冲突，"
+            "或证据口径与提问冲突时，在 previous_conflicts 数组列出该条 id、"
+            "citations 和 reason。仅遗漏原陈述时不算冲突。无冲突返回空数组。"
+        )
+    prompt = instructions + "\n" + json.dumps(payload, ensure_ascii=False)
     async with asyncio.timeout(8):
         raw = await asyncio.to_thread(
             get_llm().generate, prompt, review=True, temperature=0, timeout=7,
@@ -87,7 +99,22 @@ async def _review(question: str, draft: str, chunks: list[dict]) -> DraftReview:
             continue
         reason = check["reason"] if check["decision"] != "supported" else "引用或数字未通过复核"
         issues.append({"id": i, "reason": reason[:300], "citations": check["citations"]})
-    return DraftReview(result["coverage"], supported, issues)
+    withdrawn = set()
+    if previous:
+        conflicts = result.get("previous_conflicts", [])
+        if not isinstance(conflicts, list):
+            raise ValueError("invalid review conflicts")
+        for conflict in conflicts:
+            if not isinstance(conflict, dict):
+                raise TypeError("invalid review conflict")
+            index, refs, reason = (conflict.get(k) for k in ("id", "citations", "reason"))
+            if (type(index) is not int or not 1 <= index <= len(previous)
+                    or not isinstance(refs, list) or not refs
+                    or any(not isinstance(ref, str) or ref not in evidence for ref in refs)
+                    or not isinstance(reason, str) or not reason.strip()):
+                raise ValueError("invalid review conflict")
+            withdrawn.add(index)
+    return DraftReview(result["coverage"], supported, issues, withdrawn)
 
 
 def _published(
@@ -103,6 +130,15 @@ def _published(
     }
 
 
+async def review_attribution(question: str, quote: str, source: dict) -> str:
+    """Review a quoted attribution from a document with text review authorization."""
+    try:
+        review = await _review(question, quote, [source])
+    except (OpenAIError, TimeoutError, ConnectionError, ValueError, TypeError):
+        return "unavailable"
+    return "supported" if review.coverage == "complete" and review.supported and not review.issues else "missing"
+
+
 async def finalize_answer(question: str, draft: str, chunks: list[dict], prompt: str) -> dict:
     if not chunks:
         return _published("", [], "retrieval_empty")
@@ -110,10 +146,12 @@ async def finalize_answer(question: str, draft: str, chunks: list[dict], prompt:
         return _published(_INSUFFICIENT, [], "model_declined")
 
     attempts = 0
+    initial_publishable = None
     started = time.perf_counter()
     try:
         review = await _review(question, draft, chunks)
-        if review.issues or review.coverage != "complete" or not review.supported:
+        initial_publishable = review.coverage == "complete" and bool(review.supported) and not review.issues
+        if not initial_publishable:
             attempts = 1
             feedback = json.dumps({
                 "draft": draft, "issues": review.issues, "coverage": review.coverage,
@@ -127,15 +165,26 @@ async def finalize_answer(question: str, draft: str, chunks: list[dict], prompt:
                     timeout=15, single_attempt=True,
                 )
             if revision.strip():
-                revised_review = await _review(question, revision, chunks)
-                if revised_review.supported and revised_review.coverage != "none":
-                    review = revised_review
+                previous = review.supported if review.coverage != "none" else []
+                revised = await _review(question, revision, chunks, previous)
+                removed = {previous[i - 1] for i in revised.withdrawn}
+                supported = list(dict.fromkeys([
+                    *[part for part in revised.supported
+                      if revised.coverage != "none" and part not in removed],
+                    *[part for part in previous if part not in removed],
+                ]))
+                if revised.withdrawn or revised.coverage != "none":
+                    coverage = ("partial" if supported and (revised.withdrawn or revised.issues)
+                                else revised.coverage)
+                    review = DraftReview(coverage, supported, revised.issues, revised.withdrawn)
         if review.coverage == "complete" and review.supported and not review.issues:
             result = _published("\n".join(review.supported), chunks, retry_count=attempts)
         else:
             parts = review.supported if review.coverage != "none" else []
+            gap = ("部分陈述与已定位的原文证据冲突，所问结论仍待核实。"
+                   if review.withdrawn else _INSUFFICIENT)
             result = _published(
-                "\n".join([*parts, _INSUFFICIENT]), chunks, "answer_review_insufficient", attempts,
+                "\n".join([*parts, gap]), chunks, "answer_review_insufficient", attempts,
             )
     except (OpenAIError, TimeoutError, ConnectionError, ValueError, TypeError):
         result = _published(_INCOMPLETE, [], "answer_review_unavailable", attempts)
@@ -143,6 +192,6 @@ async def finalize_answer(question: str, draft: str, chunks: list[dict], prompt:
         "node": "review_answer",
         "latency_ms": round((time.perf_counter() - started) * 1000, 1),
         "detail": {"status": result["status"], "reason": result["refusal_reason"],
-                   "revision_attempts": attempts},
+                   "revision_attempts": attempts, "initial_publishable": initial_publishable},
     }]
     return result

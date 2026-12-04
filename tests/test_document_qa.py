@@ -660,6 +660,74 @@ def test_calculations_use_distinct_compatible_operands(tmp_path, client):
         assert expected in result["answer"]
 
 
+def test_financial_operands_remain_bound_to_the_requested_year(tmp_path, client):
+    f = tmp_path / "双期公司.html"
+    f.write_text("""<h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
+    <tr><td>国内收入</td><td>100</td><td>30</td></tr>
+    <tr><td>海外收入</td><td>200</td><td>40</td></tr></table>""", encoding="utf-8")
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({
+        f.name: {"company": "双期公司", "additive_groups": [["国内收入", "海外收入"]]},
+    }, ensure_ascii=False), encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--manifest", str(metadata))[0]["id"]
+    request = {"question": "2024年国内收入和2023年海外收入合计", "document_id": doc_id}
+    response = client.post("/ask/sync", json=request).json()
+    assert response["status"] == "done" and "100 + 40 = 140万元" in response["answer"], response
+    assert len(response["citations"]) == 2
+    request["question"] = "2023、2024年国内和海外收入合计"
+    response = client.post("/ask/sync", json=request).json()
+    assert response["status"] == "insufficient" and "逐年" in response["answer"], response
+
+
+@pytest.mark.parametrize(("heads", "question"), [
+    (("2024年前三季度", "2023年"), "2024年第三季度营业收入是多少"),
+    (("2024年1-6月", "2023年"), "2024年6月营业收入是多少"),
+    (("2025E", "2024年"), "2025年实际营业收入是多少"),
+    (("2024年", "2023年"), "2023年净利润是多少"),
+])
+def test_financial_values_keep_their_own_header(tmp_path, client, heads, question):
+    f = tmp_path / "表头公司.html"
+    f.write_text(f"""<h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>{heads[0]}</th><th>{heads[1]}</th></tr>
+    <tr><td>营业收入</td><td>120</td><td>80</td></tr>
+    <tr><th>项目</th><th>2022年</th><th>附注</th></tr>
+    <tr><td>净利润</td><td>20</td><td>7</td></tr></table>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path)[0]["id"]
+    response = client.post("/ask/sync", json={"question": question, "document_id": doc_id}).json()
+    assert response["status"] == "insufficient", response
+
+
+@pytest.mark.parametrize(("attributed", "paragraph"), [
+    (True, "管理层披露，2024年营业收入下降主要受销量下滑影响。"),
+    (False, "管理层披露，2024年营业收入下降，同期销量下滑。"),
+    (False, "管理层披露，2024年营业收入下降，利润下降主要受利息增加影响。"),
+])
+def test_disclosure_reason_uses_attributed_passage_or_reports_gap(tmp_path, client, attributed, paragraph):
+    f = tmp_path / "解释公司.html"
+    f.write_text(f"""<h2>经营讨论</h2><p>{paragraph}</p>
+    <h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
+    <tr><td>营业收入</td><td>92</td><td>100</td></tr></table>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path)[0]["id"]
+    request = {"question": "为什么2024年营业收入同比下降", "document_id": doc_id}
+    result = client.post("/ask/sync", json=request).json()
+    stream = client.post("/ask", json=request)
+    final = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")][-1]
+    assert final["answer"] == result["answer"]
+    assert final["citations"] == result["citations"]
+    assert "-8%" in result["answer"]
+    if attributed:
+        assert result["status"] == "done", result
+        assert paragraph in result["answer"]
+        assert result["citations"][-1]["location"]["block"] == 2
+    else:
+        assert result["status"] == "insufficient", result
+        assert "未说明原因" in result["answer"]
+        assert len(result["citations"]) == 2
+    assert [step["node"] for step in result["trace"]].count("disclosure_supplement") == 1
+
+
 def test_duplicate_and_review_use_one_original_and_keep_correction_history(tmp_path, client):
     book = Workbook()
     sheet = book.active
@@ -693,6 +761,49 @@ def test_duplicate_and_review_use_one_original_and_keep_correction_history(tmp_p
     assert history[-1]["before"]["uncertain"]
     assert history[-1]["after"]["value"] == "120"
     assert history[-1]["reason"] == "已与原表签字版核对"
+
+
+def test_stored_original_can_be_reparsed_and_old_correction_locates_same_cell(tmp_path, client):
+    import asyncio
+
+    import asyncpg
+
+    from app.core.config import get_settings
+
+    f = tmp_path / "旧值公司.html"
+    f.write_text("""<h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2024年</th></tr>
+    <tr><td>营业收入</td><td>120</td></tr>
+    <tr><td>营业成本</td><td>?</td></tr></table>""", encoding="utf-8")
+    entry = import_directory(tmp_path)[0]
+    doc_id = entry["id"]
+    f.unlink()
+
+    async def mark_legacy():
+        db = await asyncpg.connect(get_settings().pg_dsn)
+        try:
+            await db.execute(
+                "UPDATE rag.disclosure_documents SET parser_version=0 WHERE id=$1", doc_id,
+            )
+            await db.execute(
+                "UPDATE rag.disclosure_values SET ordinal=17 WHERE document_id=$1 AND ordinal=2",
+                doc_id,
+            )
+        finally:
+            await db.close()
+
+    asyncio.run(mark_legacy())
+    result = run_ingest("--reparse-stored", doc_id)
+    assert result[0]["status"] == "reparsed", result
+    correction = tmp_path / "corrections.json"
+    correction.write_text(json.dumps([{
+        "document_id": doc_id, "ordinal": 17, "value": "60", "reason": "对照原格",
+    }], ensure_ascii=False), encoding="utf-8")
+    assert run_ingest("--corrections", str(correction))[0]["status"] == "corrected"
+    answer = client.post("/ask/sync", json={
+        "question": "2024年营业成本是多少", "document_id": doc_id,
+    }).json()
+    assert answer["status"] == "done" and "60万元" in answer["answer"], answer
 
 
 def test_labeled_financial_figure_in_word_preserves_image_coordinates(tmp_path, client):
@@ -729,6 +840,7 @@ def test_model_candidate_cannot_substitute_similar_financial_metric(tmp_path, cl
     from threading import Thread
 
     from app.core.config import get_settings
+    from app.rag.llm import _llm_singleton
 
     book = Workbook()
     sheet = book.active
@@ -758,10 +870,12 @@ def test_model_candidate_cannot_substitute_similar_financial_metric(tmp_path, cl
         monkeypatch.setattr(settings, "llm_base_url", f"http://127.0.0.1:{server.server_port}")
         monkeypatch.setattr(settings, "llm_api_key", "local-test-key")
         try:
+            _llm_singleton.cache_clear()
             result = client.post("/ask/sync", json={
                 "document_id": doc_id, "question": "寅桐公司2024年主营业务收入多少？",
             }).json()
         finally:
+            _llm_singleton.cache_clear()
             server.shutdown()
             thread.join()
     assert len(prompts) == 1
@@ -991,7 +1105,7 @@ def test_half_year_answer_names_the_period_and_cannot_answer_full_year(tmp_path,
         }).json()
 
     half = ask("2024年上半年合并营业收入是多少？")
-    assert half["status"] == "done" and "2024 年上半年营业收入" in half["answer"], half
+    assert half["status"] == "done" and "2024 年上半年合并营业收入" in half["answer"], half
     yoy = ask("2024年上半年合并营业收入同比增长多少？")
     assert yoy["status"] == "done" and "2024 年上半年营业收入" in yoy["answer"], yoy
     assert "20%" in yoy["answer"]

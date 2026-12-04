@@ -192,6 +192,34 @@ def test_answer_review_preserves_supported_part_if_revision_loses_it(monkeypatch
     assert reply["retry_count"] == 1
 
 
+@pytest.mark.parametrize("contradicted", [False, True])
+def test_review_keeps_an_omitted_fact_unless_second_review_cites_conflict(monkeypatch, contradicted):
+    fact = _reset_and_seed()[0].facts[0]
+    from app.api.main import app
+    from app.rag.llm import get_llm
+
+    def model(prompt, **kwargs):
+        if not kwargs.get("review"):
+            if "修订反馈" in prompt:
+                return f"{fact.answer}[c1]。"
+            return f"{fact.answer}[c1]。口径来自经营报告[c1]。利润因涨价下滑[c1]。"
+        data = json.loads(prompt.split("\n", 1)[1])
+        checks = [{"id": item["id"], "citations": ["c1"], "reason": "与证据比对",
+                   "decision": "missing" if "涨价" in item["text"] else "supported"}
+                  for item in data["statements"]]
+        conflicts = [{"id": 2, "citations": ["c1"], "reason": "该出处未披露经营报告口径"}]
+        return json.dumps({"coverage": "partial", "checks": checks,
+                           "previous_conflicts": conflicts if contradicted and len(checks) == 1 else []})
+
+    monkeypatch.setattr(get_llm(), "generate", model)
+    with TestClient(app, headers={"X-API-Key": "dev-key-001"}) as client:
+        reply = client.post("/ask/sync", json={"question": fact.question + "以及披露口径"}).json()
+    assert fact.answer in reply["answer"]
+    assert ("口径来自经营报告" in reply["answer"]) is not contradicted
+    assert reply["status"] == "insufficient"
+    assert "涨价" not in reply["answer"]
+
+
 def test_reviewer_timeout_returns_unavailable_without_a_draft(monkeypatch):
     fact = _reset_and_seed()[0].facts[0]
     from app.api.main import app

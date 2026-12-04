@@ -7,7 +7,7 @@ import json
 from openai import OpenAIError
 
 from app.core.config import get_settings
-from app.rag.llm import OpenAILLM
+from app.rag.llm import get_llm
 
 _GAPS = {"metric", "year", "scope", "unit", "value", "comparison"}
 
@@ -48,4 +48,4 @@ async def rank_candidates(question: str, rows: list[dict]) -> tuple[list[dict], 
 
 def _ask(prompt: str) -> str:
     # 仅发送问句和候选表项的元数据。披露值及原件不发给文本模型。
-    return OpenAILLM().generate(prompt, temperature=0, timeout=5)
+    return get_llm().generate(prompt, temperature=0, timeout=5, single_attempt=True)

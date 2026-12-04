@@ -96,14 +96,16 @@ async def answer_aggregate(spec: AggregateSpec) -> dict | None:
     source = row["source"]
     company = source.split("-")[2] if source.count("-") >= 2 else row["title"]
     chunks = await store.chunks_for_source(source)
-    # 引用块必须包含答案数字（verify 会按数字回溯），数字找不到就退回首块
-    chunk = next((c for c in chunks if row["answer"] in c["text"]), None)
-    if chunk is None and chunks:
-        chunk = chunks[0]
+    # 优先使用事实的原始块，旧索引允许从同文档中查找带相同指标和值的证据。
+    chunks.sort(key=lambda c: c["chunk_index"] != row["chunk_index"])
+    amount = re.compile(r"(?<![\d.,，＋+−－负-])" + re.escape(row["answer"]) + r"(?!\d)")
+    chunk = next((c for c in chunks if amount.search(c["text"])
+                  and spec.metric in c["text"]), None)
     if chunk is None:
         return None
     chunk = dict(chunk)
     chunk["citation_id"] = "c1"
+    chunk["score"] = 1.0
     answer = (
         f"{spec.year}年{spec.industry}行业{spec.metric}最高的公司是"
         f"{company}（{row['answer']}）[c1]"

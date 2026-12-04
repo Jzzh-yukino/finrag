@@ -155,7 +155,7 @@ async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dic
         trace,
         output={
             "status": final.get("status"),
-            "answer": final.get("answer", ""),
+            "answer": _trace_answer(final),
             "refusal_reason": final.get("refusal_reason", ""),
         },
         status=final.get("status"),
@@ -228,7 +228,7 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                 trace,
                 output={
                     "status": final.get("status"),
-                    "answer": final.get("answer", ""),
+                    "answer": _trace_answer(final),
                     "refusal_reason": final.get("refusal_reason", ""),
                 },
                 status=final.get("status"),
@@ -290,6 +290,12 @@ _REFUSAL_TEXTS = {
 
 def _refusal_text(reason: str) -> str:
     return _REFUSAL_TEXTS.get(reason, "证据不足或引用校验未通过")
+
+
+def _trace_answer(final: dict) -> str:
+    if any("document_id" in chunk for chunk in final.get("retrieved") or []):
+        return ""
+    return final.get("answer", "")
 
 
 def _citations(final: dict) -> list[dict]:

@@ -5,9 +5,12 @@ import re
 import time
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import pairwise
 
+from app.core.config import get_settings
+from app.rag.answer_review import review_attribution
 from app.rag.documents.assistance import rank_candidates
-from app.rag.documents.catalog import select_values
+from app.rag.documents.catalog import select_passages, select_values
 from app.rag.documents.tables import YEAR, scope_of
 
 _METRIC_ALIASES = {
@@ -58,6 +61,17 @@ def _period_type(period: str) -> str:
 
 def _granularity(text: str) -> str:
     text = text.upper()
+    quarter_number = {"一": "1", "二": "2", "三": "3", "四": "4", "两": "2"}
+    cumulative = re.search(r"前([一二三四两1234])季|第?([一二三四1234])季度累计", text)
+    if cumulative:
+        raw = cumulative[1] or cumulative[2]
+        return "YTDQ" + quarter_number.get(raw, raw)
+    months = re.search(r"(?<!\d)(1[0-2]|0?[1-9])\s*月?\s*[-–—~～至到]\s*"
+                       r"(1[0-2]|0?[1-9])\s*月", text)
+    if months:
+        return "H1" if (int(months[1]), int(months[2])) == (1, 6) else (
+            f"M{int(months[1])}-{int(months[2])}"
+        )
     quarter = re.search(r"第?([一二三四1234])季(?:度)?|Q([1-4])", text)
     if quarter:
         raw = quarter[1] or quarter[2]
@@ -76,6 +90,8 @@ def _display_period(year: int, granularity: str) -> str:
     suffix = {"H1": "上半年", "H2": "下半年"}.get(granularity, "")
     if granularity.startswith("Q"):
         suffix = f"第{granularity[1:]}季度"
+    elif granularity.startswith("YTDQ"):
+        suffix = f"前{granularity[4:]}季度累计"
     elif granularity.startswith("M"):
         suffix = f"{granularity[1:]}月"
     return f"{year} 年{suffix}"
@@ -138,6 +154,7 @@ def _present(rows: list[dict], answer: str, *, missing: str = "") -> dict:
             "citation_id": f"c{index}", "source": doc["filename"],
             "section_path": row["section"], "score": 1.0,
             "text": f"{doc['company']} {row['scope']} {row['period']} {row['metric']}：{shown}",
+            "metric": row["metric"],
             "location": row["location"], "document_id": doc["id"],
             "original_url": f"/documents/{doc['id']}/original",
         })
@@ -149,10 +166,91 @@ def _present(rows: list[dict], answer: str, *, missing: str = "") -> dict:
 
 
 async def answer_disclosure(question: str, documents: list[dict]) -> dict:
+    result = await _answer_values(question, documents)
+    if result["status"] != "done" or not re.search(r"为什么|为何|原因|归因", question):
+        return result
+    trace = result.get("trace", [])
+    started = time.perf_counter()
+    year = YEAR.search(question)
+    rows = result["retrieved"]
+    # 检索正文以实际用于本次答案的披露值为锚，查询仍限定在已选报告。
+    if year and not any(step["node"] == "disclosure_supplement" for step in trace):
+        terms = [c["metric"] for c in rows if c.get("metric")]
+        if terms:
+            passages = await select_passages([doc["id"] for doc in documents], terms)
+            result = await _include_attributed_reason(question, year[0], terms, documents,
+                                                      passages, result)
+            result["trace"] = [*trace, {
+                "node": "disclosure_supplement",
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                "detail": {"missing": "原因"},
+            }]
+            if len(result["retrieved"]) > len(rows) or result["status"] != "done":
+                return result
+    gap = "所引材料未说明原因"
+    return {**result, "answer": result["answer"] + gap + "。", "status": "insufficient",
+            "refusal_reason": "disclosure_evidence_missing", "evidence_gap": gap, "retrieved": rows}
+
+
+async def _include_attributed_reason(
+    question: str, year: str, terms: list[str], documents: list[dict],
+    passages: list[dict], result: dict,
+) -> dict:
+    matches = {}
+    down = re.compile(r"下降|下滑|减少")
+    up = re.compile(r"增长|上升|增加")
+    metric_pattern = "|".join(re.escape(term) for term in sorted(set(terms), key=len, reverse=True))
+    attribution = re.compile(
+        rf"(?:{metric_pattern})\s*(?:的\s*)?(?:同比|较上年同期|较上年)?\s*"
+        r"(增长|上升|下降|下滑|减少|增加)\s*"
+        r"(?:了?\s*[\d.,]+\s*(?:%|％|个百分点|万元|亿元))?\s*[，,]?\s*"
+        r"(?:主要受|主要由于|主要因为|主要系|主要原因是|归因于)"
+    )
+    for passage in passages:
+        for sentence in re.findall(r"[^。！？\n]+[。！？]?", passage["text"]):
+            if set(YEAR.findall(sentence)) != {year}:
+                continue
+            if _granularity(question) != _granularity(sentence):
+                continue
+            if scope_of(sentence) and any(
+                scope_of(sentence) != scope_of(c["text"]) for c in result["retrieved"]
+            ):
+                continue
+            movement = attribution.search(sentence)
+            if not movement or (down.search(question) and not down.fullmatch(movement[1])):
+                continue
+            if up.search(question) and not down.search(question) and not up.fullmatch(movement[1]):
+                continue
+            if re.search(r"并非|不是|尚未|是否|可能|假设|预测|预计", sentence):
+                continue
+            matches.setdefault((passage["document_id"], sentence.strip()), passage)
+    if len(matches) != 1:
+        return result
+    (doc_id, quote), evidence = next(iter(matches.items()))
+    doc = next(doc for doc in documents if doc["id"] == doc_id)
+    cite = f"c{len(result['retrieved']) + 1}"
+    source = {
+        "citation_id": cite, "source": doc["filename"], "section_path": "正文",
+        "text": evidence["text"], "score": 1.0, "location": evidence["location"],
+        "document_id": doc_id, "original_url": f"/documents/{doc_id}/original",
+    }
+    if doc["metadata"].get("external_text_review") is True and get_settings().llm_mode == "real":
+        verdict = await review_attribution(question, f"{quote} [{cite}]", source)
+        if verdict == "unavailable":
+            return {**result, "status": "insufficient",
+                    "refusal_reason": "answer_review_unavailable", "evidence_gap": "",
+                    "answer": result["answer"] + "\n原因的答案校验未完成，请稍后重试。"}
+        if verdict != "supported":
+            return result
+    return {**result,
+            "answer": result["answer"] + f"\n{doc['filename']}披露：“{quote}” [{cite}]。",
+            "retrieved": [*result["retrieved"], source]}
+
+
+async def _answer_values(question: str, documents: list[dict]) -> dict:
     if not documents:
         return _present([], "未找到与问题主体吻合的指定版本。", missing="指定版本未匹配")
-    if re.search(r"帮我预测|请预测|替我预测|你预测|自行预测", question):
-        return _present([], "资料可用于转述已披露预测。请指定报告或发布方。", missing="要求自行预测")
+    own_forecast = bool(re.search(r"帮我预测|请预测|替我预测|你预测|自行预测", question))
     if re.search(r"环比|复合增长率|年化增长率", question):
         return _present([], "缺少支持该运算的明确计算口径。", missing="运算超出可计算范围")
     if len({d["company"] for d in documents}) > 1 or (
@@ -170,7 +268,8 @@ async def answer_disclosure(question: str, documents: list[dict]) -> dict:
     disclosed_prediction = bool(
         re.search(r"预计|预期|预测|展望|预算", question)
         and re.search(r"公司|管理层|报告|披露|研报|年报|预计", question)
-        and not re.search(r"帮我预测|请预测|替我预测|你预测", question)
+        and not own_forecast
+        and not re.search(r"(?:实际|真实)(?:的)?(?:营收|营业|收入|净利|值|金额|业绩)", question)
     )
     if (not years and disclosed_prediction and len(documents) == 1
             and re.search(r"明年|下一年|下一财年", question)):
@@ -183,9 +282,8 @@ async def answer_disclosure(question: str, documents: list[dict]) -> dict:
         return _present([], "请明确所问年度。", missing="期间不明确")
     year = years[0]
     yoy = operation == "yoy"
-    rows = await select_values(
-        documents, [year, year - 1] if yoy else years, anchor_year=year if yoy else None,
-    )
+    search_years = list(range(1900, year)) if own_forecast else [year, year - 1] if yoy else years
+    rows = await select_values(documents, search_years, anchor_year=year if yoy else None)
     rows = [r for r in rows if _in_source(r, section, worksheet)]
     metrics = _metrics(question_without_source, rows)
     if len(rows) > 1 or not metrics:
@@ -200,12 +298,51 @@ async def answer_disclosure(question: str, documents: list[dict]) -> dict:
     period_label = _display_period(year, granularity)
     calendar_only = bool(re.search(r"自然年|calendar year", question, re.IGNORECASE))
     metric_keys = {metric.casefold() for metric in metrics}
+    if own_forecast:
+        gap = "资料可用于转述已披露预测，无法据此自行预测"
+        if not metric_keys:
+            return _present([], gap + "。", missing=gap)
+        matching = _distinct([r for r in rows if _usable(r) and not r["prediction"]
+                              and r["metric"].casefold() in metric_keys
+                              and (not scope or r["scope"] == scope)
+                              and _granularity(r["period"]) == granularity
+                              and _in_source(r, section, worksheet)])
+        last_year = max((r["year"] for r in matching), default=None)
+        latest = [r for r in matching if r["year"] == last_year]
+        if len(latest) == 1:
+            row = latest[0]
+            return _present([row], f"{gap}。已核实的历史值为 "
+                            f"{row['period']}{row['metric']} {_fmt(row['value'])}{row['unit']} [c1]。",
+                            missing=gap)
+        return _present([], gap + "。", missing=gap)
     eligible = [r for r in rows if r["metric"].casefold() in metric_keys
                 and r["prediction"] == disclosed_prediction and (not scope or r["scope"] == scope)
                 and (not calendar_only or r.get("fiscal_year_end", "") in {"", "12月31日"})
                 and _granularity(r["period"]) == granularity]
     if operation and not yoy:
-        return _calculate(operation, years, metrics, eligible)
+        if len(years) > 1 and operation == "sum" and len(metrics) == 1:
+            metric = metrics[0]
+            for candidate in {r["metric"] for r in rows} - {metric}:
+                if any(candidate.endswith(metric[-n:]) and re.search(
+                    re.escape(candidate[:-n]) + r"(?:和|与|、)" + re.escape(metric),
+                    question_without_source, re.IGNORECASE,
+                ) for n in range(2, min(len(candidate), len(metric)))):
+                    return _present([], "请明确是逐年计算，还是跨年合计。", missing="计算范围不明确")
+        if len(years) > 1 and len(metrics) > 1:
+            year_mentions = list(YEAR.finditer(question_without_source))
+            segments = [question_without_source[start.start():end.start()]
+                        for start, end in pairwise(year_mentions)]
+            segments.append(question_without_source[year_mentions[-1].start():])
+            bindings = [_metrics(segment, rows) for segment in segments]
+            if (len(year_mentions) != len(years) or any(len(group) != 1 for group in bindings)
+                    or {group[0] for group in bindings} != set(metrics)
+                    or len({_granularity(segment) for segment in segments}) > 1):
+                gap = "计算范围不明确"
+                return _present([], "请明确是逐年计算，还是跨年合计。", missing=gap)
+            operands = [(year, group[0]) for year, group in zip(years, bindings)]
+        else:
+            operands = [(year, metric) for year in years for metric in metrics]
+        return _calculate(operation, operands, eligible)
     if len(metrics) > 1:
         return _present([], "请指定一个指标或说明计算关系。", missing="目标指标不唯一")
     metric = metrics[0] if metrics else ""
@@ -292,17 +429,18 @@ async def answer_disclosure(question: str, documents: list[dict]) -> dict:
             f"{publisher}于 {reported} 披露，预计 {period_label}{metric}为 "
             f"{_fmt(row['value'])}{row['unit']} [c1]。"
         ))
-    return _present([row], f"{period_label}{metric}为 {_fmt(row['value'])}{row['unit']} [c1]。")
+    return _present([row], f"{period_label}{row['scope']}{metric}为 "
+                    f"{_fmt(row['value'])}{row['unit']} [c1]。")
 
 
 def _percent(a: Decimal, b: Decimal) -> Decimal:
     return (a / b * 100).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
-def _calculate(operation: str, years: list[int], metrics: list[str], rows: list[dict]) -> dict:
+def _calculate(operation: str, operands: list[tuple[int, str]], rows: list[dict]) -> dict:
     options = [_distinct([r for r in rows if r["metric"].casefold() == metric.casefold()
                           and r["year"] == year and _usable(r)])
-               for year in years for metric in metrics]
+               for year, metric in operands]
     confirmed = [group[0] for group in options if len(group) == 1]
     if len(options) < 2 or len(confirmed) != len(options) or (
         operation != "sum" and len(confirmed) != 2
@@ -313,7 +451,8 @@ def _calculate(operation: str, years: list[int], metrics: list[str], rows: list[
     if not all(_comparable(first, r) for r in confirmed[1:]):
         return _present(confirmed, "操作数的财务口径、期间类型或单位不一致。",
                         missing="操作数不可比")
-    if operation == "sum" and not _can_sum(metrics, confirmed):
+    if operation == "sum" and not _can_sum(list(dict.fromkeys(metric for _, metric in operands)),
+                                          confirmed):
         gap = "无法确认明细互斥，合计可能重复计入重叠项目"
         return _present(confirmed, gap + "。", missing=gap)
     nums = [Decimal(r["value"]) for r in confirmed]

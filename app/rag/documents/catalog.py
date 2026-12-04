@@ -5,12 +5,15 @@ import asyncio
 import hashlib
 import json
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
 from app.rag import store
 from app.rag.documents.parsers import EXTENSIONS, parse
-from app.rag.documents.tables import extract_values, number_of
+from app.rag.documents.tables import Cell, extract_values, number_of
+
+PARSER_VERSION = 1
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS rag.disclosure_documents (
@@ -22,6 +25,16 @@ CREATE TABLE IF NOT EXISTS rag.disclosure_documents (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS disclosure_company_idx ON rag.disclosure_documents(company);
+ALTER TABLE rag.disclosure_documents ADD COLUMN IF NOT EXISTS parser_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE rag.disclosure_documents ADD COLUMN IF NOT EXISTS parse_revision INTEGER NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS rag.disclosure_passages (
+    document_id TEXT NOT NULL REFERENCES rag.disclosure_documents(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    location JSONB NOT NULL,
+    PRIMARY KEY (document_id, ordinal)
+);
 
 CREATE TABLE IF NOT EXISTS rag.disclosure_values (
     document_id TEXT NOT NULL REFERENCES rag.disclosure_documents(id) ON DELETE CASCADE,
@@ -76,9 +89,39 @@ async def _import_file(path: Path, filename: str, metadata: dict, reparse: bool,
         raise ValueError("文件超过 80 MiB")
     data = await asyncio.to_thread(path.read_bytes)
     doc_id = hashlib.sha256(data).hexdigest()
-    pool = store.get_pool()
     if doc_id in seen:
         return {"id": doc_id, "status": "skipped"}
+    result = await _import_original(data, doc_id, filename, metadata, reparse)
+    seen.add(doc_id)
+    return result
+
+
+async def reparse_stored(selection: str) -> list[dict]:
+    pool = store.get_pool()
+    if selection != "all" and not re.fullmatch(r"[a-f0-9]{64}", selection):
+        raise ValueError("需要原件 ID 或 all")
+    documents = await pool.fetch(
+        """SELECT id FROM rag.disclosure_documents
+           WHERE id=$1 OR ($1='all' AND parser_version < $2) ORDER BY id""",
+        selection, PARSER_VERSION,
+    )
+    results = []
+    for item in documents:
+        doc_id = item["id"]
+        original = await original_document(doc_id)
+        try:
+            result = await _import_original(original["original"], doc_id, original["filename"],
+                                            {}, True)
+        except Exception as exc:  # noqa: BLE001 - 每份原件保留独立结果
+            result = {"id": doc_id, "status": "failed", "reason": type(exc).__name__}
+        results.append({"file": original["filename"], **result})
+    return results
+
+
+async def _import_original(data: bytes, doc_id: str, filename: str, metadata: dict,
+                           reparse: bool) -> dict:
+    path = Path(filename)
+    pool = store.get_pool()
     previous = await pool.fetchrow(
         "SELECT filename, metadata FROM rag.disclosure_documents WHERE id=$1", doc_id,
     )
@@ -92,7 +135,10 @@ async def _import_file(path: Path, filename: str, metadata: dict, reparse: bool,
         preserved.pop("external_vision", None)
         metadata = {**preserved, **metadata}
     _validate_metadata(metadata)
-    tables = await asyncio.to_thread(parse, path, data, external=metadata.get("external_vision") is True)
+    passages: list[Cell] = []
+    tables = await asyncio.to_thread(parse, path, data,
+                                     external=metadata.get("external_vision") is True,
+                                     passages=passages)
     company = metadata.get("company", "")
     if not company:
         # 仅识别文件名中连续且带“公司”后缀的主体。其他主体可通过清单明确提供。
@@ -103,55 +149,82 @@ async def _import_file(path: Path, filename: str, metadata: dict, reparse: bool,
         company = next((value for value in match.groups() if value), "") if match else ""
     values = extract_values(tables, metadata)
     async with pool.acquire() as conn, conn.transaction():
+        revision = 1
         inserted = await conn.fetchval(
-            "INSERT INTO rag.disclosure_documents (id, filename, company, metadata, original) "
-            "VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id",
-            doc_id, filename, company, json.dumps(metadata, ensure_ascii=False), data,
+            "INSERT INTO rag.disclosure_documents "
+            "(id, filename, company, metadata, original, parser_version) "
+            "VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id",
+            doc_id, filename, company, json.dumps(metadata, ensure_ascii=False), data, PARSER_VERSION,
         )
         if not inserted:
             if not reparse:
                 return {"id": doc_id, "status": "skipped"}
-            await _prepare_reparse(conn, doc_id, values)
+            revision = await _prepare_reparse(conn, doc_id, values)
             await conn.execute(
                 """UPDATE rag.disclosure_documents SET metadata=$2,
-                   company=COALESCE(NULLIF($3,''),company) WHERE id=$1""",
-                doc_id, json.dumps(metadata, ensure_ascii=False), company,
+                   company=COALESCE(NULLIF($3,''),company),
+                   parser_version=$4, parse_revision=$5 WHERE id=$1""",
+                doc_id, json.dumps(metadata, ensure_ascii=False), company, PARSER_VERSION, revision,
             )
+            await conn.execute("DELETE FROM rag.disclosure_passages WHERE document_id=$1", doc_id)
         await conn.executemany(
             "INSERT INTO rag.disclosure_values (document_id, ordinal, year, metric, payload) "
             "VALUES ($1,$2,$3,$4,$5)",
             [(doc_id, i, v["year"], v["metric"], json.dumps(v, ensure_ascii=False))
              for i, v in enumerate(values, start=1)],
         )
-    seen.add(doc_id)
+        await conn.executemany(
+            "INSERT INTO rag.disclosure_passages (document_id, ordinal, text, location) "
+            "VALUES ($1,$2,$3,$4)",
+            [(doc_id, i, p.text, json.dumps(p.location)) for i, p in enumerate(passages, 1)
+             if p.text.strip() and not p.uncertain],
+        )
     return {
         "id": doc_id, "status": "imported" if inserted else "reparsed",
-        "tables": len(tables), "values": len(values),
-        "pending": [{"ordinal": i, **v["location"]}
+        "tables": len(tables), "values": len(values), "parser_version": PARSER_VERSION,
+        "pending": [{"ordinal": i, "parse_revision": revision, "locator": _locator(v),
+                     "parser_version": PARSER_VERSION,
+                     **v["location"]}
                     for i, v in enumerate(values, 1)
                     if v["uncertain"] or not v["unit"] or not v["scope"]],
     }
 
 
-def _location_key(value: dict) -> str:
+def _locator(value: dict) -> dict:
     location = {key: val for key, val in value["location"].items() if key != "headers"}
-    return json.dumps([value["metric"], value["year"], location], sort_keys=True)
+    return {**{name: value.get(name) for name in ("metric", "period", "scope", "prediction",
+                                                 "restated", "fiscal_year_end")},
+            "location": location}
 
 
-async def _prepare_reparse(conn, doc_id: str, values: list[dict]) -> None:
-    await conn.fetchval("SELECT id FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id)
+async def _prepare_reparse(conn, doc_id: str, values: list[dict]) -> int:
+    revision = await conn.fetchval(
+        "SELECT parse_revision FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id,
+    )
     raw = await conn.fetch(
-        "SELECT payload FROM rag.disclosure_values WHERE document_id=$1 ORDER BY ordinal", doc_id,
+        "SELECT ordinal, payload FROM rag.disclosure_values WHERE document_id=$1 ORDER BY ordinal",
+        doc_id,
     )
     before = [json.loads(r["payload"]) for r in raw]
-    reviewed = {_location_key(v): v for v in before if v.get("reviewed")}
-    for value in values:
-        reviewed_value = reviewed.get(_location_key(value))
-        if reviewed_value:
+    reviewed: dict[str, list[dict]] = {}
+    for value in before:
+        if value.get("reviewed"):
+            reviewed.setdefault(json.dumps(_locator(value), sort_keys=True), []).append(value)
+    locators = [json.dumps(_locator(v), sort_keys=True) for v in values]
+    locator_counts = Counter(locators)
+    for value, locator in zip(values, locators):
+        matches = reviewed.get(locator, [])
+        if (len(matches) == 1 and locator_counts[locator] == 1
+                and value["unit"] in ("", matches[0]["unit"])):
             for name in ("value", "unit", "uncertain", "reviewed"):
-                value[name] = reviewed_value[name]
-    await _record(conn, doc_id, {"type": "reparse", "before": before, "after": values})
+                value[name] = matches[0][name]
+        elif matches:
+            value["uncertain"] = True
+    await _record(conn, doc_id, {"type": "reparse", "before": before, "after": values,
+                                "before_ordinals": [r["ordinal"] for r in raw],
+                                "before_revision": revision})
     await conn.execute("DELETE FROM rag.disclosure_values WHERE document_id=$1", doc_id)
+    return revision + 1
 
 
 async def apply_corrections(items: list[dict]) -> list[dict]:
@@ -173,17 +246,15 @@ async def apply_corrections(items: list[dict]) -> list[dict]:
             continue
         result = {"document_id": doc_id, "ordinal": ordinal}
         async with pool.acquire() as conn, conn.transaction():
-            await conn.fetchval(
-                "SELECT id FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id,
+            document = await conn.fetchrow(
+                "SELECT parse_revision FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id,
             )
-            raw = await conn.fetchval(
-                "SELECT payload FROM rag.disclosure_values WHERE document_id=$1 AND ordinal=$2",
-                doc_id, ordinal,
-            )
-            if raw is None:
-                results.append({**result, "status": "failed", "reason": "找不到该披露值"})
+            matched = await _correction_target(conn, document, item)
+            if matched is None:
+                results.append({**result, "status": "failed",
+                                "reason": "原格无法唯一确认，请使用最新待核验清单"})
                 continue
-            before = json.loads(raw)
+            ordinal, before = matched
             unit = provided_unit or before["unit"]
             if not unit:
                 results.append({**result, "status": "failed", "reason": "核验值缺少单位"})
@@ -199,6 +270,38 @@ async def apply_corrections(items: list[dict]) -> list[dict]:
             )
             results.append({**result, "status": "corrected"})
     return results
+
+
+async def _correction_target(conn, document, item: dict) -> tuple[int, dict] | None:
+    if document is None:
+        return None
+    doc_id, ordinal = item["document_id"], item["ordinal"]
+    rows = await conn.fetch(
+        "SELECT ordinal, payload FROM rag.disclosure_values WHERE document_id=$1", doc_id,
+    )
+    current = {r["ordinal"]: json.loads(r["payload"]) for r in rows}
+    locator = item.get("locator")
+    if locator is None:
+        revision = item.get("parse_revision")
+        candidates = []
+        if ordinal in current and revision in (None, document["parse_revision"]):
+            candidates.append(_locator(current[ordinal]))
+        if revision != document["parse_revision"]:
+            for record in await conn.fetch(
+                """SELECT change FROM rag.disclosure_history
+                   WHERE document_id=$1 AND change->>'type'='reparse'""", doc_id,
+            ):
+                snapshot = json.loads(record["change"])
+                if revision is not None and revision != snapshot.get("before_revision"):
+                    continue
+                before = snapshot["before"]
+                ordinals = snapshot.get("before_ordinals", range(1, len(before) + 1))
+                candidates.extend(_locator(v) for i, v in zip(ordinals, before) if i == ordinal)
+        if not candidates or any(key != candidates[0] for key in candidates):
+            return None
+        locator = candidates[0]
+    matches = [(i, value) for i, value in current.items() if _locator(value) == locator]
+    return matches[0] if len(matches) == 1 else None
 
 
 async def _record(conn, doc_id: str, change: dict) -> None:
@@ -290,7 +393,8 @@ async def select_values(
 ) -> list[dict]:
     rows = await store.get_pool().fetch(
         """
-        SELECT document_id, ordinal, payload FROM rag.disclosure_values AS v
+        SELECT v.document_id, v.ordinal, v.payload, d.parser_version
+        FROM rag.disclosure_values AS v JOIN rag.disclosure_documents AS d ON d.id=v.document_id
         WHERE document_id=ANY($1::text[]) AND year=ANY($2::int[])
           AND ($4::text IS NULL OR lower(metric)=lower($4))
           AND ($3::int IS NULL OR EXISTS (
@@ -302,8 +406,27 @@ async def select_values(
         [d["id"] for d in documents], years, anchor_year, metric,
     )
     lookup = {d["id"]: d for d in documents}
-    return [{**json.loads(r["payload"]), "document": lookup[r["document_id"]],
-             "ordinal": r["ordinal"]} for r in rows]
+    values = []
+    for row in rows:
+        value = json.loads(row["payload"])
+        if row["parser_version"] < PARSER_VERSION:
+            value["uncertain"] = True
+        values.append({**value, "document": lookup[row["document_id"]], "ordinal": row["ordinal"]})
+    return values
+
+
+async def select_passages(document_ids: list[str], terms: list[str]) -> list[dict]:
+    rows = await store.get_pool().fetch(
+        """
+        SELECT document_id, text, location FROM rag.disclosure_passages
+        WHERE document_id=ANY($1::text[]) AND EXISTS (
+            SELECT 1 FROM unnest($2::text[]) term WHERE strpos(lower(text), lower(term)) > 0
+        )
+        ORDER BY document_id, ordinal LIMIT 80
+        """,
+        document_ids, terms,
+    )
+    return [{**row, "location": json.loads(row["location"])} for row in rows]
 
 
 async def original_document(document_id: str):

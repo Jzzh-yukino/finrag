@@ -33,7 +33,7 @@ const PHASE_LABEL: Record<string, string> = {
   error: '失败',
   cancelled: '已取消',
 }
-const reviewIncomplete = computed(() => state.value.refusalReason.startsWith('答案校验未完成'))
+const reviewIncomplete = computed(() => state.value.refusalCode === 'answer_review_unavailable')
 const phaseLabel = computed(() => {
   if (running.value && state.value.timeline.at(-1)?.node === 'generate') return '正在核对原文'
   if (state.value.phase === 'refused' && reviewIncomplete.value) return '校验未完成'

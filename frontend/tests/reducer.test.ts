@@ -53,12 +53,14 @@ describe('finrag askReducer', () => {
     s = askReducer(s, {
       type: 'event',
       ev: {
-        event: 'refuse', reason: '证据不足或引用校验未通过',
+        event: 'refuse', reason: '审核服务稍后恢复',
+        refusal_reason: 'answer_review_unavailable',
         verdicts: [{ claim: '毛利率 99%', citation_id: 'c1', supported: false, missing: ['99%'] }],
         answer: '带病答案草稿', total_ms: 40,
       },
     })
     expect(s.phase).toBe('refused')
+    expect(s.refusalCode).toBe('answer_review_unavailable')
     expect(s.verdicts[0].supported).toBe(false)
     expect(s.verdicts[0].missing).toEqual(['99%'])
     expect(s.streamed).toBe('带病答案草稿')

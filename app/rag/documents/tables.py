@@ -183,12 +183,13 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
             found = period_headers(row, fiscal=bool(year_end), worksheet=table.is_worksheet)
             if found:
                 group_label, group_cell = "", None
-                periods.update(found)
+                periods = found
+                column_context = {}
+                fiscal_dates = {}
                 for i, cell in enumerate(row):
                     if i and cell.text:
                         column_context.setdefault(i, []).append(cell)
                 for i in found:
-                    fiscal_dates.pop(i, None)
                     if year_end:
                         fiscal_dates[i] = (year_end, row[0])
                 continue
@@ -260,6 +261,11 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 restated = [c for c in qualifiers if not c.uncertain and _RESTATED_PERIOD.search(c.text)]
                 supporting.extend(c.location for c in restated)
                 period_text = period.text
+                forecast = re.search(r"预计|预测|展望|预算|\b(?:forecast|budget)\b",
+                                     " ".join([table.section, *(c.text for c in qualifiers)]),
+                                     re.IGNORECASE)
+                column_forecast = re.search(r"(?:19|20)\d{2}\s*[Ee](?![a-zA-Z])", period_text)
+                explicit_actual = any(c.text.strip() == "实际值" for c in qualifiers)
                 fiscal_end, fiscal_caption = fiscal_dates.get(i, ("", None))
                 if fiscal_caption is not None:
                     supporting.append(fiscal_caption.location)
@@ -272,7 +278,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     "value": value, "raw": cell.text, "unit": unit, "scope": scope,
                     "uncertain": cell.uncertain or period.uncertain or row[0].uncertain
                     or any(c.uncertain for c, match in units if match) or value is None,
-                    "prediction": bool(re.search(r"预计|预测|展望|预算|E$", nearby)),
+                    "prediction": bool((column_forecast or forecast) and not explicit_actual),
                     "restated": bool(restated),
                     "section": table.section, "location": location,
                 })

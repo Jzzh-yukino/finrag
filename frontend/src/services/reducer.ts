@@ -22,6 +22,7 @@ export interface AskState {
   citations: Citation[] // 终态才有
   verdicts: Verdict[]
   refusalReason: string
+  refusalCode: string
   status: string
   retryCount: number
   totalMs?: number
@@ -36,6 +37,7 @@ export const initialState: AskState = {
   citations: [],
   verdicts: [],
   refusalReason: '',
+  refusalCode: '',
   status: '',
   retryCount: 0,
 }
@@ -92,6 +94,7 @@ function applyEvent(state: AskState, ev: RagEvent): AskState {
         ...state,
         phase: 'refused',
         refusalReason: e.reason,
+        refusalCode: e.refusal_reason ?? '',
         verdicts: e.verdicts ?? [],
         streamed: e.answer ?? state.streamed,
         citations: e.citations ?? state.citations,
