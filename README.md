@@ -1,6 +1,6 @@
 # FinRAG
 
-[![CI](https://github.com/ASDFGHJKL12345678SZ5/finrag/actions/workflows/ci.yml/badge.svg)](https://github.com/ASDFGHJKL12345678SZ5/finrag/actions/workflows/ci.yml)
+[![CI](https://github.com/Jzzh-yukino/finrag/actions/workflows/ci.yml/badge.svg)](https://github.com/Jzzh-yukino/finrag/actions/workflows/ci.yml)
 
 面向财报和研报的问答系统，可查财务表里的数字、做简单计算，并回到原文核对。
 
