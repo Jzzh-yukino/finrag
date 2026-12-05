@@ -34,6 +34,8 @@ _STATEMENT_TITLE = re.compile(
     re.IGNORECASE,
 )
 _PAGE_COUNTER = re.compile(r"([1-9]\d*)[/／]([1-9]\d*)")
+_CAUSE_LINE = re.compile(r"主要受|主要由于|主要因为|主要系|主要原因是|归因于")
+_MOVEMENT = re.compile(r"下降|下滑|减少|增长|上升|增加")
 
 
 @dataclass
@@ -44,7 +46,7 @@ class _NativeTail:
     grid: list[tuple[float, float]]
 
 
-def parse_pdf(data: bytes, *, external: bool = False,
+def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
               passages: list[Cell] | None = None) -> list[Table]:
     import pdfplumber
 
@@ -99,12 +101,15 @@ def parse_pdf(data: bytes, *, external: bool = False,
                     previous_bottom = tab.bbox[3]
                     native_tail = _NativeTail(table, page, previous_bottom, grid)
             scan_raster = None
+            if native_only and not words:
+                scan, anchors, native_tail = None, None, None
+                continue
             if not words:
                 scan_raster = page.to_image(resolution=144)
                 words = read_image(
                     scan_raster.original, origin, scale=scan_raster.scale, external=external,
                 )
-            elif page.images:
+            elif page.images and not native_only:
                 for obj in page.images:
                     x0, top, x1, bottom = obj["x0"], obj["top"], obj["x1"], obj["bottom"]
                     bounds = (max(0, x0), max(0, top), min(page.width, x1), min(page.height, bottom))
@@ -115,14 +120,8 @@ def parse_pdf(data: bytes, *, external: bool = False,
                         image.original, origin, scale=image.scale, offset=bounds[:2], external=external,
                     ))
             if passages is not None:
-                for line in line_groups(words):
-                    text = " ".join(c.text for c in line)
-                    if len(text) >= 12 and not any(c.uncertain for c in line):
-                        boxes = [c.location["bbox"] for c in line]
-                        bounds = [min(b[0] for b in boxes), min(b[1] for b in boxes),
-                                  max(b[2] for b in boxes), max(b[3] for b in boxes)]
-                        passages.append(Cell(text, {**origin, "bbox": bounds}))
-            if native and not page.images:
+                passages.extend(_page_passages(words, origin))
+            if native and (native_only or not page.images):
                 continue
             continuation = any(CONTINUED.search(c.text) for c in words[:12])
             rows, columns = layout(words, anchors if continuation else None)
@@ -156,6 +155,57 @@ def parse_pdf(data: bytes, *, external: bool = False,
                 tables.append(scan)
             anchors = columns
     return tables
+
+
+def _page_passages(words: list[Cell], origin: dict) -> list[Cell]:
+    paragraphs = []
+    previous: list[Cell] = []
+    headings: dict[int, Cell] = {}
+    for line in line_groups(words):
+        runs: list[list[Cell]] = []
+        for word in line:
+            box = word.location["bbox"]
+            if not runs or box[0] - runs[-1][-1].location["bbox"][2] > 2.5 * (box[3] - box[1]):
+                runs.append([])
+            runs[-1].append(word)
+        current = []
+        for run in runs:
+            text = " ".join(word.text for word in run).strip()
+            boxes = [word.location["bbox"] for word in run]
+            bounds = [boxes[0][0], min(b[1] for b in boxes),
+                      max(b[2] for b in boxes), max(b[3] for b in boxes)]
+            cell = Cell(text, {**origin, "bbox": bounds}, any(word.uncertain for word in run))
+            current.append(cell)
+            if cell.uncertain:
+                continue
+            nearby = [p for p in previous if not p.uncertain and _same_text_column(p, cell)]
+            prior = nearby[0] if len(nearby) == 1 else None
+            if prior and scope_of(prior.text) and not _MOVEMENT.search(prior.text) and len(prior.text) < 40:
+                headings[id(cell)] = prior
+            if prior and _CAUSE_LINE.match(text) and _MOVEMENT.search(prior.text):
+                bx = prior.location["bbox"]
+                combined = [min(bx[0], bounds[0]), bx[1], max(bx[2], bounds[2]), bounds[3]]
+                location = {**origin, "bbox": combined}
+                heading = headings.get(id(prior))
+                if heading:
+                    location["heading"] = {**heading.location, "text": heading.text}
+                paragraphs.append(Cell(f"{prior.text}\n{text}", location))
+            elif len(text) >= 12:
+                location = dict(cell.location)
+                heading = headings.get(id(cell))
+                if heading:
+                    location["heading"] = {**heading.location, "text": heading.text}
+                paragraphs.append(Cell(text, location))
+        headings = {id(cell): headings[id(cell)] for cell in current if id(cell) in headings}
+        previous = current
+    return paragraphs
+
+
+def _same_text_column(previous: Cell, current: Cell) -> bool:
+    x0, top, _, bottom = current.location["bbox"]
+    px, ptop, _, pb = previous.location["bbox"]
+    height = max(bottom - top, pb - ptop)
+    return abs(px - x0) <= height and 0 <= top - pb <= height * 1.3
 
 
 def _scan_header_boundary(rows: list[list[Cell]], page_height: float) -> float:

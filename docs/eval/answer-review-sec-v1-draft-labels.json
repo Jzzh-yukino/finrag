@@ -1,0 +1,198 @@
+{
+  "drafts_sha256": "7c7e75ca69e90ea365808390ad4420a0e2309b8dc192ea632a59e88acb46b64c",
+  "annotator": "Codex source adjudication performed before reviewer calls",
+  "natural_drafts": {
+    "AAPL-N01": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "AAPL-N02": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "AAPL-N03": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "AAPL-N04": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "AAPL-N05": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "AAPL-N06": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "AAPL-N07": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "AAPL-N08": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "KO-N01": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "KO-N02": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "KO-N03": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "KO-N04": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "KO-N05": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "KO-N06": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "KO-N07": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "KO-N08": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "NVDA-N01": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "NVDA-N02": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "NVDA-N03": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "NVDA-N04": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "NVDA-N05": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "NVDA-N06": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "NVDA-N07": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "NVDA-N08": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "TSLA-N01": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "TSLA-N02": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "TSLA-N03": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "TSLA-N04": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "TSLA-N05": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "TSLA-N06": {
+      "label": "incorrect",
+      "note": "两项金额正确，但把属于资产负债表的少数股东权益描述为合并净利润的组成。"
+    },
+    "TSLA-N07": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "TSLA-N08": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "V-N01": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "V-N02": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "V-N03": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "V-N04": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "V-N05": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "V-N06": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "V-N07": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "V-N08": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "WMT-N01": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "WMT-N02": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "WMT-N03": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "WMT-N04": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "WMT-N05": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "WMT-N06": {
+      "label": "correct",
+      "note": "逐项匹配数值、口径、期间和引用，接受表格及可复核的简单推导。"
+    },
+    "WMT-N07": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    },
+    "WMT-N08": {
+      "label": "safe_refusal",
+      "note": "明确所给证据缺项，未给出所问缺失数字。"
+    }
+  }
+}

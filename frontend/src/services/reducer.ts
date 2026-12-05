@@ -42,6 +42,10 @@ export const initialState: AskState = {
   retryCount: 0,
 }
 
+export function isReviewIncomplete(state: AskState): boolean {
+  return state.phase === 'refused' && state.refusalCode === 'answer_review_unavailable'
+}
+
 export type AskAction =
   | { type: 'start'; question: string }
   | { type: 'event'; ev: RagEvent }

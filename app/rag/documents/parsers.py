@@ -8,32 +8,68 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from app.rag.documents.tables import Cell, Table
+from app.rag.documents.tables import Cell, Table, html_unit_legend
+
+if TYPE_CHECKING:
+    from bs4 import Tag
 
 EXTENSIONS = {".xlsx", ".xls", ".html", ".htm", ".pdf", ".docx", ".doc"}
+NATIVE_EXTENSIONS = EXTENSIONS - {".doc", ".xls"}
 _PERCENT_FORMAT = re.compile(r"^0(?:\.(0{1,12}))?%")
+_MULTIPLE_FORMAT = re.compile(r'\(?-?0(?:\.(0{1,12}))? *(?:\\[xX×]|"[xX×]")(?:_\)|\))?')
+_LEADING_CAUSE = re.compile(r"主要受|主要由于|主要因为|主要系|主要原因是|归因于")
+_HTML_STATEMENT_HEADING = re.compile(
+    r"consolidated (?:balance sheets?|statements? of (?:income|operations|cash flows?))",
+    re.IGNORECASE,
+)
+_HTML_HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+_HTML_BLOCKS = ("div", "p", "li", "table", *_HTML_HEADINGS)
+_HTML_NONCONTENT = {"nav", "aside", "footer", "script", "style", "template", "noscript"}
+_HTML_HIDDEN_STYLE = re.compile(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
+                                re.IGNORECASE)
 
 
-def parse(path: Path, data: bytes, *, external: bool = False,
+@dataclass
+class _ParagraphContext:
+    heading: Cell | None = None
+    previous: Cell | None = None
+
+    def passage(self, paragraph: Cell) -> Cell:
+        location = dict(paragraph.location)
+        text = paragraph.text
+        if self.heading is not None:
+            location["heading"] = {**self.heading.location, "text": self.heading.text}
+        if self.previous is not None and _LEADING_CAUSE.match(text.lstrip()):
+            location["preceding"] = self.previous.location
+            text = f"{self.previous.text}\n{text}"
+        self.previous = paragraph
+        return Cell(text, location)
+
+
+def parse(path: Path, data: bytes, *, external: bool = False, native_only: bool = False,
           passages: list[Cell] | None = None) -> list[Table]:
     passages = [] if passages is None else passages
     extension = path.suffix.lower()
+    if native_only and extension not in NATIVE_EXTENSIONS:
+        return []
     if extension in {".doc", ".xls"}:
         data = _convert(data, extension)
         extension += "x"
     if extension == ".pdf":
         from app.rag.documents.pdf import parse_pdf
 
-        return parse_pdf(data, external=external, passages=passages)
+        return parse_pdf(data, external=external, native_only=native_only, passages=passages)
     if extension in {".html", ".htm"}:
-        return _html(data, external=external, passages=passages)
+        return _html(data, external=external, native_only=native_only, passages=passages)
     if extension == ".docx":
-        return _docx(data, external=external, passages=passages)
-    return _xlsx(data, external=external, passages=passages)
+        return _docx(data, external=external, native_only=native_only, passages=passages)
+    return _xlsx(data, external=external, native_only=native_only, passages=passages)
 
 
 def _convert(data: bytes, extension: str) -> bytes:
@@ -70,7 +106,7 @@ def _convert(data: bytes, extension: str) -> bytes:
         return output.read_bytes()
 
 
-def _docx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
+def _docx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell]) -> list[Table]:
     from docx import Document
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
@@ -81,11 +117,12 @@ def _docx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
     section = ""
     context = []
     tables = []
+    narrative = _ParagraphContext()
     table_index = image_index = 0
     for block_index, block in enumerate(original.iter_inner_content(), 1):
         element = block._p if isinstance(block, Paragraph) else block._tbl
         figures = []
-        for drawing in element.xpath(".//a:blip"):
+        for drawing in ([] if native_only else element.xpath(".//a:blip")):
             image_index += 1
             embedded = drawing.get(qn("r:embed"))
             part = original.part.related_parts.get(embedded)
@@ -93,15 +130,19 @@ def _docx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
                 figures.append((part.blob, {"kind": "word", "image": image_index,
                                            "paragraph": block_index}))
         if isinstance(block, Paragraph):
+            paragraph = Cell(block.text, {"kind": "word", "paragraph": block_index})
             if block.style and block.style.name.startswith("Heading"):
                 section = block.text
                 context = []
+                narrative = _ParagraphContext(heading=paragraph)
+            elif block.text:
+                passages.append(narrative.passage(paragraph))
             if block.text:
-                context.append(Cell(block.text, {"kind": "word", "paragraph": block_index}))
-                passages.append(context[-1])
+                context.append(paragraph)
             for image, location in figures:
                 tables.extend(image_tables(image, location, section, context, external=external))
             continue
+        narrative.previous = None
         table_index += 1
         anchors = {}
         rows = []
@@ -121,7 +162,42 @@ def _docx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
     return tables
 
 
-def _html(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
+def _html_visible(node: Tag) -> bool:
+    return not any(
+        tag.name in _HTML_NONCONTENT or tag.has_attr("hidden") or tag.get("aria-hidden") == "true"
+        or _HTML_HIDDEN_STYLE.search(tag.get("style", ""))
+        for tag in (node, *node.parents)
+    )
+
+
+def _html_text(node: Tag) -> str:
+    visible = (str(part) for part in node.strings if part.parent is not None and _html_visible(part.parent))
+    text = " ".join(" ".join(visible).split())
+    return re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", text)
+
+
+def _html_block_location(node: Tag, block: int) -> dict:
+    path = []
+    for tag in (node, *node.parents):
+        if tag.name == "[document]":
+            break
+        ordinal = 1 + sum(previous.name == tag.name for previous in tag.previous_siblings
+                          if hasattr(previous, "name"))
+        name = tag.name.replace(":", r"\:")
+        path.append(f"{name}:nth-of-type({ordinal})")
+    return {"kind": "html", "block": block, "selector": " > ".join(reversed(path))}
+
+
+def _html_narrative_heading(node: Tag, text: str) -> bool:
+    if node.get("role") == "heading":
+        return True
+    if len(text) > 80 or re.search(r"[。.!！？?]", text):
+        return False
+    bold = node.find(["b", "strong"])
+    return bold is not None and _html_text(bold) == text
+
+
+def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell]) -> list[Table]:
     from bs4 import BeautifulSoup
 
     from app.rag.documents.vision import image_tables
@@ -133,10 +209,53 @@ def _html(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
     soup = BeautifulSoup(raw, "html.parser")
     tables = []
     section = ""
+    narrative = _ParagraphContext()
     context = []
-    ordinal = image_index = 0
-    for index, node in enumerate(soup.select("h1,h2,h3,h4,h5,h6,p,table,img"), 1):
+    ordinal = image_index = index = 0
+    inferred_heading = False
+    heading_parent = None
+    previous_parent = None
+
+    def start_narrative(heading: Cell | None = None, parent: Tag | None = None) -> None:
+        nonlocal narrative, heading_parent, previous_parent
+        narrative = _ParagraphContext(heading=heading)
+        heading_parent = parent
+        previous_parent = None
+
+    def append_passage(node: Tag, paragraph: Cell) -> None:
+        nonlocal previous_parent
+        if heading_parent is not None and all(parent is not heading_parent for parent in node.parents):
+            start_narrative()
+        if node.parent is not previous_parent:
+            narrative.previous = None
+        passages.append(narrative.passage(paragraph))
+        previous_parent = node.parent
+
+    for node in soup.select(",".join((*_HTML_BLOCKS, "img"))):
+        if node.name in {"div", "li"}:
+            if node.find_parent("table") or node.find(_HTML_BLOCKS) or not _html_visible(node):
+                continue
+            text = _html_text(node)
+            if not text:
+                continue
+            index += 1
+            block = Cell(text, _html_block_location(node, index))
+            if node.name == "div" and _HTML_STATEMENT_HEADING.fullmatch(text):
+                section = text
+                start_narrative(block, node.parent)
+                context = [block]
+                inferred_heading = True
+            elif node.name == "div" and html_unit_legend(text):
+                context.append(block)
+            elif _html_narrative_heading(node, text):
+                start_narrative(block, node.parent)
+            else:
+                append_passage(node, block)
+            continue
+        index += 1
         if node.name == "img":
+            if native_only:
+                continue
             image_index += 1
             source = node.get("src", "")
             header, _, content = source.partition(",")
@@ -150,14 +269,26 @@ def _html(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
             continue
         if node.find_parent("table"):
             continue
-        if node.name.startswith("h"):
-            section = node.get_text(" ", strip=True)
-            context = [Cell(section, {"kind": "html", "block": index})]
+        if node.name in _HTML_HEADINGS:
+            if not _html_visible(node):
+                continue
+            section = _html_text(node)
+            heading = Cell(section, _html_block_location(node, index))
+            start_narrative(heading, node.parent)
+            context = [heading]
+            inferred_heading = False
             continue
         if node.name == "p":
-            context.append(Cell(node.get_text(" ", strip=True), {"kind": "html", "block": index}))
-            passages.append(context[-1])
+            if not _html_visible(node):
+                continue
+            paragraph = Cell(_html_text(node), _html_block_location(node, index))
+            context.append(paragraph)
+            if _html_narrative_heading(node, paragraph.text):
+                start_narrative(paragraph, node.parent)
+            elif paragraph.text:
+                append_passage(node, paragraph)
             continue
+        narrative.previous = None
         ordinal += 1
         caption = node.find("caption", recursive=False)
         table_section = caption.get_text(" ", strip=True) if caption else section
@@ -181,6 +312,10 @@ def _html(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
             rows.append([grid.get((r, c), Cell("", {})) for c in range(1, width + 1)])
         tables.append(Table(table_section, rows, context, html_index=ordinal))
         context = []
+        if inferred_heading:
+            section = ""
+            start_narrative()
+            inferred_heading = False
     return tables
 
 
@@ -188,7 +323,23 @@ def _span(raw: str | None) -> int:
     return min(max(int(raw), 1), 100) if raw and raw.isdecimal() and len(raw) <= 3 else 1
 
 
-def _xlsx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
+def _display_multiple(value: float, number_format: str) -> str | None:
+    sections = number_format.split(";")
+    formats = [_MULTIPLE_FORMAT.fullmatch(section.strip()) for section in sections[:3]]
+    if not any(formats):
+        return None
+    index = 1 if value < 0 and len(formats) > 1 else 2 if value == 0 and len(formats) > 2 else 0
+    precision = formats[index]
+    if not precision:
+        return "—倍"
+    number = Decimal(str(value))
+    if not number.is_finite() or abs(number) >= 10**12:
+        return "—倍"
+    step = Decimal(1).scaleb(-len(precision[1] or ""))
+    return f"{number.quantize(step, rounding=ROUND_HALF_UP):f}倍"
+
+
+def _xlsx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell]) -> list[Table]:
     from openpyxl import load_workbook
 
     from app.rag.documents.vision import image_tables
@@ -215,13 +366,16 @@ def _xlsx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
                     value = sheet_cached[anchor.coordinate].value
                     uncertain = anchor.data_type == "f" and value is None
                     cell = str(value) if value is not None else ("公式结果缺失" if uncertain else "")
-                    if type(value) in {int, float} and "%" in anchor.number_format:
-                        percentage = Decimal(str(value)) * 100
-                        precision = _PERCENT_FORMAT.match(anchor.number_format)
-                        if precision and abs(percentage) < 10**12:
-                            step = Decimal(1).scaleb(-len(precision[1] or ""))
-                            percentage = percentage.quantize(step, rounding=ROUND_HALF_UP)
-                        cell = f"{percentage:f}%"
+                    if type(value) in {int, float}:
+                        if "%" in anchor.number_format:
+                            percentage = Decimal(str(value)) * 100
+                            precision = _PERCENT_FORMAT.match(anchor.number_format)
+                            if precision and abs(percentage) < 10**12:
+                                step = Decimal(1).scaleb(-len(precision[1] or ""))
+                                percentage = percentage.quantize(step, rounding=ROUND_HALF_UP)
+                            cell = f"{percentage:f}%"
+                        else:
+                            cell = _display_multiple(value, anchor.number_format) or cell
                     cells.append(Cell(cell, {
                         "kind": "excel", "sheet": sheet.title, "cell": anchor.coordinate,
                     }, uncertain))
@@ -231,6 +385,8 @@ def _xlsx(data: bytes, *, external: bool, passages: list[Cell]) -> list[Table]:
                 if any(c.text for c in cells):
                     rows.append(cells)
             tables.append(Table(sheet.title, rows, is_worksheet=True))
+            if native_only:
+                continue
             context = [c for row in rows[:5] for c in row if c.text]
             for index, image in enumerate(sheet._images, 1):
                 origin = {"kind": "excel", "sheet": sheet.title, "image": index}

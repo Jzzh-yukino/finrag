@@ -13,15 +13,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 # 正文里的六类指标：metric -> (正则, 单位)
 _BODY_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
-    ("营业收入", re.compile(r"实现营业收入\s*([-\d,]+(?:\.\d+)?)\s*亿元"), "亿元"),
+    ("营业收入", re.compile(r"实现营业收入\s*(-?\d[\d,]*(?:\.\d+)?)\s*亿元"), "亿元"),
     ("同比增长", re.compile(r"同比增长\s*(-?\d+(?:\.\d+)?)\s*%"), "%"),
-    ("归母净利润", re.compile(r"归母净利润\s*([-\d,]+(?:\.\d+)?)\s*亿元"), "亿元"),
+    ("归母净利润", re.compile(r"归母净利润\s*(-?\d[\d,]*(?:\.\d+)?)\s*亿元"), "亿元"),
     ("毛利率", re.compile(r"毛利率\s*(\d+(?:\.\d+)?)\s*%"), "%"),
     ("研发费用率", re.compile(r"研发费用率\s*(\d+(?:\.\d+)?)\s*%"), "%"),
-    ("经营性现金流", re.compile(r"经营性现金流净额\s*([-\d,]+(?:\.\d+)?)\s*亿元"), "亿元"),
+    ("经营性现金流", re.compile(r"经营性现金流净额\s*(-?\d[\d,]*(?:\.\d+)?)\s*亿元"), "亿元"),
 )
 _TABLE_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([-\d,.]+)\s*(亿元)\s*\|\s*([\d.]+)\s*%\s*\|\s*$")
 
@@ -59,6 +60,18 @@ def doc_from_report(report) -> IngestDoc:
 
 def _num(raw: str) -> float:
     return float(raw.replace(",", ""))
+
+
+def supports_body_fact(text: str, metric: str, answer: str) -> bool:
+    for label, pattern, unit in _BODY_PATTERNS:
+        if label != metric or not answer.endswith(unit):
+            continue
+        try:
+            expected = Decimal(answer.removesuffix(unit).replace(",", ""))
+        except InvalidOperation:
+            return False
+        return any(Decimal(match[1].replace(",", "")) == expected for match in pattern.finditer(text))
+    return False
 
 
 def _chunk_index_for(chunks: list, needle: str) -> int:

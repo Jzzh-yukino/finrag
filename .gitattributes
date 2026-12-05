@@ -1,0 +1,2 @@
+# The evaluation reports commit to the exact bytes of their JSON inputs and outputs.
+docs/eval/answer-review-*.json -text whitespace=cr-at-eol

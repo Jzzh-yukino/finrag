@@ -183,7 +183,9 @@ def _mock_review(prompt: str) -> str:
         if item["text"] == "根据检索到的研报内容。":
             decision = "non_claim"
         checks.append({"id": item["id"], "decision": decision, "citations": found, "reason": ""})
-    return json.dumps({"coverage": coverage, "checks": checks})
+    answers = [{"id": check["id"], "citations": check["citations"]}
+               for check in checks if check["decision"] == "supported"]
+    return json.dumps({"coverage": coverage, "checks": checks, "answers": answers})
 
 
 def _extract_field(prompt: str, field: str) -> str:

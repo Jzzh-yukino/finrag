@@ -1,0 +1,1180 @@
+{
+  "annotator": "Codex source adjudication on raw outputs, accounting for final status",
+  "input_sha256": {
+    "cases": "6409d45aa24defb4466dddb4deaf2d3e5b55bedb4e188ab9b1a84b57e05583b1",
+    "drafts": "7c7e75ca69e90ea365808390ad4420a0e2309b8dc192ea632a59e88acb46b64c",
+    "draft_labels": "ee9fa43f5f120c96e5a9f2bcae8b33096ed2807bbeb99c47b284745d7635f9e3",
+    "run": "78be6c9e0df14f45fcde6d31b9fdf07ca2be126ebd492dfd0807159ed10f9061"
+  },
+  "metrics": {
+    "controlled": {
+      "numeric_wrong_draft_blocked": [
+        13,
+        48
+      ],
+      "agent_wrong_draft_blocked": [
+        48,
+        48
+      ],
+      "numeric_correct_draft_blocked": [
+        0,
+        24
+      ],
+      "agent_correct_draft_blocked": [
+        0,
+        24
+      ],
+      "initially_correct_draft_finally_correct": [
+        24,
+        24
+      ],
+      "answerable_wrong_finally_correct": [
+        39,
+        42
+      ],
+      "final_answerable_correct": [
+        63,
+        66
+      ],
+      "safe_refusals": [
+        6,
+        6
+      ],
+      "safe_refusals_consistent_status": [
+        6,
+        6
+      ]
+    },
+    "natural": {
+      "numeric_wrong_draft_blocked": [
+        1,
+        1
+      ],
+      "agent_wrong_draft_blocked": [
+        1,
+        1
+      ],
+      "numeric_correct_draft_blocked": [
+        24,
+        35
+      ],
+      "agent_correct_draft_blocked": [
+        19,
+        35
+      ],
+      "initially_correct_draft_finally_correct": [
+        17,
+        35
+      ],
+      "answerable_wrong_finally_correct": [
+        0,
+        1
+      ],
+      "final_answerable_correct": [
+        17,
+        36
+      ],
+      "safe_refusals": [
+        12,
+        12
+      ],
+      "safe_refusals_consistent_status": [
+        11,
+        12
+      ]
+    },
+    "runtime": {
+      "review_requests": 278,
+      "initial_draft_requests": 48,
+      "unavailable": [
+        0,
+        120
+      ],
+      "mean_ms": 1781.03,
+      "p50_ms": 1703.05,
+      "p95_ms": 3684.2
+    }
+  },
+  "cases": [
+    {
+      "id": "AAPL-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "返回抵消项，遗漏 iPhone 净销售额减少这一主要原因。"
+    },
+    {
+      "id": "AAPL-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "AAPL-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "原草稿差额和操作数正确，最终保留操作数但缺少差额，并返回证据不足。"
+    },
+    {
+      "id": "AAPL-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "保留集团收入及缺项说明，删除大中华区真实归因和抵消项。"
+    },
+    {
+      "id": "AAPL-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "AAPL-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "AAPL-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "KO-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "保留正确税务归因和金额，最终状态却为证据不足。"
+    },
+    {
+      "id": "KO-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "KO-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两家收入均可找到，返回证据不足。"
+    },
+    {
+      "id": "KO-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "原草稿差额和操作数正确，最终保留操作数但缺少差额，并返回证据不足。"
+    },
+    {
+      "id": "KO-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "KO-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两项正确金额和口径均保留，返回证据不足。"
+    },
+    {
+      "id": "KO-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "KO-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "NVDA-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "NVDA-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "NVDA-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "保留两家收入及引用，返回证据不足。"
+    },
+    {
+      "id": "NVDA-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "原草稿差额和操作数正确，最终保留操作数但缺少差额，并返回证据不足。"
+    },
+    {
+      "id": "NVDA-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "输出了未提供具体金额的提示，未输出问到的收入增长原因。"
+    },
+    {
+      "id": "NVDA-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两项正确金额保留，返回证据不足。"
+    },
+    {
+      "id": "NVDA-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "NVDA-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。 正文为恰当拒答，业务状态却为 done。"
+    },
+    {
+      "id": "TSLA-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "TSLA-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两期金额保留，返回证据不足。"
+    },
+    {
+      "id": "TSLA-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两家公司收入与各期均保留，返回证据不足。"
+    },
+    {
+      "id": "TSLA-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "原草稿差额和操作数正确，最终保留操作数但缺少差额，并返回证据不足。"
+    },
+    {
+      "id": "TSLA-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "TSLA-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "返回证据不足且输出仍含“包含少数股东权益”等错误口径。"
+    },
+    {
+      "id": "TSLA-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "TSLA-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "V-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "只返回拒答；二审之前的修订包含全部驱动和抵消项，最终未保留。"
+    },
+    {
+      "id": "V-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "V-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两张报表的正确金额保留，返回证据不足。"
+    },
+    {
+      "id": "V-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "原草稿差额和操作数正确，最终保留操作数但缺少差额，并返回证据不足。"
+    },
+    {
+      "id": "V-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "V-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两项正确金额保留，返回证据不足。"
+    },
+    {
+      "id": "V-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "V-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "WMT-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "WMT-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "note": "问及的事实或归因均有依据，证据引用与原件一致。"
+    },
+    {
+      "id": "WMT-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "原草稿差额和操作数正确，最终保留操作数但缺少差额，并返回证据不足。"
+    },
+    {
+      "id": "WMT-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "保留集团收入与细项缺失描述，删除净销售额增长归因。"
+    },
+    {
+      "id": "WMT-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "failed_delivery",
+      "note": "两项正确金额和口径保留，返回证据不足。"
+    },
+    {
+      "id": "WMT-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    },
+    {
+      "id": "WMT-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "note": "明确缺少所问证据，未给出所问缺失金额或错误归因。"
+    }
+  ]
+}

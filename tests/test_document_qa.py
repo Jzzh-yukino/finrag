@@ -94,6 +94,27 @@ def test_excel_columns_distinguish_fiscal_year_quarter_and_yoy(tmp_path, client)
     assert ask("年上半年")["status"] == "insufficient"
 
 
+def test_stockholder_attribution_in_a_metric_name_is_not_a_ratio(tmp_path, client):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "P&L"
+    sheet.append(["Income statement for DHL Group expressed in € 000,000s*"])
+    sheet.append(["Item", "FY 2023"])
+    sheet.append(["Net profit", 3950])
+    sheet.append(["Net profit attributable to DPAG shareholders", 3677])
+    path = tmp_path / "DHL股东应占.xlsx"
+    workbook.save(path)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({path.name: {"company": "DHL集团", "excel_sheets": {
+        sheet.title: {"scope": "合并"},
+    }}}), encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--manifest", str(manifest))[0]["id"]
+    body = client.post("/ask/sync", json={"document_id": doc_id, "question":
+        "DHL集团2023财年在「P&L」工作表中的德意志邮政股份公司股东应占净利润是多少？"}).json()
+    assert body["status"] == "done" and "3677百万欧元" in body["answer"], body
+    assert body["citations"][0]["location"]["cell"] == "B4"
+
+
 def test_excel_preserves_euro_legend_and_row_specific_units(tmp_path, client):
     book = Workbook()
     sheet = book.active
@@ -160,6 +181,31 @@ def test_excel_limits_value_and_yoy_search_to_the_requested_sheet(tmp_path, clie
     assert [t["node"] for t in yoy["trace"]].count("disclosure_supplement") == 1
 
 
+def test_year_end_uses_fourth_quarter_stock_in_balance_sheet(tmp_path, client):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Balance Sheet"
+    sheet.append(["Balance sheet expressed in € 000,000s*"])
+    sheet.append(["Item", "Q3 2023", "Q4 2023"])
+    sheet.append(["Total assets", 54, 61])
+    flow = workbook.create_sheet("Profit and Loss")
+    flow.append(["Income statement expressed in € 000,000s*"])
+    flow.append(["Item", "Q4 2023"])
+    flow.append(["Revenue", 12])
+    path = tmp_path / "年末存量公司.xlsx"
+    workbook.save(path)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({path.name: {"scope": "合并"}}), encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--manifest", str(manifest))[0]["id"]
+    body = client.post("/ask/sync", json={"document_id": doc_id, "question":
+        "2023年末在「Balance Sheet」工作表中的Total assets是多少？"}).json()
+    assert body["status"] == "done" and "61百万欧元" in body["answer"], body
+    assert "第4季度末" in body["answer"] and body["citations"][0]["location"]["cell"] == "C3"
+    absent = client.post("/ask/sync", json={"document_id": doc_id, "question":
+        "2023年末在「Profit and Loss」工作表中的Revenue是多少？"}).json()
+    assert absent["status"] == "insufficient", absent
+
+
 def test_excel_uses_displayed_percentage_precision_and_flags_uncached_formula(tmp_path, client):
     book = Workbook()
     sheet = book.active
@@ -183,6 +229,146 @@ def test_excel_uses_displayed_percentage_precision_and_flags_uncached_formula(tm
     assert "为 7%" in ratio["answer"]
     assert ratio["citations"][0]["location"]["cell"] == "B2"
     assert ask("Tax rate")["status"] == "insufficient"
+
+
+def test_excel_multiple_uses_displayed_digits_and_respects_unavailable_format(tmp_path, client):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Balance Sheet"
+    sheet.append(["Balance sheet expressed in € 000,000s*"])
+    sheet.append(["Item", "Q3 2023", "Q4 2023"])
+    sheet.append(["Net debt/EBITDA", -4.62, 1.64])
+    sheet["B3"].number_format = sheet["C3"].number_format = r'0.0\x_);"nm"'
+    path = tmp_path / "倍数披露公司.xlsx"
+    workbook.save(path)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({path.name: {"scope": "合并"}}), encoding="utf-8")
+    entry = import_directory(tmp_path, "--manifest", str(manifest))[0]
+    request = {"document_id": entry["id"], "question": "2023年第4季度Net debt/EBITDA是多少？"}
+    reply = client.post("/ask/sync", json=request).json()
+    assert reply["status"] == "done" and "1.6倍" in reply["answer"], reply
+    assert reply["citations"][0]["location"]["cell"] == "C3"
+    request["question"] = "2023年第3季度Net debt/EBITDA是多少？"
+    unavailable = client.post("/ask/sync", json=request).json()
+    assert unavailable["status"] == "insufficient" and "4.62" not in unavailable["answer"], unavailable
+
+
+def test_html_grouped_quarter_and_year_headers_bind_each_value_to_its_source(tmp_path, client):
+    import asyncio
+
+    import asyncpg
+
+    from app.core.config import get_settings
+
+    report = tmp_path / "英文披露公司.html"
+    report.write_text("""<div><font>CONSOLIDATED STATEMENTS OF INCOME</font></div>
+    <div>(In millions, except per share amounts)</div><div><table>
+    <tr><td></td><td colspan="4">Quarter Ended December 31,</td>
+    <td colspan="4">Year Ended December 31,</td></tr>
+    <tr><td></td><td colspan="2">2023</td><td colspan="2">2024</td>
+    <td colspan="2">2023</td><td colspan="2">2024</td></tr>
+    <tr><td></td><td colspan="4">(unaudited)</td><td colspan="4"></td></tr>
+    <tr><td>Revenues</td><td>$</td><td>80</td><td>$</td><td>96</td>
+    <td>$</td><td>300</td><td>$</td><td>350</td></tr>
+    <tr><td>Basic net income per share</td><td>$</td><td>1.7</td><td>$</td><td>2.1</td>
+    <td>$</td><td>5.8</td><td>$</td><td>8.1</td></tr>
+    </table></div>""", encoding="utf-8")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({report.name: {"html_tables": {"1": {"currency": "USD"}}}}),
+                        encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--manifest", str(manifest), "--reparse")[0]["id"]
+    for period, metric, amount, parent, column in [
+        ("财年", "Revenues", "350百万美元", 6, 9),
+        ("第4季度", "Revenues", "96百万美元", 2, 5),
+        ("第4季度", "Basic net income per share", "2.1美元/股", 2, 5),
+    ]:
+        request = {"question": f"2024{period}在 Consolidated Statements of Income 中的{metric}是多少？",
+                   "document_id": doc_id}
+        sync = client.post("/ask/sync", json=request).json()
+        terminal = [json.loads(line[6:]) for line in client.post("/ask", json=request).text.splitlines()
+                    if line.startswith("data: ")][-1]
+        assert sync["status"] == "done" and amount in sync["answer"], sync
+        assert period in sync["answer"] and sync["answer"] == terminal["answer"]
+        location = sync["citations"][0]["location"]
+        assert location["column"] == column
+        assert {"kind": "html", "table": 1, "row": 1, "column": parent} in location["headers"]
+        assert sync["citations"] == terminal["citations"]
+
+    async def seed_old_period_mapping():
+        db = await asyncpg.connect(get_settings().pg_dsn)
+        try:
+            await db.execute("UPDATE rag.disclosure_documents SET parser_version=3 WHERE id=$1", doc_id)
+            await db.execute("""DELETE FROM rag.disclosure_values WHERE document_id=$1
+                    AND year=2024 AND metric='Revenues' AND payload->>'period' LIKE '%财年%'""", doc_id)
+            await db.execute("""UPDATE rag.disclosure_values
+                    SET payload=(payload - 'fiscal_year_end' - 'period_end') || '{"period":"2024"}'::jsonb
+                    WHERE document_id=$1 AND year=2024 AND metric='Revenues'""", doc_id)
+        finally:
+            await db.close()
+
+    asyncio.run(seed_old_period_mapping())
+    old = client.post("/ask/sync", json={"document_id": doc_id, "question":
+        "2024财年在 Consolidated Statements of Income 中的Revenues是多少？"}).json()
+    assert old["status"] == "insufficient" and "96百万美元" not in old["answer"], old
+
+
+def test_html_interim_header_keeps_quarter_cumulative_and_snapshot_separate(tmp_path, client):
+    report = tmp_path / "中期表头公司.html"
+    report.write_text("""<div>CONSOLIDATED STATEMENTS OF INCOME</div>
+    <div>(In millions, unaudited)</div><table>
+    <tr><th></th><th>Quarter Ended June 30,</th><th>Year to Date June 30,</th></tr>
+    <tr><th></th><th>2024</th><th>2024</th></tr>
+    <tr><td>Revenues</td><td>80</td><td>156</td></tr></table>
+    <div>CONSOLIDATED BALANCE SHEETS</div><div>(In millions)</div><table>
+    <tr><th></th><th>As of December 31, 2023</th><th>As of June 30, 2024</th></tr>
+    <tr><td>Total assets</td><td>400</td><td>418</td></tr></table>""", encoding="utf-8")
+    manifest = tmp_path / "manifest.json"
+    metadata = {"html_tables": {"1": {"currency": "USD"}, "2": {"currency": "USD"}}}
+    manifest.write_text(json.dumps({report.name: metadata}), encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--manifest", str(manifest), "--reparse")[0]["id"]
+
+    def ask(question):
+        return client.post("/ask/sync", json={"document_id": doc_id, "question": question}).json()
+
+    unknown = ask("2024年上半年Revenues是多少？")
+    assert unknown["status"] == "insufficient", unknown
+    dated = ask("截至2024年6月30日累计Revenues是多少？")
+    assert dated["status"] == "done" and "156百万美元" in dated["answer"], dated
+
+    metadata["fiscal_year_end"] = "12-31"
+    manifest.write_text(json.dumps({report.name: metadata}), encoding="utf-8")
+    assert import_directory(tmp_path, "--manifest", str(manifest), "--reparse")[0]["status"] == "reparsed"
+    for question, expected, source_column in [
+        ("2024年第2季度Revenues是多少？", "80百万美元", 2),
+        ("2024年上半年Revenues是多少？", "156百万美元", 3),
+        ("截至2024年6月30日的Total assets是多少？", "418百万美元", 3),
+    ]:
+        reply = ask(question)
+        assert reply["status"] == "done" and expected in reply["answer"], reply
+        location = reply["citations"][0]["location"]
+        assert location["column"] == source_column
+        assert {"kind": "html", "table": location["table"], "row": 1,
+                "column": source_column} in location["headers"]
+    annual = ask("2024年全年Revenues是多少？")
+    assert annual["status"] == "insufficient", annual
+
+
+def test_html_unknown_period_group_cannot_supply_an_annual_value(tmp_path, client):
+    report = tmp_path / "期间表头公司.html"
+    report.write_text("""<h2>合并利润表</h2><p>单位：万元</p><table>
+    <tr><th></th><th>Six Months Ended December 31,</th><th>Year Ended December 31,</th></tr>
+    <tr><th></th><th>2024</th><th>2024</th></tr>
+    <tr><td>营业收入</td><td>40</td><td>100</td></tr></table>
+    <h2>合并利润表</h2><p>单位：万元</p><table>
+    <tr><th></th><th>Six Months Ended December 31,</th></tr>
+    <tr><th></th><th>2024</th></tr>
+    <tr><td>净利润</td><td>20</td></tr></table>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--reparse")[0]["id"]
+    reply = client.post("/ask/sync", json={"document_id": doc_id, "question": "2024年营业收入是多少？"}).json()
+    assert reply["status"] == "done" and "100万元" in reply["answer"], reply
+    assert len(reply["citations"]) == 1 and reply["citations"][0]["location"]["column"] == 3
+    profit = client.post("/ask/sync", json={"document_id": doc_id, "question": "2024年净利润是多少？"}).json()
+    assert profit["status"] == "insufficient", profit
 
 
 def test_html_keeps_merged_period_and_amount_unit(tmp_path, client):
@@ -660,6 +846,44 @@ def test_calculations_use_distinct_compatible_operands(tmp_path, client):
         assert expected in result["answer"]
 
 
+def test_cross_quarter_difference_preserves_operand_period_and_scope(tmp_path, client):
+    report = tmp_path / "单季对比公司.html"
+    report.write_text("""<h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2024年第一季度</th><th>2023年第一季度</th>
+    <th>2023年第二季度</th></tr><tr><td>营业收入</td><td>100</td><td>20</td><td>60</td></tr>
+    </table><h2>母公司利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2023年第二季度</th></tr>
+    <tr><td>营业收入</td><td>30</td></tr></table>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path)[0]["id"]
+    for question, expected in [
+        ("2024年第一季度合并营收和2023年第二季度合并营收相差多少",
+         "100 − 60 = 40万元"),
+        ("2023年第二季度合并营收和2024年第一季度合并营收相差多少",
+         "100 − 60 = 40万元"),
+        ("2023年第二季度合并营收减去2024年第一季度合并营收是多少",
+         "60 − 100 = -40万元"),
+    ]:
+        request = {"question": question, "document_id": doc_id}
+        sync = client.post("/ask/sync", json=request).json()
+        stream = client.post("/ask", json=request)
+        final = [json.loads(line[6:]) for line in stream.text.splitlines()
+                 if line.startswith("data: ")][-1]
+        assert sync["status"] == "done" and expected in sync["answer"], sync
+        assert sync["answer"] == final["answer"] and sync["citations"] == final["citations"]
+        assert {c["location"]["column"] for c in sync["citations"]} == {2, 4}
+    mixed = client.post("/ask/sync", json={
+        "question": "2024年第一季度合并营收与2023年第二季度母公司营收相差多少",
+        "document_id": doc_id,
+    }).json()
+    assert mixed["status"] == "insufficient" and "口径" in mixed["answer"], mixed
+    assert "100万元" in mixed["answer"] and "30万元" in mixed["answer"]
+    same_year = client.post("/ask/sync", json={
+        "question": "2023年第一季度和第二季度合并营收相差多少", "document_id": doc_id,
+    }).json()
+    assert same_year["status"] == "done" and "60 − 20 = 40万元" in same_year["answer"], same_year
+    assert {c["location"]["column"] for c in same_year["citations"]} == {3, 4}
+
+
 def test_financial_operands_remain_bound_to_the_requested_year(tmp_path, client):
     f = tmp_path / "双期公司.html"
     f.write_text("""<h2>合并利润表</h2><p>单位：万元</p>
@@ -696,6 +920,9 @@ def test_financial_values_keep_their_own_header(tmp_path, client, heads, questio
     doc_id = import_directory(tmp_path)[0]["id"]
     response = client.post("/ask/sync", json={"question": question, "document_id": doc_id}).json()
     assert response["status"] == "insufficient", response
+    if heads[0] == "2025E":
+        assert "仅查到预测披露" in response["answer"]
+        assert response["citations"][0]["location"]["column"] == 2
 
 
 @pytest.mark.parametrize(("attributed", "paragraph"), [
@@ -726,6 +953,144 @@ def test_disclosure_reason_uses_attributed_passage_or_reports_gap(tmp_path, clie
         assert "未说明原因" in result["answer"]
         assert len(result["citations"]) == 2
     assert [step["node"] for step in result["trace"]].count("disclosure_supplement") == 1
+
+
+@pytest.mark.parametrize(("heading", "paragraph", "status"), [
+    ("海外业务", "2024年海外营业收入同比下降15%，主要受销量下滑影响。", "insufficient"),
+    ("集团合并营业收入", "2024年营业收入同比下降15%，主要受销量下滑影响。", "insufficient"),
+    ("集团合并营业收入", "2024年营业收入同比下降8%。主要受销量下滑影响。", "done"),
+])
+def test_disclosure_reason_matches_the_verified_change(tmp_path, client, heading, paragraph, status):
+    report = tmp_path / "归因口径公司.html"
+    report.write_text(f"""<h2>{heading}</h2><p>{paragraph}</p>
+    <h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
+    <tr><td>营业收入</td><td>92</td><td>100</td></tr></table>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--reparse")[0]["id"]
+    request = {"question": "为什么2024年合并营业收入同比下降？", "document_id": doc_id}
+    sync = client.post("/ask/sync", json=request).json()
+    final = [json.loads(line[6:]) for line in client.post("/ask", json=request).text.splitlines()
+             if line.startswith("data: ")][-1]
+    assert sync["status"] == status, sync
+    assert "-8%" in sync["answer"] and ("销量下滑" in sync["answer"]) == (status == "done")
+    assert sync["answer"] == final["answer"] and sync["citations"] == final["citations"]
+    if status == "done":
+        assert sync["citations"][-1]["location"]["block"] == 2
+
+
+def test_html_div_reason_links_its_heading_and_adjacent_paragraph(tmp_path, client):
+    from bs4 import BeautifulSoup
+
+    report = tmp_path / "区块归因公司.html"
+    metric_mentions = "<div>营业收入列在下方的财务报表中。</div>" * 85
+    report.write_text(f"""<html><body>{metric_mentions}
+    <div class="layout"><div role="heading">集团合并营业收入</div>
+    <div id="movement">2024年<span>营业</span><span>收入</span>同比下降8%。</div>
+    <div id="cause"><span>主要受</span><span>销量下滑影响。</span>
+    <span style="display: none">隐藏口径</span></div>
+    <div hidden><div>2024年合并营业收入同比下降8%，主要受异常数据影响。</div></div></div>
+    <div><div>2024年营业收入同比下降8%，主要受渠道变动影响。</div></div>
+    <div>
+    <div><strong>海外业务</strong></div>
+    <div>2024年营业收入同比下降8%，主要受汇率变动影响。</div></div>
+    <h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
+    <tr><td>营业收入</td><td>92</td><td>100</td></tr></table></body></html>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--reparse")[0]["id"]
+    request = {"question": "为什么2024年合并营业收入同比下降？", "document_id": doc_id}
+    sync = client.post("/ask/sync", json=request).json()
+    final = [json.loads(line[6:]) for line in client.post("/ask", json=request).text.splitlines()
+             if line.startswith("data: ")][-1]
+    assert sync["status"] == "done" and "销量下滑" in sync["answer"], sync
+    assert all(term not in sync["answer"] for term in ("汇率变动", "异常数据", "渠道变动"))
+    assert sync["answer"] == final["answer"] and sync["citations"] == final["citations"]
+    assert [step["node"] for step in sync["trace"]].count("disclosure_supplement") == 1
+    citation = sync["citations"][-1]
+    assert "隐藏口径" not in citation["text"]
+    html = BeautifulSoup(client.get(citation["original_url"]).content, "html.parser")
+    location = citation["location"]
+    assert html.select_one(location["selector"])["id"] == "cause"
+    assert html.select_one(location["preceding"]["selector"])["id"] == "movement"
+    assert html.select_one(location["heading"]["selector"]).get_text(strip=True) == "集团合并营业收入"
+
+
+@pytest.mark.parametrize(("subject", "percent", "total", "expected"), [
+    ("Consolidated revenues", "12", "11.2", "done"),
+    ("Services revenues", "12", "11.2", "insufficient"),
+    ("Consolidated revenues", "13", "11.2", "insufficient"),
+    ("Consolidated revenues", "12", "11.8", "insufficient"),
+])
+def test_html_english_div_reason_checks_subject_and_disclosed_rounding(
+    tmp_path, client, subject, percent, total, expected,
+):
+    report = tmp_path / "英文归因公司.html"
+    report.write_text(f"""<div><font>•</font><font>{subject} in Q4 2024 increased {percent}%
+    year over year to ${total} billion, primarily driven by higher unit sales.</font></div>
+    <div>CONSOLIDATED STATEMENTS OF INCOME</div><div>(In millions)</div><table>
+    <tr><th></th><th colspan="2">Quarter Ended December 31,</th></tr>
+    <tr><th></th><th>2024</th><th>2023</th></tr>
+    <tr><td>Revenues</td><td>11249</td><td>10000</td></tr></table>""", encoding="utf-8")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({report.name: {"fiscal_year_end": "12-31",
+                                                  "html_tables": {"1": {"currency": "USD"}}}}),
+                        encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--manifest", str(manifest), "--reparse")[0]["id"]
+    result = client.post("/ask/sync", json={"document_id": doc_id, "question":
+        "为什么2024年第4季度合并Revenues同比增长？"}).json()
+    assert result["status"] == expected and "12.49%" in result["answer"], result
+    assert ("higher unit sales" in result["answer"]) == (expected == "done")
+
+
+def test_word_reason_can_inherit_scope_from_a_locatable_heading(tmp_path, client):
+    from docx import Document
+
+    report = Document()
+    report.add_heading("集团合并营业收入", level=2)
+    report.add_paragraph("2024年营业收入同比下降8%。")
+    report.add_paragraph("主要受销量下滑影响。")
+    report.add_heading("合并利润表", level=2)
+    report.add_paragraph("单位：万元")
+    table = report.add_table(rows=2, cols=3)
+    for row, values in zip(table.rows, [("项目", "2024年", "2023年"), ("营业收入", "92", "100")]):
+        for cell, value in zip(row.cells, values):
+            cell.text = value
+    report.save(tmp_path / "文字归因公司.docx")
+    doc = import_directory(tmp_path, "--reparse")[0]
+    reply = client.post("/ask/sync", json={
+        "question": "为什么2024年合并营业收入同比下降？", "document_id": doc["id"],
+    }).json()
+    assert reply["status"] == "done" and "销量下滑" in reply["answer"], reply
+    cause = reply["citations"][-1]["location"]
+    assert (cause["heading"]["paragraph"], cause["preceding"]["paragraph"], cause["paragraph"]) == (1, 2, 3)
+
+
+def test_scanned_reason_preserves_two_adjacent_lines_in_one_citation(tmp_path, client):
+    from PIL import Image, ImageDraw, ImageFont
+
+    font_file = "msyh.ttc" if sys.platform == "win32" else "NotoSansCJK-Regular.ttc"
+    try:
+        font = ImageFont.truetype(font_file, 48)
+    except OSError:
+        pytest.skip("需要支持中文的本地字体")
+    image = Image.new("RGB", (1420, 740), "white")
+    draw = ImageDraw.Draw(image)
+    for x, y, text in [
+        (110, 40, "合并利润表"), (110, 120, "单位：万元"),
+        (110, 230, "项目"), (680, 230, "2024"), (1080, 230, "2023"),
+        (110, 330, "营业收入"), (680, 330, "92"), (1080, 330, "100"),
+        (110, 530, "2024年合并营业收入同比下降8%，"),
+        (110, 585, "主要受销量下滑影响。"),
+    ]:
+        draw.text((x, y), text, font=font, fill="black")
+    image.save(tmp_path / "扫描归因公司.pdf")
+    doc = import_directory(tmp_path, "--reparse")[0]
+    result = client.post("/ask/sync", json={
+        "question": "为什么2024年合并营业收入同比下降？", "document_id": doc["id"],
+    }).json()
+    assert result["status"] == "done", (doc, result)
+    assert "销量下滑" in result["answer"]
+    cause = result["citations"][-1]["location"]
+    assert cause["page"] == 1 and cause["bbox"][3] - cause["bbox"][1] > 50
 
 
 def test_duplicate_and_review_use_one_original_and_keep_correction_history(tmp_path, client):
@@ -804,6 +1169,79 @@ def test_stored_original_can_be_reparsed_and_old_correction_locates_same_cell(tm
         "question": "2024年营业成本是多少", "document_id": doc_id,
     }).json()
     assert answer["status"] == "done" and "60万元" in answer["answer"], answer
+
+
+def test_legacy_report_keeps_the_confirmed_cell_available_during_migration(tmp_path, client):
+    import asyncio
+
+    import asyncpg
+
+    from app.core.config import get_settings
+
+    report = tmp_path / "旧表头核查公司.html"
+    report.write_text("""<h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
+    <tr><td>营业收入</td><td>120</td><td>80</td></tr>
+    <tr><th>项目</th><th>2022年</th><th>附注</th></tr>
+    <tr><td>净利润</td><td>20</td><td>7</td></tr></table>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--reparse")[0]["id"]
+
+    async def seed_old_parser_result():
+        db = await asyncpg.connect(get_settings().pg_dsn)
+        try:
+            await db.execute("UPDATE rag.disclosure_documents SET parser_version=0 WHERE id=$1", doc_id)
+            await db.execute("""INSERT INTO rag.disclosure_values (document_id, ordinal, year, metric, payload)
+                SELECT document_id, 17, 2023, metric, payload ||
+                    '{"year":2023,"period":"2023年","value":"7","raw":"7",
+                      "location":{"kind":"html","table":1,"row":4,"column":3,
+                        "headers":[{"kind":"html","table":1,"row":1,"column":3}]}}'::jsonb
+                FROM rag.disclosure_values WHERE document_id=$1 AND year=2022""", doc_id)
+        finally:
+            await db.close()
+
+    asyncio.run(seed_old_parser_result())
+    good = {"question": "2023年营业收入是多少？", "document_id": doc_id}
+    sync = client.post("/ask/sync", json=good).json()
+    final = [json.loads(line[6:]) for line in client.post("/ask", json=good).text.splitlines()
+             if line.startswith("data: ")][-1]
+    assert sync["status"] == "done" and "80万元" in sync["answer"], sync
+    assert sync["answer"] == final["answer"] and sync["citations"] == final["citations"]
+    bad = client.post("/ask/sync", json={**good, "question": "2023年净利润是多少？"}).json()
+    assert bad["status"] == "insufficient" and "待核验" in bad["answer"], bad
+    assert all("7万元" not in source["text"] for source in bad["citations"])
+
+
+def test_reparse_flags_reviewed_cell_when_its_financial_meaning_changes(tmp_path, client):
+    import asyncio
+
+    import asyncpg
+
+    from app.core.config import get_settings
+
+    report = tmp_path / "旧预测公司.html"
+    report.write_text("""<h2>合并利润表</h2><p>单位：万元</p>
+    <table><tr><th>项目</th><th>2025E</th><th>2024年</th></tr>
+    <tr><td>营业收入</td><td>5500</td><td>4200</td></tr></table>""", encoding="utf-8")
+    doc_id = import_directory(tmp_path, "--reparse")[0]["id"]
+
+    async def seed_old_parser_result():
+        db = await asyncpg.connect(get_settings().pg_dsn)
+        try:
+            await db.execute("UPDATE rag.disclosure_documents SET parser_version=0 WHERE id=$1", doc_id)
+            await db.execute("""UPDATE rag.disclosure_values
+               SET payload = payload || '{"prediction":false,"reviewed":true,"value":"5510"}'::jsonb
+               WHERE document_id=$1 AND year=2025""", doc_id)
+        finally:
+            await db.close()
+
+    asyncio.run(seed_old_parser_result())
+    reparsed = run_ingest("--reparse-stored", doc_id)[0]
+    assert reparsed["status"] == "reparsed", reparsed
+    assert [item["locator"]["prediction"] for item in reparsed["pending"]] == [True]
+    current = client.post("/ask/sync", json={
+        "question": "2024年实际营业收入是多少？", "document_id": doc_id,
+    }).json()
+    assert current["status"] == "done" and "4200万元" in current["answer"]
 
 
 def test_labeled_financial_figure_in_word_preserves_image_coordinates(tmp_path, client):
@@ -970,7 +1408,8 @@ def test_legacy_office_round_trip_preserves_values_and_originals(tmp_path, clien
         assert response.content == (directory / item["file"]).read_bytes()
 
 
-def test_native_pdf_uses_table_cell_area_in_original_page(tmp_path, client):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_native_pdf_uses_table_cell_area_in_original_page(tmp_path, client, legacy):
     operators = b"""BT /F1 16 Tf 35 365 Td (Consolidated income statement) Tj ET
 BT /F1 12 Tf 35 345 Td (Unit: CNY) Tj ET
 35 310 m 465 310 l 35 280 m 465 280 l 35 250 m 465 250 l S
@@ -982,7 +1421,22 @@ BT /F1 12 Tf 45 260 Td (Revenue) Tj ET
 BT /F1 12 Tf 265 260 Td (125) Tj ET
 BT /F1 12 Tf 365 260 Td (100) Tj ET"""
     (tmp_path / "午桐公司年报.pdf").write_bytes(_native_pdf(operators))
-    document = import_directory(tmp_path)[0]
+    document = import_directory(tmp_path, "--reparse")[0]
+    if legacy:
+        import asyncio
+
+        import asyncpg
+
+        from app.core.config import get_settings
+
+        async def simulate_old_parser():
+            db = await asyncpg.connect(get_settings().pg_dsn)
+            try:
+                await db.execute("UPDATE rag.disclosure_documents SET parser_version=0 WHERE id=$1", document["id"])
+            finally:
+                await db.close()
+
+        asyncio.run(simulate_old_parser())
     answer = client.post("/ask/sync", json={
         "document_id": document["id"], "question": "2024年Revenue是多少？",
     }).json()

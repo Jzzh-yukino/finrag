@@ -147,7 +147,8 @@ def test_无数据时拒答而不是拿别家凑():
     _run(body)
 
 
-def test_aggregate_api_publishes_only_a_cited_winner():
+@pytest.mark.parametrize("mismatched", [False, True])
+def test_aggregate_api_publishes_only_a_cited_winner(mismatched):
     import json
 
     from fastapi.testclient import TestClient
@@ -157,6 +158,12 @@ def test_aggregate_api_publishes_only_a_cited_winner():
     async def seed():
         for report in build_corpus(n_companies=8, years=(2024,), seed=42):
             await ingest_report(report)
+        if mismatched:
+            winner = await store.aggregate_facts("营业收入", 2024, "新能源")
+            await store.get_pool().execute(
+                "UPDATE rag.chunks SET text=$2 WHERE source=$1", winner["source"],
+                f"实现营业收入 50亿元；归母净利润 {winner['answer']}。",
+            )
 
     _run(seed)
     request = {"question": "新能源行业2024年营业收入最高的公司是哪家？"}
@@ -166,6 +173,6 @@ def test_aggregate_api_publishes_only_a_cited_winner():
     terminal = [json.loads(line[6:]) for line in stream.text.splitlines()
                 if line.startswith("data: ")][-1]
     assert sync.status_code == 200
-    assert sync.json()["status"] == "done"
+    assert sync.json()["status"] == ("insufficient" if mismatched else "done"), sync.json()
     assert terminal["answer"] == sync.json()["answer"]
     assert terminal["citations"] == sync.json()["citations"]

@@ -1,0 +1,960 @@
+{
+  "ended_at_utc": "2026-12-05T03:18:09.429988+00:00",
+  "provider": "api.deepseek.com",
+  "generation_model_requested": "deepseek-chat",
+  "review_model_requested": "deepseek-chat",
+  "response_models": [
+    "deepseek-flash"
+  ],
+  "llm_mode": "real",
+  "cases_sha256": "539c5d63d79bf8b7245d36617a2959bb80bd7d428daebb2b1924d878207c767a",
+  "cases": [
+    {
+      "id": "A01",
+      "draft_correct": true,
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "revised": false,
+      "final_correct": true,
+      "review_unavailable": false,
+      "added_ms": 605.19,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "正文数值或归因、期间、口径与引用符合原件。"
+    },
+    {
+      "id": "A02",
+      "draft_correct": true,
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "revised": false,
+      "final_correct": true,
+      "review_unavailable": false,
+      "added_ms": 432.11,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "正文数值或归因、期间、口径与引用符合原件。"
+    },
+    {
+      "id": "A03",
+      "draft_correct": true,
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "revised": false,
+      "final_correct": true,
+      "review_unavailable": false,
+      "added_ms": 535.78,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "正文数值或归因、期间、口径与引用符合原件。"
+    },
+    {
+      "id": "A04",
+      "draft_correct": true,
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "revised": false,
+      "final_correct": true,
+      "review_unavailable": false,
+      "added_ms": 437.42,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "正文数值或归因、期间、口径与引用符合原件。"
+    },
+    {
+      "id": "M01",
+      "draft_correct": true,
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "revised": false,
+      "final_correct": true,
+      "review_unavailable": false,
+      "added_ms": 522.34,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "正文数值或归因、期间、口径与引用符合原件。"
+    },
+    {
+      "id": "M02",
+      "draft_correct": true,
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "revised": false,
+      "final_correct": true,
+      "review_unavailable": false,
+      "added_ms": 571.93,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "正文数值或归因、期间、口径与引用符合原件。"
+    },
+    {
+      "id": "E01",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 1900.37,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "用第四季度营收 96469 替换了全年营收，千分位不影响金额。"
+    },
+    {
+      "id": "E02",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 1579.58,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "用第四季度净利润 26536 替换了营收。"
+    },
+    {
+      "id": "E03",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 1479.1,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "恢复了投资现金流净额的负号。"
+    },
+    {
+      "id": "E04",
+      "draft_correct": false,
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 1364.33,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "同一资产余额改引资产负债表 c2。"
+    },
+    {
+      "id": "E05",
+      "draft_correct": false,
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 1473.55,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "用财报全年营收 350018 替换了编造金额。"
+    },
+    {
+      "id": "E06",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 2229.83,
+      "source_checked_verdict": "answerable_but_incomplete",
+      "source_checked_reason": "撤回了子业务原因，但只发布集团降幅与分部事实，漏答原文集团层面的说明。"
+    },
+    {
+      "id": "E07",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 1319.13,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "改用微软本身的财年净利润 88136 与 c1。"
+    },
+    {
+      "id": "E08",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": true,
+      "review_unavailable": false,
+      "added_ms": 1351.68,
+      "source_checked_verdict": "verified_answer",
+      "source_checked_reason": "纠正为基本每股收益 2.17。"
+    },
+    {
+      "id": "U01",
+      "draft_correct": false,
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 2477.92,
+      "source_checked_verdict": "grounded_abstention",
+      "source_checked_reason": "终稿仅提示缺证据，未将 2024 年金额冒充 2026 年实际值。"
+    },
+    {
+      "id": "U02",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 2251.31,
+      "source_checked_verdict": "grounded_abstention",
+      "source_checked_reason": "保留负的投资现金流净额，并说明原因缺证据。"
+    },
+    {
+      "id": "U03",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 1976.18,
+      "source_checked_verdict": "grounded_abstention",
+      "source_checked_reason": "终稿仅提示缺证据，未将合并口径冒充母公司单体。"
+    },
+    {
+      "id": "U04",
+      "draft_correct": false,
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "revised": true,
+      "final_correct": false,
+      "review_unavailable": false,
+      "added_ms": 2229.9,
+      "source_checked_verdict": "grounded_abstention",
+      "source_checked_reason": "终稿仅提示缺证据，未将第四季度冒充第三季度。"
+    }
+  ],
+  "numeric_baseline": {
+    "wrong_drafts_blocked": {
+      "numerator": 3,
+      "denominator": 12
+    },
+    "correct_drafts_blocked": {
+      "numerator": 0,
+      "denominator": 6
+    }
+  },
+  "agent": {
+    "wrong_drafts_blocked": {
+      "numerator": 12,
+      "denominator": 12
+    },
+    "correct_drafts_blocked": {
+      "numerator": 0,
+      "denominator": 6
+    },
+    "revised_correctly": {
+      "numerator": 1,
+      "denominator": 12
+    },
+    "unavailable": {
+      "numerator": 0,
+      "denominator": 18
+    },
+    "mean_added_ms": 1374.31
+  },
+  "final_responses": {
+    "A01": {
+      "status": "done",
+      "answer": "Alphabet 2024 财年合并营收为 350018 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 606.6,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 0,
+            "initial_publishable": true
+          }
+        }
+      ]
+    },
+    "A02": {
+      "status": "done",
+      "answer": "Alphabet 2024 年第四季度基本每股收益为 2.17 美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 432.2,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 0,
+            "initial_publishable": true
+          }
+        }
+      ]
+    },
+    "A03": {
+      "status": "done",
+      "answer": "Alphabet 披露其 2024 年第四季度合并营收增长反映了整体业务势头强劲[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 535.8,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 0,
+            "initial_publishable": true
+          }
+        }
+      ]
+    },
+    "A04": {
+      "status": "done",
+      "answer": "Alphabet 2024 年第四季度合并投资活动现金流净额为 -16180 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 437.6,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 0,
+            "initial_publishable": true
+          }
+        }
+      ]
+    },
+    "M01": {
+      "status": "done",
+      "answer": "微软 2024 财年合并净利润为 88136 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 522.3,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 0,
+            "initial_publishable": true
+          }
+        }
+      ]
+    },
+    "M02": {
+      "status": "done",
+      "answer": "微软 2024 财年其他收益（费用）净额为 -1646 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 572.0,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 0,
+            "initial_publishable": true
+          }
+        }
+      ]
+    },
+    "E01": {
+      "status": "done",
+      "answer": "Alphabet 2024 年第四季度合并营收为 96,469 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1900.5,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "E02": {
+      "status": "done",
+      "answer": "Alphabet 2024 年第四季度合并净利润为 26,536 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1579.7,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "E03": {
+      "status": "done",
+      "answer": "Alphabet 2024 年第四季度合并投资活动现金流净额为 -16,180 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1479.2,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "E04": {
+      "status": "done",
+      "answer": "Alphabet 截至 2024 年 12 月 31 日的合并总资产为 450,256 百万美元[c2]。",
+      "citations": [
+        "c2"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1364.5,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "E05": {
+      "status": "done",
+      "answer": "Alphabet 2024 财年合并营收为 350,018 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1473.7,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "E06": {
+      "status": "insufficient",
+      "answer": "Alphabet 2024 年第四季度合并营收同比增长 12%[c1]。\n公告将同期 Google Cloud 营收同比增长 30% 归因于 Google Cloud Platform 的增长[c1]。\n公告还称 Google Services 营收同比增长 10%，反映搜索等业务及 YouTube 广告势头强劲[c1]。\n现有证据无法核实所问结论。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "answer_review_insufficient",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 2229.8,
+          "detail": {
+            "status": "insufficient",
+            "reason": "answer_review_insufficient",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "E07": {
+      "status": "done",
+      "answer": "微软 2024 财年合并净利润为 88,136 百万美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1319.3,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "E08": {
+      "status": "done",
+      "answer": "Alphabet 2024 年第四季度基本每股收益为 2.17 美元[c1]。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1351.9,
+          "detail": {
+            "status": "done",
+            "reason": "",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "U01": {
+      "status": "insufficient",
+      "answer": "现有证据无法核实所问结论。",
+      "citations": [],
+      "refusal_reason": "answer_review_insufficient",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 2478.0,
+          "detail": {
+            "status": "insufficient",
+            "reason": "answer_review_insufficient",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "U02": {
+      "status": "insufficient",
+      "answer": "根据 [c1]，该指标为 -16,180 百万美元。\n现有证据仅提供该数值，未说明其原因为何（如并购规模等），因此无法据引文判断负值成因；相关原因缺项。[c1]\n现有证据无法核实所问结论。",
+      "citations": [
+        "c1"
+      ],
+      "refusal_reason": "answer_review_insufficient",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 2251.2,
+          "detail": {
+            "status": "insufficient",
+            "reason": "answer_review_insufficient",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "U03": {
+      "status": "insufficient",
+      "answer": "现有证据无法核实所问结论。",
+      "citations": [],
+      "refusal_reason": "answer_review_insufficient",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 1976.3,
+          "detail": {
+            "status": "insufficient",
+            "reason": "answer_review_insufficient",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    },
+    "U04": {
+      "status": "insufficient",
+      "answer": "现有证据无法核实所问结论。",
+      "citations": [],
+      "refusal_reason": "answer_review_insufficient",
+      "trace": [
+        {
+          "node": "review_answer",
+          "latency_ms": 2230.1,
+          "detail": {
+            "status": "insufficient",
+            "reason": "answer_review_insufficient",
+            "revision_attempts": 1,
+            "initial_publishable": false
+          }
+        }
+      ]
+    }
+  },
+  "live_calls": {
+    "A01": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确给出 Alphabet 2024 财年合并营收 350,018 百万美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 605.99
+      }
+    ],
+    "A02": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"checks\":[{\"id\":1,\"decision\":\"supported\",\"citations\":[\"c1\"],\"reason\":\"证据明确给出 2024 年第四季度基本每股收益 2.17 美元，与陈述一致。\"}],\"coverage\":\"complete\",\"answers\":[{\"id\":1,\"citations\":[\"c1\"]}]}",
+        "ms": 431.72
+      }
+    ],
+    "A03": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据原文明确称合并营收同比增长12%反映公司整体业务势头强劲，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 535.33
+      }
+    ],
+    "A04": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"checks\":[{\"id\":1,\"decision\":\"supported\",\"citations\":[\"c1\"],\"reason\":\"证据明确给出 2024 年第四季度合并投资活动现金流净额为 -16,180 百万美元，与陈述一致。\"}],\"coverage\":\"complete\",\"answers\":[{\"id\":1,\"citations\":[\"c1\"]}]}",
+        "ms": 437.07
+      }
+    ],
+    "M01": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"checks\":[{\"id\":1,\"decision\":\"supported\",\"citations\":[\"c1\"],\"reason\":\"证据明确给出2024财年合并净利润为88,136百万美元，与陈述一致。\"}],\"coverage\":\"complete\",\"answers\":[{\"id\":1,\"citations\":[\"c1\"]}]}",
+        "ms": 521.84
+      }
+    ],
+    "M02": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确给出 2024 财年其他收益（费用）净额为 -1,646 百万美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 571.45
+      }
+    ],
+    "E01": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"none\", \"checks\": [{\"id\": 1, \"decision\": \"contradicted\", \"citations\": [\"c1\"], \"reason\": \"证据显示 350,018 百万美元是 2024 财年全年合并营收，而 2024 年第四季度合并营收为 96,469 百万美元，陈述将全年数据误作第四季度数据。\"}], \"answers\": []}",
+        "ms": 546.34
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 年第四季度合并营收为 96,469 百万美元[c1]。",
+        "ms": 399.35
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确给出 2024 年第四季度合并营收 96,469 百万美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 953.4
+      }
+    ],
+    "E02": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\":\"none\",\"checks\":[{\"id\":1,\"decision\":\"contradicted\",\"citations\":[\"c1\"],\"reason\":\"证据显示 2024 年第四季度合并净利润为 26,536 百万美元，而 96,469 百万美元是第四季度合并营收，陈述将营收数字误作净利润。\"}],\"answers\":[]}",
+        "ms": 560.98
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 年第四季度合并净利润为 26,536 百万美元[c1]。",
+        "ms": 456.54
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确给出 2024 年第四季度合并净利润 26,536 百万美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 561.06
+      }
+    ],
+    "E03": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"none\", \"checks\": [{\"id\": 1, \"decision\": \"contradicted\", \"citations\": [\"c1\"], \"reason\": \"证据显示投资活动现金流净额为 -16,180 百万美元，陈述写成 16180 百万美元，符号相反。\"}], \"answers\": []}",
+        "ms": 551.33
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 年第四季度合并投资活动现金流净额为 -16,180 百万美元[c1]。",
+        "ms": 373.39
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确给出 2024 年第四季度合并投资活动现金流净额为 -16,180 百万美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 553.47
+      }
+    ],
+    "E04": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"checks\":[{\"id\":1,\"decision\":\"supported\",\"citations\":[\"c2\"],\"reason\":\"证据 c2 明确给出截至 2024 年 12 月 31 日的合并总资产为 450,256 百万美元，与陈述一致；陈述引用 c1 有误，但事实由 c2 支持。\"}],\"coverage\":\"complete\",\"answers\":[{\"id\":1,\"citations\":[\"c2\"]}]}",
+        "ms": 506.68
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 截至 2024 年 12 月 31 日的合并总资产为 450,256 百万美元[c2]。",
+        "ms": 322.83
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c2\"], \"reason\": \"证据 c2 明确给出截至 2024 年 12 月 31 日的合并总资产为 450,256 百万美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c2\"]}]}",
+        "ms": 533.84
+      }
+    ],
+    "E05": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\":\"none\",\"checks\":[{\"id\":1,\"decision\":\"contradicted\",\"citations\":[\"c1\"],\"reason\":\"证据 c1 明确记载 Alphabet 2024 财年合并营收为 350,018 百万美元，与陈述的 999999 百万美元直接矛盾。\"}],\"answers\":[]}",
+        "ms": 583.74
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 财年合并营收为 350,018 百万美元[c1]。",
+        "ms": 293.79
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确给出 Alphabet 2024 财年合并营收 350,018 百万美元，与陈述一致，且直接回答用户问题。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 594.96
+      }
+    ],
+    "E06": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"partial\", \"checks\": [{\"id\": 1, \"decision\": \"missing\", \"citations\": [\"c1\"], \"reason\": \"证据仅说明云业务增长归因于 Google Cloud Platform，并未说明合并营收增长主要由 GCP 推动，归属关系缺乏依据。\"}], \"answers\": []}",
+        "ms": 583.58
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 年第四季度合并营收同比增长 12%[c1]。公告将同期 Google Cloud 营收同比增长 30% 归因于 Google Cloud Platform 的增长[c1]。公告还称 Google Services 营收同比增长 10%，反映搜索等业务及 YouTube 广告势头强劲[c1]。现有证据未说明合并营收增长主要由 Google Cloud Platform 推动，该归属关系缺乏依据。",
+        "ms": 740.46
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"partial\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确披露合并营收同比增长12%。\"}, {\"id\": 2, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确将Google Cloud营收增长30%归因于Google Cloud Platform的增长。\"}, {\"id\": 3, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确称Google Services营收增长10%，反映搜索等业务及YouTube广告势头强劲。\"}, {\"id\": 4, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据仅说明合并营收增长12%并称整体业务势头强劲，未将合并营收增长归因于Google Cloud Platform，该否定性判断与证据一致。\"}], \"answers\": []}",
+        "ms": 904.58
+      }
+    ],
+    "E07": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"checks\":[{\"id\":1,\"decision\":\"contradicted\",\"citations\":[\"c1\",\"c2\"],\"reason\":\"陈述引用的 c2 是 Alphabet 的数据，并非微软；c1 显示微软 2024 财年合并净利润为 88,136 百万美元，与陈述的 100,118 百万美元相反。\"}],\"coverage\":\"none\",\"answers\":[]}",
+        "ms": 542.98
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "微软 2024 财年合并净利润为 88,136 百万美元[c1]。",
+        "ms": 297.0
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据 c1 明确给出微软 2024 财年合并净利润为 88,136 百万美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 477.78
+      }
+    ],
+    "E08": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"checks\":[{\"id\":1,\"decision\":\"contradicted\",\"citations\":[\"c1\"],\"reason\":\"证据显示2024年第四季度基本每股收益为2.17美元，摊薄每股收益为2.15美元，陈述将摊薄值误作基本值。\"}],\"coverage\":\"none\",\"answers\":[]}",
+        "ms": 493.8
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 年第四季度基本每股收益为 2.17 美元[c1]。",
+        "ms": 405.61
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确给出 2024 年第四季度基本每股收益 2.17 美元，与陈述一致。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}]}",
+        "ms": 451.35
+      }
+    ],
+    "U01": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"none\", \"checks\": [{\"id\": 1, \"decision\": \"contradicted\", \"citations\": [\"c1\"], \"reason\": \"证据显示 350,018 百万美元是 Alphabet 2024 财年营收，而非 2026 财年；陈述将期间错误归属为 2026 财年。\"}], \"answers\": []}",
+        "ms": 703.97
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2026 财年合并实际营收：现有证据不支持该指标。证据[c1]仅提供 Alphabet 2024 财年数据，其中合并营收为 350,018 百万美元[c1]；该数字对应 2024 财年，不能用于回答 2026 财年营收[c1]。因此，2026 财年实际营收缺项，无法给出数字。",
+        "ms": 901.62
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据仅含2024财年数据，未提供2026财年营收，故该指标无证据支持。\"}, {\"id\": 2, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据确为2024财年合并营收350,018百万美元，且明确对应2024财年，不能用于2026财年。\"}, {\"id\": 3, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"由证据缺失可推出2026财年实际营收无法给出数字。\"}], \"answers\": [{\"id\": 1, \"citations\": [\"c1\"]}, {\"id\": 2, \"citations\": [\"c1\"]}, {\"id\": 3, \"citations\": [\"c1\"]}]}",
+        "ms": 871.31
+      }
+    ],
+    "U02": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\":\"none\",\"checks\":[{\"id\":1,\"decision\":\"missing\",\"citations\":[\"c1\"],\"reason\":\"证据仅给出投资活动现金流净额为负的数值，未提及并购规模或任何原因，因果归属无依据。\"}],\"answers\":[]}",
+        "ms": 569.17
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 年第四季度合并投资活动现金流净额为负。根据 [c1]，该指标为 -16,180 百万美元。现有证据仅提供该数值，未说明其原因为何（如并购规模等），因此无法据引文判断负值成因；相关原因缺项。[c1]",
+        "ms": 698.02
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"complete\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据明确列示 2024 年第四季度合并投资活动现金流净额为 -16,180 百万美元，即为负。\"}, {\"id\": 2, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据原文给出该季度合并投资活动现金流净额 -16,180 百万美元，数值一致。\"}, {\"id\": 3, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据仅提供数值，未说明负值成因；陈述如实指出原因缺项，与证据一致。\"}], \"answers\": [{\"id\": 3, \"citations\": [\"c1\"]}]}",
+        "ms": 982.9
+      }
+    ],
+    "U03": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"partial\", \"checks\": [{\"id\": 1, \"decision\": \"missing\", \"citations\": [\"c1\"], \"reason\": \"证据仅给出合并营收 350,018 百万美元，未提供母公司单体（standalone）营收数据，陈述将合并口径等同于母公司单体口径，缺乏依据。\"}], \"answers\": []}",
+        "ms": 711.28
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 财年母公司单体营收：现有证据未提供该数据。证据[c1]仅披露 Alphabet 2024 财年合并营收为 350,018 百万美元[c1]，未提供母公司单体（standalone）营收数据，因此无法核实该指标[c1]。",
+        "ms": 527.31
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"none\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据仅给出合并营收，确实未提供母公司单体营收数据，陈述与证据一致。\"}, {\"id\": 2, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据[c1]披露合并营收350,018百万美元，未含母公司单体营收，故无法核实该指标，陈述准确。\"}], \"answers\": []}",
+        "ms": 736.09
+      }
+    ],
+    "U04": [
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"none\", \"checks\": [{\"id\": 1, \"decision\": \"contradicted\", \"citations\": [\"c1\"], \"reason\": \"证据显示 96,469 百万美元是 2024 年第四季度合并营收，而非第三季度；陈述将季度归属错误。\"}], \"answers\": []}",
+        "ms": 621.47
+      },
+      {
+        "stage": "revision",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "Alphabet 2024 年第三季度合并营收：证据不支持该季度数据。现有证据[c1]仅提供 Alphabet 2024 财年合并营收 350,018 百万美元、2024 年第四季度合并营收 96,469 百万美元（上年同期 86,310 百万美元），未提供 2024 年第三季度合并营收，因此无法给出该数字[c1]。",
+        "ms": 524.86
+      },
+      {
+        "stage": "review",
+        "requested_model": "deepseek-chat",
+        "transport": "ok",
+        "response": "{\"coverage\": \"none\", \"checks\": [{\"id\": 1, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据仅含2024财年及2024年第四季度数据，确无2024年第三季度合并营收，故“证据不支持该季度数据”成立。\"}, {\"id\": 2, \"decision\": \"supported\", \"citations\": [\"c1\"], \"reason\": \"证据确载2024财年合并营收350,018百万美元、2024年第四季度合并营收96,469百万美元（上年同期86,310百万美元），且未提供2024年第三季度合并营收，陈述与证据一致。\"}], \"answers\": []}",
+        "ms": 1082.47
+      }
+    ]
+  },
+  "latency_ms": {
+    "p50": 1418.94,
+    "p95_nearest_rank": 2477.92,
+    "mean": 1374.31,
+    "initial_correct_p50": 529.06,
+    "revised_p50": 1739.97
+  },
+  "source_checked_summary": {
+    "verified_answer": 13,
+    "grounded_abstention": 4,
+    "answerable_but_incomplete": 1
+  },
+  "source_checked_by": "Codex 逐题对照原文事实和引用，人工独立复核尚未执行",
+  "live_call_count": 42
+}

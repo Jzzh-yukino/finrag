@@ -26,7 +26,7 @@ from app.rag.ingest import ingest_report
 
 ensure_selector_loop()
 
-pytestmark = pytest.mark.skipif(
+requires_db = pytest.mark.skipif(
     os.environ.get("FINRAG_SKIP_DB") == "1",
     reason="FINRAG_SKIP_DB=1：跳过需要数据库的集成测试",
 )
@@ -50,6 +50,7 @@ def _reset_and_seed(n: int = 10, seed: int = 42):
     return asyncio.run(body())
 
 
+@requires_db
 def test_sse_does_not_run_graph_twice():
     reports = _reset_and_seed()
     fact = reports[0].facts[0]
@@ -85,6 +86,7 @@ def test_sse_does_not_run_graph_twice():
         assert "citations" in terminal
 
 
+@requires_db
 def test_sse_整体超时返回错误终态(monkeypatch):
     """FR-5：图挂住超过 SSE_TIMEOUT_S 时必须给前端 error 终态，不能永远挂着。"""
     from app.api import main as api_main
@@ -113,6 +115,7 @@ def test_sse_整体超时返回错误终态(monkeypatch):
     assert not [event for event in events if "answer" in event], events
 
 
+@requires_db
 def test_answer_review_revises_unsupported_explanation_before_publish(monkeypatch):
     fact = _reset_and_seed()[0].facts[0]
     from app.api.main import app
@@ -127,6 +130,7 @@ def test_answer_review_revises_unsupported_explanation_before_publish(monkeypatc
             supported = "涨价" not in data["statements"][0]["text"]
             return json.dumps({
                 "coverage": "complete" if supported else "none",
+                "answers": [{"id": 1, "citations": ["c1"]}] if supported else [],
                 "checks": [{
                     "id": 1, "decision": "supported" if supported else "missing",
                     "citations": ["c1"], "reason": "原文没有给出归因",
@@ -157,6 +161,7 @@ def test_answer_review_revises_unsupported_explanation_before_publish(monkeypatc
         assert not {"check_sufficiency", "rewrite_query"}.intersection(nodes)
 
 
+@requires_db
 def test_answer_review_preserves_supported_part_if_revision_loses_it(monkeypatch):
     fact = _reset_and_seed()[0].facts[0]
     from app.api.main import app
@@ -193,6 +198,7 @@ def test_answer_review_preserves_supported_part_if_revision_loses_it(monkeypatch
 
 
 @pytest.mark.parametrize("contradicted", [False, True])
+@requires_db
 def test_review_keeps_an_omitted_fact_unless_second_review_cites_conflict(monkeypatch, contradicted):
     fact = _reset_and_seed()[0].facts[0]
     from app.api.main import app
@@ -220,6 +226,44 @@ def test_review_keeps_an_omitted_fact_unless_second_review_cites_conflict(monkey
     assert "涨价" not in reply["answer"]
 
 
+@requires_db
+def test_reviewer_cannot_complete_an_empty_revision_with_an_old_partial_answer(monkeypatch):
+    fact = _reset_and_seed()[0].facts[0]
+    from app.api.main import app
+    from app.rag.llm import get_llm
+
+    calls = []
+
+    def model(prompt, **kwargs):
+        if kwargs.get("review"):
+            calls.append("review")
+            revised = calls[-2:] == ["revision", "review"]
+            return json.dumps({
+                "coverage": "complete" if revised else "partial",
+                "answers": [{"id": 1, "citations": ["c1"]}] if revised else [],
+                "checks": [{"id": 1, "decision": "non_claim" if revised else "supported",
+                            "citations": [] if revised else ["c1"], "reason": ""}],
+            })
+        if "修订反馈" in prompt:
+            calls.append("revision")
+            return "请参见报告。"
+        calls.append("draft")
+        return f"{fact.answer}[c1]"
+
+    monkeypatch.setattr(get_llm(), "generate", model)
+    with TestClient(app, headers={"X-API-Key": "dev-key-001"}) as client:
+        request = {"question": fact.question + "原因是什么？"}
+        sync = client.post("/ask/sync", json=request).json()
+        stream = client.post("/ask", json=request)
+    assert sync["status"] == "insufficient", sync
+    assert fact.answer in sync["answer"] and "无法核实" in sync["answer"]
+    assert "请参见报告" not in stream.text
+    final = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")][-1]
+    assert final["answer"] == sync["answer"] and final["citations"] == sync["citations"]
+    assert calls == ["draft", "review", "revision", "review"] * 2
+
+
+@requires_db
 def test_reviewer_timeout_returns_unavailable_without_a_draft(monkeypatch):
     fact = _reset_and_seed()[0].facts[0]
     from app.api.main import app
@@ -243,3 +287,49 @@ def test_reviewer_timeout_returns_unavailable_without_a_draft(monkeypatch):
     events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
     assert events[-1]["answer"] == sync["answer"]
     assert events[-1]["refusal_reason"] == sync["refusal_reason"]
+
+
+@pytest.mark.parametrize("refusal", [False, True])
+def test_sse_and_sync_publish_verified_difference_with_matching_final_status(monkeypatch, refusal):
+    from app.api.main import app
+    from app.rag import graph
+    from app.rag.documents import catalog
+    from app.rag.llm import get_llm
+
+    async def select_documents(*args):
+        return []
+
+    async def search(*args, **kwargs):
+        return [{
+            "citation_id": "c1", "source": "年报", "section_path": "利润表",
+            "text": "营业收入｜100亿元｜40亿元", "score": 1.0,
+        }]
+
+    def model(prompt, **kwargs):
+        if kwargs.get("review"):
+            statements = json.loads(prompt.split("\n", 1)[1])["statements"]
+            return json.dumps({
+                "coverage": "complete",
+                "answers": [{"id": len(statements), "citations": ["c1"]}],
+                "checks": [{"id": item["id"], "decision": "supported", "citations": ["c1"],
+                            "reason": ""} for item in statements],
+            })
+        answer = "营业收入差额为60亿元。营业收入本期100亿元；上期40亿元[c1]。"
+        return answer + "单月收入未披露[c1]。" if refusal else answer
+
+    monkeypatch.setattr(catalog, "select_documents", select_documents)
+    monkeypatch.setattr(graph, "hybrid_search", search)
+    monkeypatch.setattr(get_llm(), "generate", model)
+    # Replace external store calls and omit the application's startup hooks.
+    request = {"question": "该公司的单月营业收入是多少？" if refusal else "两期营业收入差额是多少？"}
+    client = TestClient(app, headers={"X-API-Key": "dev-key-001"})
+    sync = client.post("/ask/sync", json=request).json()
+    stream = client.post("/ask", json=request)
+    events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+    terminal = events[-1]
+    assert terminal["event"] == ("refuse" if refusal else "answer")
+    assert sync["status"] == ("insufficient" if refusal else "done")
+    assert terminal["answer"] == sync["answer"]
+    assert "营业收入差额为60亿元[c1]" in terminal["answer"]
+    assert terminal["citations"] == sync["citations"]
+    assert all("answer" not in event for event in events[:-1])

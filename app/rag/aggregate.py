@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from app.core.logging import get_logger
 from app.rag import store
+from app.rag.fact_extract import supports_body_fact
 
 log = get_logger("aggregate")
 
@@ -98,9 +99,7 @@ async def answer_aggregate(spec: AggregateSpec) -> dict | None:
     chunks = await store.chunks_for_source(source)
     # 优先使用事实的原始块，旧索引允许从同文档中查找带相同指标和值的证据。
     chunks.sort(key=lambda c: c["chunk_index"] != row["chunk_index"])
-    amount = re.compile(r"(?<![\d.,，＋+−－负-])" + re.escape(row["answer"]) + r"(?!\d)")
-    chunk = next((c for c in chunks if amount.search(c["text"])
-                  and spec.metric in c["text"]), None)
+    chunk = next((c for c in chunks if supports_body_fact(c["text"], spec.metric, row["answer"])), None)
     if chunk is None:
         return None
     chunk = dict(chunk)

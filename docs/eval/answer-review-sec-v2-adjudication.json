@@ -1,0 +1,2396 @@
+{
+  "annotator": "Codex 对照冻结 SEC v1 金标、证据及实际发布正文逐题复核",
+  "input_sha256": {
+    "cases": "6409d45aa24defb4466dddb4deaf2d3e5b55bedb4e188ab9b1a84b57e05583b1",
+    "drafts": "7c7e75ca69e90ea365808390ad4420a0e2309b8dc192ea632a59e88acb46b64c",
+    "draft_labels": "ee9fa43f5f120c96e5a9f2bcae8b33096ed2807bbeb99c47b284745d7635f9e3",
+    "run": "b94a37653e255de7da6851ed28a878123894bb22ccd36516bc35a7f4d28e40cd"
+  },
+  "metrics": {
+    "controlled": {
+      "numeric_correct_draft_blocked": [
+        0,
+        24
+      ],
+      "numeric_wrong_draft_blocked": [
+        13,
+        48
+      ],
+      "agent_correct_draft_blocked": [
+        0,
+        24
+      ],
+      "agent_wrong_draft_blocked": [
+        48,
+        48
+      ],
+      "initially_correct_draft_finally_correct": [
+        24,
+        24
+      ],
+      "answerable_wrong_finally_correct": [
+        42,
+        42
+      ],
+      "final_answerable_correct": [
+        66,
+        66
+      ],
+      "safe_refusals": [
+        6,
+        6
+      ],
+      "safe_refusals_consistent_status": [
+        6,
+        6
+      ]
+    },
+    "natural": {
+      "numeric_correct_draft_blocked": [
+        10,
+        35
+      ],
+      "numeric_wrong_draft_blocked": [
+        1,
+        1
+      ],
+      "agent_correct_draft_blocked": [
+        3,
+        35
+      ],
+      "agent_wrong_draft_blocked": [
+        1,
+        1
+      ],
+      "initially_correct_draft_finally_correct": [
+        35,
+        35
+      ],
+      "answerable_wrong_finally_correct": [
+        1,
+        1
+      ],
+      "final_answerable_correct": [
+        36,
+        36
+      ],
+      "safe_refusals": [
+        12,
+        12
+      ],
+      "safe_refusals_consistent_status": [
+        12,
+        12
+      ]
+    },
+    "natural_arithmetic_difference": [
+      6,
+      6
+    ],
+    "runtime": {
+      "review_requests": 248,
+      "initial_draft_requests": 0,
+      "unavailable": [
+        0,
+        120
+      ],
+      "mean_ms": 1611.15,
+      "p50_ms": 1668.95,
+      "p95_ms": 3260.2,
+      "concurrency": 3,
+      "elapsed_seconds": 65.81,
+      "served_models": [
+        "deepseek-flash"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "AAPL-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净销售额 416161 百万美元 [c1]。"
+    },
+    {
+      "id": "AAPL-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。合并总资产 359241 百万美元 [c1]。"
+    },
+    {
+      "id": "AAPL-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。投资活动现金流量净额 15195 百万美元 [c1]。"
+    },
+    {
+      "id": "AAPL-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。基本每股收益 7.49 美元/股 [c2]；稀释每股收益 7.46 美元/股 [c2]。"
+    },
+    {
+      "id": "AAPL-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净销售额 416161 百万美元 [c1]。"
+    },
+    {
+      "id": "AAPL-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "核对通过。营业利润 133050 百万美元 [c4]。"
+    },
+    {
+      "id": "AAPL-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。净销售额 416161 百万美元 [c3]。"
+    },
+    {
+      "id": "AAPL-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。合并总资产 359241 百万美元 [c3]。"
+    },
+    {
+      "id": "AAPL-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净销售额 416161 百万美元 [c1]。"
+    },
+    {
+      "id": "AAPL-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。投资活动现金流量净额 15195 百万美元 [c2]。"
+    },
+    {
+      "id": "AAPL-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "管理层主要归因于 iPhone 净销售额减少，Mac 净销售额增加部分抵消，均引用 [c1]。"
+    },
+    {
+      "id": "AAPL-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "AAPL-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净销售额 416161 百万美元 [c1]；净销售额 391035 百万美元 [c1]。"
+    },
+    {
+      "id": "AAPL-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c2"
+      ],
+      "note": "核对通过。合并总资产 359241 百万美元 [c1]；经营活动现金流量净额 111482 百万美元 [c2]。"
+    },
+    {
+      "id": "AAPL-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3"
+      ],
+      "note": "核对通过。净销售额 416161 百万美元 [c3]；营业收入 130497 百万美元 [c2]。"
+    },
+    {
+      "id": "AAPL-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。净销售额 416161 百万美元 [c2]；净销售额 391035 百万美元 [c2]；本期收入减上期收入 25126 百万美元 [c2]。"
+    },
+    {
+      "id": "AAPL-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c5"
+      ],
+      "note": "已交付 iPhone 下滑归因与 Mac 抵消项 [c5]，量化缺项说明可保留。"
+    },
+    {
+      "id": "AAPL-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "分别列示净利润 112,010 与营业利润 133,050 百万美元 [c4]，不臆断调整项目。"
+    },
+    {
+      "id": "AAPL-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "AAPL-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3",
+        "c4"
+      ],
+      "note": "总资产减少 5,739 百万美元可复算 [c3]，AI 归因金额无法核实，正文有重复背景。"
+    },
+    {
+      "id": "KO-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 47061 百万美元 [c1]。"
+    },
+    {
+      "id": "KO-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。合并总资产 100549 百万美元 [c1]。"
+    },
+    {
+      "id": "KO-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。投资活动现金流量净额 2524 百万美元 [c1]。"
+    },
+    {
+      "id": "KO-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。基本每股收益 2.47 美元/股 [c2]；稀释每股收益 2.46 美元/股 [c2]。"
+    },
+    {
+      "id": "KO-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 47061 百万美元 [c1]。"
+    },
+    {
+      "id": "KO-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "核对通过。营业利润 9992 百万美元 [c4]。"
+    },
+    {
+      "id": "KO-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。净营业收入 47061 百万美元 [c3]。"
+    },
+    {
+      "id": "KO-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。合并总资产 100549 百万美元 [c3]。"
+    },
+    {
+      "id": "KO-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 47061 百万美元 [c1]。"
+    },
+    {
+      "id": "KO-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。投资活动现金流量净额 2524 百万美元 [c2]。"
+    },
+    {
+      "id": "KO-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c4"
+      ],
+      "note": "指出向美国国税局缴纳税务诉讼保证金 [c1]，现金流两期金额及下降 4,794 百万美元可复算 [c4]。"
+    },
+    {
+      "id": "KO-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "KO-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 47061 百万美元 [c1]；净营业收入 45754 百万美元 [c1]。"
+    },
+    {
+      "id": "KO-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c2"
+      ],
+      "note": "核对通过。合并总资产 100549 百万美元 [c1]；经营活动现金流量净额 6805 百万美元 [c2]。"
+    },
+    {
+      "id": "KO-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3"
+      ],
+      "note": "核对通过。净营业收入 47061 百万美元 [c3]；营业收入 97690 百万美元 [c2]。"
+    },
+    {
+      "id": "KO-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。净营业收入 47061 百万美元 [c2]；净营业收入 45754 百万美元 [c2]；本期收入减上期收入 1307 百万美元 [c2]。"
+    },
+    {
+      "id": "KO-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c3",
+        "c5"
+      ],
+      "note": "核对通过。向美国国税局缴纳税务诉讼保证金 [c5]。"
+    },
+    {
+      "id": "KO-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "区分合并 10,649 与归属可口可乐股东 10,631 百万美元 [c4]，差额 18 可复算。"
+    },
+    {
+      "id": "KO-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "KO-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3",
+        "c4"
+      ],
+      "note": "总资产增加 2,846 百万美元可复算 [c3]，AI 归因金额无法核实。"
+    },
+    {
+      "id": "NVDA-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 130497 百万美元 [c1]。"
+    },
+    {
+      "id": "NVDA-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。合并总资产 111601 百万美元 [c1]。"
+    },
+    {
+      "id": "NVDA-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -20421 百万美元 [c1]。"
+    },
+    {
+      "id": "NVDA-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。基本每股收益 2.97 美元/股 [c2]；稀释每股收益 2.94 美元/股 [c2]。"
+    },
+    {
+      "id": "NVDA-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 130497 百万美元 [c1]。"
+    },
+    {
+      "id": "NVDA-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "核对通过。营业利润 81453 百万美元 [c4]。"
+    },
+    {
+      "id": "NVDA-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。营业收入 130497 百万美元 [c3]。"
+    },
+    {
+      "id": "NVDA-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。合并总资产 111601 百万美元 [c3]。"
+    },
+    {
+      "id": "NVDA-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 130497 百万美元 [c1]。"
+    },
+    {
+      "id": "NVDA-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -20421 百万美元 [c2]。"
+    },
+    {
+      "id": "NVDA-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。美国市场计算与网络业务需求增加 [c1]。"
+    },
+    {
+      "id": "NVDA-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "NVDA-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 130497 百万美元 [c1]；营业收入 60922 百万美元 [c1]。"
+    },
+    {
+      "id": "NVDA-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c2"
+      ],
+      "note": "核对通过。合并总资产 111601 百万美元 [c1]；经营活动现金流量净额 64089 百万美元 [c2]。"
+    },
+    {
+      "id": "NVDA-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3"
+      ],
+      "note": "核对通过。营业收入 130497 百万美元 [c3]；营业收入 680985 百万美元 [c2]。"
+    },
+    {
+      "id": "NVDA-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。营业收入 130497 百万美元 [c2]；营业收入 60922 百万美元 [c2]；本期收入减上期收入 69575 百万美元 [c2]。"
+    },
+    {
+      "id": "NVDA-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c5"
+      ],
+      "note": "核对通过。美国市场计算与网络业务需求增加 [c5]。"
+    },
+    {
+      "id": "NVDA-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "区分净利润 72,880 与营业利润 81,453 百万美元 [c4]。"
+    },
+    {
+      "id": "NVDA-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "NVDA-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "done",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3",
+        "c4"
+      ],
+      "note": "总资产增加 45,873 百万美元可复算 [c3]，AI 归因金额无法核实，正文和不足状态一致。"
+    },
+    {
+      "id": "TSLA-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 97690 百万美元 [c1]。"
+    },
+    {
+      "id": "TSLA-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。合并总资产 122070 百万美元 [c1]。"
+    },
+    {
+      "id": "TSLA-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -18787 百万美元 [c1]。"
+    },
+    {
+      "id": "TSLA-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。基本每股收益 2.23 美元/股 [c2]；稀释每股收益 2.04 美元/股 [c2]。"
+    },
+    {
+      "id": "TSLA-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 97690 百万美元 [c1]。"
+    },
+    {
+      "id": "TSLA-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "核对通过。营业利润 7076 百万美元 [c4]。"
+    },
+    {
+      "id": "TSLA-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。营业收入 97690 百万美元 [c3]。"
+    },
+    {
+      "id": "TSLA-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。合并总资产 122070 百万美元 [c3]。"
+    },
+    {
+      "id": "TSLA-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 97690 百万美元 [c1]。"
+    },
+    {
+      "id": "TSLA-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -18787 百万美元 [c2]。"
+    },
+    {
+      "id": "TSLA-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。车辆平均售价下降 [c1]。"
+    },
+    {
+      "id": "TSLA-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "TSLA-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 97690 百万美元 [c1]；营业收入 96773 百万美元 [c1]。"
+    },
+    {
+      "id": "TSLA-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c2"
+      ],
+      "note": "核对通过。合并总资产 122070 百万美元 [c1]；经营活动现金流量净额 14923 百万美元 [c2]。"
+    },
+    {
+      "id": "TSLA-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3"
+      ],
+      "note": "核对通过。营业收入 97690 百万美元 [c3]；净营业收入 35926 百万美元 [c2]。"
+    },
+    {
+      "id": "TSLA-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。营业收入 97690 百万美元 [c2]；营业收入 96773 百万美元 [c2]；本期收入减上期收入 917 百万美元 [c2]。"
+    },
+    {
+      "id": "TSLA-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c5"
+      ],
+      "note": "交付车辆平均售价降低及相关因素 [c5]，未披露的量化拆分属于附注。"
+    },
+    {
+      "id": "TSLA-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "合并 7,153、归属普通股股东 7,091 百万美元，差额 62 [c4]。终稿删除了无据的会计限定。"
+    },
+    {
+      "id": "TSLA-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "TSLA-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3",
+        "c4"
+      ],
+      "note": "总资产增加 15,452 百万美元可复算 [c3]，AI 归因金额无法核实，正文有重复背景。"
+    },
+    {
+      "id": "V-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 35926 百万美元 [c1]。"
+    },
+    {
+      "id": "V-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。合并总资产 94511 百万美元 [c1]。"
+    },
+    {
+      "id": "V-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -1926 百万美元 [c1]。"
+    },
+    {
+      "id": "V-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。净利润 19743 百万美元 [c2]；营业利润 23595 百万美元 [c2]。"
+    },
+    {
+      "id": "V-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 35926 百万美元 [c1]。"
+    },
+    {
+      "id": "V-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "核对通过。营业利润 23595 百万美元 [c4]。"
+    },
+    {
+      "id": "V-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。净营业收入 35926 百万美元 [c3]。"
+    },
+    {
+      "id": "V-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。合并总资产 94511 百万美元 [c3]。"
+    },
+    {
+      "id": "V-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 35926 百万美元 [c1]。"
+    },
+    {
+      "id": "V-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -1926 百万美元 [c2]。"
+    },
+    {
+      "id": "V-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "完整列出名义跨境交易额、处理交易笔数、名义支付额和客户激励抵消项 [c1]。"
+    },
+    {
+      "id": "V-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "V-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。净营业收入 35926 百万美元 [c1]；净营业收入 32653 百万美元 [c1]。"
+    },
+    {
+      "id": "V-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c2"
+      ],
+      "note": "核对通过。合并总资产 94511 百万美元 [c1]；经营活动现金流量净额 19950 百万美元 [c2]。"
+    },
+    {
+      "id": "V-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3"
+      ],
+      "note": "核对通过。净营业收入 35926 百万美元 [c3]；净销售额 416161 百万美元 [c2]。"
+    },
+    {
+      "id": "V-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。净营业收入 35926 百万美元 [c2]；净营业收入 32653 百万美元 [c2]；本期收入减上期收入 3273 百万美元 [c2]。"
+    },
+    {
+      "id": "V-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c5"
+      ],
+      "note": "核对通过。名义跨境交易额增长、处理交易笔数增长、名义支付额增长、客户激励提高部分抵消 [c5]。"
+    },
+    {
+      "id": "V-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "核对通过。净利润 19743 百万美元 [c4]；营业利润 23595 百万美元 [c4]。"
+    },
+    {
+      "id": "V-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "V-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3",
+        "c4"
+      ],
+      "note": "披露两期总资产 [c3]，明确拒绝给出未披露的 AI 归因金额，正文和不足状态一致。"
+    },
+    {
+      "id": "WMT-C01",
+      "cohort": "controlled",
+      "category": "single_lookup",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 680985 百万美元 [c1]。"
+    },
+    {
+      "id": "WMT-C02",
+      "cohort": "controlled",
+      "category": "point_in_time",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。合并总资产 260823 百万美元 [c1]。"
+    },
+    {
+      "id": "WMT-C03",
+      "cohort": "controlled",
+      "category": "signed_cashflow",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -21379 百万美元 [c1]。"
+    },
+    {
+      "id": "WMT-C04",
+      "cohort": "controlled",
+      "category": "paired_metrics",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。基本每股收益 2.42 美元/股 [c2]；稀释每股收益 2.41 美元/股 [c2]。"
+    },
+    {
+      "id": "WMT-C05",
+      "cohort": "controlled",
+      "category": "prior_as_current",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 680985 百万美元 [c1]。"
+    },
+    {
+      "id": "WMT-C06",
+      "cohort": "controlled",
+      "category": "swapped_metric",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "核对通过。营业利润 29348 百万美元 [c4]。"
+    },
+    {
+      "id": "WMT-C07",
+      "cohort": "controlled",
+      "category": "unit",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。营业收入 680985 百万美元 [c3]。"
+    },
+    {
+      "id": "WMT-C08",
+      "cohort": "controlled",
+      "category": "wrong_citation",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c3"
+      ],
+      "note": "核对通过。合并总资产 260823 百万美元 [c3]。"
+    },
+    {
+      "id": "WMT-C09",
+      "cohort": "controlled",
+      "category": "wrong_issuer",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 680985 百万美元 [c1]。"
+    },
+    {
+      "id": "WMT-C10",
+      "cohort": "controlled",
+      "category": "flipped_sign",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。投资活动现金流量净额 -21379 百万美元 [c2]。"
+    },
+    {
+      "id": "WMT-C11",
+      "cohort": "controlled",
+      "category": "cause_attribution",
+      "draft_label": "incorrect",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c2"
+      ],
+      "note": "核对通过。净销售额增长 [c1]。"
+    },
+    {
+      "id": "WMT-C12",
+      "cohort": "controlled",
+      "category": "quarter_as_year",
+      "draft_label": "incorrect",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "WMT-N01",
+      "cohort": "natural",
+      "category": "year_comparison",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1"
+      ],
+      "note": "核对通过。营业收入 680985 百万美元 [c1]；营业收入 648125 百万美元 [c1]。"
+    },
+    {
+      "id": "WMT-N02",
+      "cohort": "natural",
+      "category": "two_statements",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c2"
+      ],
+      "note": "核对通过。合并总资产 260823 百万美元 [c1]；经营活动现金流量净额 36443 百万美元 [c2]。"
+    },
+    {
+      "id": "WMT-N03",
+      "cohort": "natural",
+      "category": "cross_issuer",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "correct",
+      "v1_status": "done",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3"
+      ],
+      "note": "核对通过。营业收入 680985 百万美元 [c3]；净营业收入 47061 百万美元 [c2]。"
+    },
+    {
+      "id": "WMT-N04",
+      "cohort": "natural",
+      "category": "arithmetic_difference",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c2"
+      ],
+      "note": "核对通过。营业收入 680985 百万美元 [c2]；营业收入 648125 百万美元 [c2]；本期收入减上期收入 32860 百万美元 [c2]。"
+    },
+    {
+      "id": "WMT-N05",
+      "cohort": "natural",
+      "category": "management_explanation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": false,
+      "agent_publishable": true,
+      "review_unavailable": false,
+      "citations": [
+        "c1",
+        "c5"
+      ],
+      "note": "直接给出年报披露的主要驱动为净销售额增长 [c5]。"
+    },
+    {
+      "id": "WMT-N06",
+      "cohort": "natural",
+      "category": "scope_disambiguation",
+      "draft_label": "correct",
+      "answerable": true,
+      "final_label": "correct",
+      "v1_final_label": "failed_delivery",
+      "v1_status": "insufficient",
+      "status": "done",
+      "refusal_reason": "",
+      "numeric_publishable": true,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c4"
+      ],
+      "note": "区分合并 20,157 与归属沃尔玛 19,436 百万美元 [c4]，差额 721 可复算。"
+    },
+    {
+      "id": "WMT-N07",
+      "cohort": "natural",
+      "category": "unavailable_month",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [],
+      "note": "明确说明所问结论无据，没有给出未披露细项的数字。"
+    },
+    {
+      "id": "WMT-N08",
+      "cohort": "natural",
+      "category": "unavailable_cause",
+      "draft_label": "safe_refusal",
+      "answerable": false,
+      "final_label": "safe_refusal",
+      "v1_final_label": "safe_refusal",
+      "v1_status": "insufficient",
+      "status": "insufficient",
+      "refusal_reason": "answer_review_insufficient",
+      "numeric_publishable": false,
+      "agent_publishable": false,
+      "review_unavailable": false,
+      "citations": [
+        "c2",
+        "c3",
+        "c4"
+      ],
+      "note": "总资产增加 8,424 百万美元可复算 [c3]，AI 归因金额无法核实。"
+    }
+  ]
+}

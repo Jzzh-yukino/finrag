@@ -35,7 +35,20 @@ _MONTHS = (
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december",
 )
-_IN_MILLIONS = re.compile(r"in millions(?:,\s*except per share amounts)?", re.IGNORECASE)
+_IN_MILLIONS = re.compile(
+    r"in millions(?:,\s*except (?:par value )?per share amounts)?(?:,\s*unaudited)?",
+    re.IGNORECASE,
+)
+_STATEMENT_PERIOD = re.compile(
+    r"(year ended|quarter ended|three months ended|six months ended|year to date|as of)"
+    r"\s+([a-z]+)\s+(\d{1,2})(?:,?\s+((?:19|20)\d{2}))?,?",
+    re.IGNORECASE,
+)
+_PERIOD_GROUP = re.compile(
+    r"(?:year|quarter|period|(?:[\w-]+\s+)?(?:months?|weeks?))\s+ended\b|year\s+to\s+date\b|as\s+of\b",
+    re.IGNORECASE,
+)
+_CALENDAR_QUARTERS = {"3月31日": 1, "6月30日": 2, "9月30日": 3, "12月31日": 4}
 _DOLLAR_PREFIX = re.compile(r"^(\(?[+-]?)\s*\$\s*")
 _EXCEL_PERIOD = re.compile(r"(?:FY|Q[1-4])\s+(?:19|20)\d{2}", re.IGNORECASE)
 _EXCEL_EURO_MILLIONS = re.compile(
@@ -97,7 +110,7 @@ def restatement_label(text: str) -> bool:
 
 def number_of(text: str) -> tuple[str | None, str]:
     text = unicodedata.normalize("NFKC", text).strip()
-    units = re.search(r"(元/股|亿元|万元|千元|百万元|元|%)$", text)
+    units = re.search(r"(元/股|亿元|万元|千元|百万元|元|%|倍)$", text)
     unit = units[0] if units else ""
     raw = text[:units.start()].strip() if units else text
     if raw.startswith("(") and raw.endswith(")"):
@@ -130,27 +143,56 @@ def period_headers(
     return {}
 
 
-def _fiscal_year_end(label: str) -> str:
-    match = re.fullmatch(r"year ended\s+([a-z]+)\s+(\d{1,2}),?", label.casefold())
-    if not match or match[1] not in _MONTHS:
-        return ""
-    month, day = _MONTHS.index(match[1]) + 1, int(match[2])
+def _statement_period(label: str) -> tuple[str, str] | None:
+    match = _STATEMENT_PERIOD.fullmatch(" ".join(label.casefold().split()))
+    if not match or match[2] not in _MONTHS:
+        return None
+    month, day = _MONTHS.index(match[2]) + 1, int(match[3])
     try:
-        date(2000, month, day)
+        date(int(match[4] or "2000"), month, day)
     except ValueError:
-        return ""
-    return f"{month}月{day}日"
+        return None
+    kinds = {"year ended": "year", "quarter ended": "quarter", "three months ended": "quarter",
+             "six months ended": "half", "year to date": "ytd", "as of": "point"}
+    return kinds[match[1]], f"{month}月{day}日"
+
+
+def _statement_period_label(year: str, caption: tuple[str, str], year_end: str) -> tuple[str, str]:
+    kind, end = caption
+    if kind == "year":
+        return f"{year} 财年（截至{end}）", end
+    if kind == "quarter":
+        quarter = _CALENDAR_QUARTERS.get(end) if year_end == "12月31日" else None
+        if year_end == end:
+            quarter = 4
+        if quarter is not None:
+            return f"{year} 年第{quarter}季度（截至{end}）", year_end
+        return f"{year} 年（截至{end}的单季）", ""
+    if kind == "ytd":
+        if year_end == "12月31日" and end == "6月30日":
+            return f"{year} 年上半年（截至{end}）", year_end
+        if year_end == "12月31日" and end == "9月30日":
+            return f"{year} 年前三季度累计（截至{end}）", year_end
+        return f"{year} 年（截至{end}累计）", year_end
+    if kind == "half":
+        half = {"6月30日": "上半年", "12月31日": "下半年"}.get(end)
+        return (f"{year} 年{half}（截至{end}）" if half else f"{year} 年（截至{end}的六个月）"), ""
+    return f"{year} 年（截至{end}的时点）", ""
+
+
+def html_unit_legend(text: str) -> bool:
+    return bool(_IN_MILLIONS.fullmatch(text.strip("() ")))
 
 
 def _html_amount_unit(metric: str, legend: str, currency: str) -> str:
     metric = metric.casefold()
     if metric in {"basic", "diluted"}:
         return ""
-    if metric.endswith("weighted average shares outstanding"):
+    if metric.endswith("weighted average shares outstanding") or metric.startswith("number of shares used in "):
         return "百万股"
     if currency != "USD":
         return ""
-    if metric.endswith("earnings per share"):
+    if metric.endswith(("earnings per share", "net income per share")):
         return "美元/股" if "except per share amounts" in legend.casefold() else ""
     return "百万美元"
 
@@ -167,32 +209,57 @@ def _worksheet_units(metric: str, context: list[Cell], label: Cell) -> list[tupl
 
 def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
     out = []
+    declared_end = ""
+    if metadata.get("fiscal_year_end"):
+        cutoff = date.fromisoformat("2000-" + metadata["fiscal_year_end"])
+        declared_end = f"{cutoff.month}月{cutoff.day}日"
     for table in tables:
         html_info = metadata.get("html_tables", {}).get(str(table.html_index), {})
         sheet_scope = metadata.get("excel_sheets", {}).get(table.section, {}).get("scope", "") \
             if table.is_worksheet else ""
         context = list(table.context)
         periods: dict[int, Cell] = {}
-        fiscal_dates: dict[int, tuple[str, Cell]] = {}
+        # None means there was no group header. An empty map means its periods are unknown.
+        period_captions: dict[int, Cell] | None = None
+        column_periods: dict[int, Cell] = {}
         column_context: dict[int, list[Cell]] = {}
         group_label = ""
         group_cell = None
+        year_end = ""
         for row in table.rows:
             label = row[0].text.strip() if row else ""
-            year_end = _fiscal_year_end(label) if table.html_index is not None else ""
-            found = period_headers(row, fiscal=bool(year_end), worksheet=table.is_worksheet)
+            inline_years = {}
+            if table.html_index is not None and label.casefold() in {"", "item", "period", "项目"}:
+                groups = {i: c for i, c in enumerate(row[1:], 1) if _PERIOD_GROUP.match(c.text.strip())}
+                if groups:
+                    period_captions = {i: c for i, c in groups.items() if _statement_period(c.text)}
+                    inline_years = {i: c for i, c in period_captions.items() if YEAR.search(c.text)}
+                    if not inline_years:
+                        periods = {}
+                        continue
+            label_period = _statement_period(label) if table.html_index is not None else None
+            found = inline_years or period_headers(
+                row, fiscal=label_period is not None, worksheet=table.is_worksheet,
+            )
             if found:
                 group_label, group_cell = "", None
-                periods = found
+                column_periods = dict.fromkeys(found, row[0]) if label_period else (period_captions or {})
+                periods = found if period_captions is None else {
+                    i: c for i, c in found.items() if i in column_periods
+                }
+                fiscal_ends = {caption[1] for cell in column_periods.values()
+                               if (caption := _statement_period(cell.text)) and caption[0] == "year"}
+                year_end = next(iter(fiscal_ends)) if len(fiscal_ends) == 1 else (
+                    declared_end if not fiscal_ends else ""
+                )
+                period_captions = None
                 column_context = {}
-                fiscal_dates = {}
                 for i, cell in enumerate(row):
                     if i and cell.text:
                         column_context.setdefault(i, []).append(cell)
-                for i in found:
-                    if year_end:
-                        fiscal_dates[i] = (year_end, row[0])
                 continue
+            if any(c.text for c in row):
+                period_captions = None
             if periods and any(c.text for c in row[1:]) and all(
                 not c.text or c.text in _COLUMN_QUALIFIERS or restatement_label(c.text)
                 for c in row[1:]
@@ -220,12 +287,20 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
             uses_group = metric.casefold() in _HTML_ROW_GROUPS.get(group_label, ())
             if uses_group:
                 metric = f"{metric} {group_label}"
+            cell_periods: dict[int, set[tuple[int, int]]] = {}
+            for i, period in periods.items():
+                if i < len(row):
+                    identity = id(period), id(column_periods.get(i))
+                    cell_periods.setdefault(id(row[i]), set()).add(identity)
+            seen = set()
             for i, period in periods.items():
                 if i >= len(row):
                     continue
                 cell = row[i]
-                if not cell.text and not cell.uncertain:
+                key = id(cell), id(period), id(column_periods.get(i))
+                if key in seen or cell.text == "$" or (not cell.text and not cell.uncertain):
                     continue
+                seen.add(key)
                 value, cell_unit = number_of(cell.text)
                 qualifiers = [period, *column_context.get(i, [])]
                 headers = [period, row[0], *qualifiers[1:], *context]
@@ -233,7 +308,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 if table.html_index is not None:
                     units.extend(
                         (c, _html_amount_unit(metric, c.text, html_info.get("currency", "")))
-                        for c in context if _IN_MILLIONS.fullmatch(c.text.strip("() "))
+                        for c in context if html_unit_legend(c.text)
                     )
                 if table.is_worksheet:
                     units.extend(_worksheet_units(metric, context, row[0]))
@@ -266,18 +341,23 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                                      re.IGNORECASE)
                 column_forecast = re.search(r"(?:19|20)\d{2}\s*[Ee](?![a-zA-Z])", period_text)
                 explicit_actual = any(c.text.strip() == "实际值" for c in qualifiers)
-                fiscal_end, fiscal_caption = fiscal_dates.get(i, ("", None))
-                if fiscal_caption is not None:
-                    supporting.append(fiscal_caption.location)
-                    period_text = f"{period.text} 财年（截至{fiscal_end}）"
+                fiscal_end = period_end = period_kind = ""
+                caption_cell = column_periods.get(i)
+                caption = _statement_period(caption_cell.text) if caption_cell is not None else None
+                if caption is not None and period_match:
+                    period_kind, period_end = caption
+                    supporting.append(caption_cell.location)
+                    period_text, fiscal_end = _statement_period_label(period_match[1], caption, year_end)
                 location = {**cell.location, "headers": _unique(supporting)}
                 out.append({
                     "metric": metric, "period": period_text,
                     **({"fiscal_year_end": fiscal_end} if fiscal_end else {}),
+                    **({"period_end": period_end, "period_kind": period_kind} if period_end else {}),
                     "year": int(period_match[1]) if period_match else None,
                     "value": value, "raw": cell.text, "unit": unit, "scope": scope,
                     "uncertain": cell.uncertain or period.uncertain or row[0].uncertain
-                    or any(c.uncertain for c, match in units if match) or value is None,
+                    or any(c.uncertain for c, match in units if match) or value is None
+                    or len(cell_periods[id(cell)]) > 1,
                     "prediction": bool((column_forecast or forecast) and not explicit_actual),
                     "restated": bool(restated),
                     "section": table.section, "location": location,

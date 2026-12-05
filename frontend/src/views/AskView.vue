@@ -11,6 +11,7 @@ import EventTimeline from '@/components/EventTimeline.vue'
 import CitationsPanel from '@/components/CitationsPanel.vue'
 import VerdictsPanel from '@/components/VerdictsPanel.vue'
 import { useAsk } from '@/composables/useAsk'
+import { isReviewIncomplete } from '@/services/reducer'
 
 const {
   state, running, errorMessage, sessionId, setSessionId, healthDown, healthState, probeNow,
@@ -33,10 +34,10 @@ const PHASE_LABEL: Record<string, string> = {
   error: '失败',
   cancelled: '已取消',
 }
-const reviewIncomplete = computed(() => state.value.refusalCode === 'answer_review_unavailable')
+const reviewIncomplete = computed(() => isReviewIncomplete(state.value))
 const phaseLabel = computed(() => {
   if (running.value && state.value.timeline.at(-1)?.node === 'generate') return '正在核对原文'
-  if (state.value.phase === 'refused' && reviewIncomplete.value) return '校验未完成'
+  if (reviewIncomplete.value) return '校验未完成'
   return PHASE_LABEL[state.value.phase] ?? state.value.phase
 })
 </script>

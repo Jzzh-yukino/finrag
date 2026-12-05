@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from itertools import combinations, product
+from math import isclose
 
 from app.rag.metric_lexicon import METRIC_GROUPS
 
@@ -34,7 +36,7 @@ _NUM = re.compile(
     r"(?P<sign>[+\-\u2212\uFF0D负正]?)"
     r"(?P<num>(?:\d{1,3}(?:[,\uFF0C]\d{3})+|\d+)"
     r"(?:\.\d+)?(?:[eE][+-]?\d+)?)"
-    r"(?:\s*(?P<unit>亿元|亿|万元|万|元|%))?"
+    r"(?:\s*(?P<unit>百万美元|美元/股|美元|亿元|亿|万元|万|元|%))?"
     r"(?![\d.])"
 )
 
@@ -88,6 +90,7 @@ _UNIT_FACTOR = {
     "万元": 1e4,
     "元": 1.0,
 }
+_USD_FACTOR = {"百万美元": 1.0, "美元": 1e-6}
 
 
 @dataclass
@@ -98,9 +101,19 @@ class ClaimVerdict:
     missing: list[str]  # 缺失的证据词
 
 
-_YEAR_OR_DATE_RE = re.compile(
-    r"(?:19|20)\d{2}\s*年|(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}"
+_CALENDAR_DATE_RE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2})"
+    r"(?:([-/.])\d{1,2}\2\d{1,2}|\s*年\s*\d{1,2}月(?:\s*\d{1,2}日)?)(?!\d)"
 )
+_FISCAL_YEAR_RE = re.compile(r"(?i)FY\s*((?:19|20)\d{2})(?!\d)")
+_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}\s*年")
+_FILING_REF_RE = re.compile(
+    r"(?i)(?<![a-z0-9])(?:10\s*-?\s*[KQ]|(?:8|6)\s*-\s*K|(?:20|40)\s*-\s*F|S\s*-\s*[13]"
+    r"|(?:Item|Note|ASC|Section)\s+\d+(?:[.\-]\d+)*[A-Z]?|Part\s+(?:[IVX]+|\d+)"
+    r"|Q[1-4]|[1-4]Q)(?![a-z0-9])"
+)
+_CITATION_RE = re.compile(r"\[(c\d+)\]")
+_TRAILING_CITATIONS_RE = re.compile(r"(?:\[c\d+\][ \t]*)+(?:[。!?！？][ \t]*)?$")
 
 
 def _parse_chinese_number(text: str) -> float:
@@ -153,8 +166,8 @@ def _is_chinese_number_candidate(match: re.Match[str]) -> bool:
     if num in {"万", "亿", "萬", "億"} and match.group("unit") in {"元", "亿元"}:
         return False  # “亿元/万元”是单位，不是数字
     has_digit = any(ch in _CN_DIGITS for ch in num)
-    if not has_digit and num not in {"十", "百", "千"}:
-        return False
+    if not has_digit:
+        return num == "十" and bool(match.group("unit") or match.group("prefix"))
     return bool(
         match.group("prefix")
         or match.group("unit")
@@ -164,11 +177,22 @@ def _is_chinese_number_candidate(match: re.Match[str]) -> bool:
 
 def _has_data_number(text: str) -> bool:
     """去掉年份/日期后还有没有数据数字。"""
-    normalized = text.translate(_FULLWIDTH_TRANS)
-    return bool(_parse_numbers(_YEAR_OR_DATE_RE.sub("", normalized)))
+    return bool(_parse_numbers(_number_text(text, keep_years=False)))
 
 
-def split_claims(answer: str) -> list[tuple[str, str]]:
+def _number_text(text: str, *, keep_years: bool = True) -> str:
+    normalized = _CITATION_RE.sub(" ", text.translate(_FULLWIDTH_TRANS))
+    normalized = _FILING_REF_RE.sub(" ", normalized)
+    if keep_years:
+        normalized = _CALENDAR_DATE_RE.sub(r"\1年", normalized)
+        normalized = _FISCAL_YEAR_RE.sub(r"\1年", normalized)
+        return normalized
+    normalized = _CALENDAR_DATE_RE.sub(" ", normalized)
+    normalized = _FISCAL_YEAR_RE.sub(" ", normalized)
+    return _YEAR_RE.sub(" ", normalized)
+
+
+def split_claims(answer: str, *, cohesive: bool = False) -> list[tuple[str, str]]:
     """把答案拆成 (论断, 引用编号) 对。
 
     三步预处理（缺一步引用校验就形同虚设）：
@@ -186,20 +210,25 @@ def split_claims(answer: str) -> list[tuple[str, str]]:
     # 支持一句多个引用 [c1][c2]：整条引用链一起搬到句首，否则按句号切分后
     # 后面的 [c2] 会掉到下一段、失去所属论断（FR-7 多引用 bug）。
     normalized = re.sub(
-        r"([。；;!?！？])\s*((?:\[c\d+\]\s*)+)",
-        lambda m: m.group(2).strip() + m.group(1),
+        r"([。!?！？])\s*((?:\[c\d+\][ \t]*)+)"
+        r"|([；;\n])[ \t]*((?:\[c\d+\][ \t]*)+)(?=[\n。!?！？]|$)",
+        lambda m: (m.group(2) or m.group(4)).strip() + (m.group(1) or m.group(3)),
         answer,
     )
+    suffix = _TRAILING_CITATIONS_RE.search(normalized) if cohesive else None
+    inherited = _CITATION_RE.findall(suffix[0]) if suffix else []
     claims: list[tuple[str, str]] = []
-    for sentence in re.split(r"[。；;\n]", normalized):
+    single_citation_scope = suffix and not _CITATION_RE.search(normalized[:suffix.start()])
+    separator = r"[。！？!?\n]" if single_citation_scope else r"[。！？!?；;\n]"
+    for sentence in re.split(separator, normalized):
         sentence = re.sub(
-            r"(^|[：:，,；;])\s*\d+[.、)）](?!\d)\s*", r"\1", sentence.strip(),
+            r"(^|[：:，；;]|(?<!\d),)\s*\d+[.、)）](?!\d)\s*", r"\1", sentence.strip(),
         )
         # 先摘引用标记再查数字——[c1] 里的 1 不是数据，
         # 顺序反了会让每个带引用的句子都被当成数字论断
-        citations = list(dict.fromkeys(re.findall(r"\[c(\d+)\]", sentence)))
-        citation_id = "+".join(f"c{n}" for n in citations)
-        sentence = re.sub(r"\[c\d+\]\s*", "", sentence)
+        citations = list(dict.fromkeys(_CITATION_RE.findall(sentence) or inherited))
+        citation_id = "+".join(citations)
+        sentence = re.sub(r"\[c\d+\]\s*", "", sentence).strip()
         if not sentence or not _has_data_number(sentence):
             continue
         claims.append((sentence, citation_id))
@@ -228,7 +257,7 @@ def _claim_year(claim: str) -> str | None:
 _DECLINE_RE = re.compile(
     r"无法确定|无法回答|无法提供|无法给出|无法计算|无法获取|无法判断|无法仅凭"
     r"|不能确定|未披露|未提供|未提及|未直接给出|未给出|没有直接给出|没有给出"
-    r"|未找到|未包含|未涉及|没有(?:相关)?数据"
+    r"|未找到|未包含|未涉及|没有(?:相关)?数据|无法核实|未说明|证据缺失|证据不支持|(?<!无)缺项"
 )
 
 
@@ -246,13 +275,16 @@ def _asked_metric_phrases(question: str) -> set[str]:
 
 def _has_positive_metric_answer(answer: str, question: str) -> bool:
     """答案里有没有“所问指标 + 数字”的正向陈述（用于区分拒答 vs 带免责的作答）。"""
+    clauses = re.split(r"[，。；;\n]", answer)
+    if "单月" in question or "最后一个月" in question:
+        clauses = [clause for clause in clauses if "单月" in clause or "最后一个月" in clause]
     for phrase in _asked_metric_phrases(question):
         pattern = (
             re.escape(phrase)
             + r"\s*(?:（[^）]{0,8}）)?\s*"
             + r"(?:为|是|达到|录得|约|实现|[:：])?\s*[-+]?\d"
         )
-        if re.search(pattern, answer):
+        if any(re.search(pattern, clause) for clause in clauses):
             return True
     return False
 
@@ -374,7 +406,7 @@ def repair_citations(
 
 
 def verify_answer(
-    answer: str, chunks: list[dict]
+    answer: str, chunks: list[dict], *, cohesive: bool = False, context: str = "",
 ) -> tuple[bool, float, list[ClaimVerdict]]:
     """校验答案。返回 (是否通过, 支持率, 逐论断裁定)。
 
@@ -386,14 +418,26 @@ def verify_answer(
     """
     by_id = {c.get("citation_id"): c for c in chunks}
     verdicts: list[ClaimVerdict] = []
-    for claim, citation_id in split_claims(answer):
-        cited_ids = citation_id.split("+") if citation_id else []
-        cited_chunks = [by_id.get(cid) for cid in cited_ids]
-        if not cited_ids or any(c is None for c in cited_chunks):
+    claims = split_claims(answer, cohesive=cohesive)
+
+    def cited_evidence(citation_id: str) -> str:
+        ids = citation_id.split("+")
+        return "\n".join(by_id[cid]["text"] for cid in ids) if all(cid in by_id for cid in ids) else ""
+
+    # Only directly verified literals can serve as operands in another claim.
+    operands = []
+    if any(_CHANGE_RE.search(claim) for claim, _ in claims):
+        for claim, citation_id in [*claims, *split_claims(context)]:
+            evidence = cited_evidence(citation_id)
+            if evidence:
+                operands.extend(_cited_operands(claim, evidence))
+
+    for claim, citation_id in claims:
+        evidence = cited_evidence(citation_id)
+        if not evidence:
             verdicts.append(ClaimVerdict(claim, citation_id, False, [NO_CITATION]))
             continue
-        evidence = " ".join(c["text"] for c in cited_chunks if c is not None)
-        missing = _missing_evidence(claim, evidence)
+        missing = _missing_evidence(claim, evidence, operands)
         verdicts.append(ClaimVerdict(claim, citation_id, not missing, missing))
 
     if not verdicts:
@@ -402,6 +446,14 @@ def verify_answer(
     ratio = supported / len(verdicts)
     passed = all(v.supported for v in verdicts)
     return passed, ratio, verdicts
+
+
+def _apply_unit(value: float, unit: str | None) -> tuple[float, str]:
+    if unit in _UNIT_FACTOR:
+        return value * _UNIT_FACTOR[unit], "money"
+    if unit in _USD_FACTOR:
+        return value * _USD_FACTOR[unit], "usd"
+    return value, {"%": "percent", "美元/股": "usd/share"}.get(unit, "bare")
 
 
 def _parse_numbers_ex(text: str) -> list[tuple[str, float, str, bool]]:
@@ -422,14 +474,7 @@ def _parse_numbers_ex(text: str) -> list[tuple[str, float, str, bool]]:
             continue
         if sign_raw in {"-", "\u2212", "\uFF0D", "负"}:
             value = -value
-        unit = m.group("unit")
-        if unit == "%":
-            kind = "percent"
-        elif unit in _UNIT_FACTOR:
-            kind = "money"
-            value *= _UNIT_FACTOR[unit]
-        else:
-            kind = "bare"
+        value, kind = _apply_unit(value, m.group("unit"))
         candidates.append(
             (m.start(), m.end(), text[m.start():m.end()], value, kind, bool(sign_raw))
         )
@@ -444,13 +489,7 @@ def _parse_numbers_ex(text: str) -> list[tuple[str, float, str, bool]]:
             continue
         if sign_raw in {"-", "\u2212", "\uFF0D", "负"}:
             value = -value
-        if unit == "%":
-            kind = "percent"
-        elif unit in _UNIT_FACTOR:
-            kind = "money"
-            value *= _UNIT_FACTOR[unit]
-        else:
-            kind = "bare"
+        value, kind = _apply_unit(value, unit)
         candidates.append(
             (m.start(), m.end(), text[m.start():m.end()], value, kind, bool(sign_raw))
         )
@@ -467,13 +506,7 @@ def _parse_numbers_ex(text: str) -> list[tuple[str, float, str, bool]]:
         sign_raw = m.group("sign") or ""
         if sign_raw == "负":
             value = -value
-        if m.group("prefix") or unit == "%":
-            kind = "percent"
-        elif unit in _UNIT_FACTOR:
-            kind = "money"
-            value *= _UNIT_FACTOR[unit]
-        else:
-            kind = "bare"
+        value, kind = _apply_unit(value, "%" if m.group("prefix") else unit)
         candidates.append(
             (m.start(), m.end(), text[m.start():m.end()], value, kind, bool(sign_raw))
         )
@@ -504,12 +537,129 @@ def _same_number(
     # 百分比只和百分比比：5% 不能拿 5（元/亿元）顶替
     if kind == "percent" or other_kind == "percent":
         return kind == other_kind and abs(value - other_value) <= 1e-9
+    if kind != other_kind and "bare" not in {kind, other_kind}:
+        return False
     # 金额与裸数字可比：LLM 常把"378.43亿元"写成"378.43"（单位在句子里）
     # 单位写法不同则先归一（0.5亿元 == 5000万元）
     return abs(value - other_value) <= max(1e-9, abs(value) * 1e-9)
 
 
-def _missing_evidence(claim: str, evidence: str) -> list[str]:
+_AMOUNT = (
+    r"[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+    r"(?:[ \t]*(?:百万美元|美元/股|美元|亿元|万元|亿|万|元|%))?"
+)
+_SUBTRACTION = rf"(?P<a>{_AMOUNT})\s*[-−–]\s*(?P<b>{_AMOUNT})"
+_EQUATION_RE = re.compile(rf"(?<![\d.]){_SUBTRACTION}\s*=\s*(?P<result>{_AMOUNT})")
+_PAREN_DIFFERENCE_RE = re.compile(
+    rf"(?<![\d.])(?P<result>{_AMOUNT})\s*[（(]\s*{_SUBTRACTION}\s*[）)]"
+)
+_CHANGE_RE = re.compile(
+    r"差额|相差|差异|差值|净增加|净减少|增加|减少|增多|多出|少于|多了|少了"
+    r"|高出|低于|增长|下降|变动|净增|净减|净变化|变化"
+)
+_CHANGE_RESULT_RE = re.compile(
+    rf"(?:{_CHANGE_RE.pattern})(?:了|的?金额)?(?:为|是|约|达|[:：]|\s)*"
+    rf"(?P<result>{_AMOUNT})(?![\d.]|,\d|\s*年)"
+)
+_LEADING_DIFFERENCE_RE = re.compile(rf"(?<![\d.,])(?P<result>{_AMOUNT})\s*(?:的)?(?:差额|差值|差异)")
+_Number = tuple[str, float, str, bool]
+
+
+def _operand_matches(number: _Number, evidence: list[_Number]) -> list[_Number]:
+    _, value, kind, _ = number
+    return [
+        item for item in evidence
+        if (kind == "bare" or kind == item[2])
+        and isclose(value, item[1], rel_tol=1e-9, abs_tol=1e-9)
+    ]
+
+
+def _cited_operands(claim: str, evidence: str) -> list[_Number]:
+    claim = _number_text(claim, keep_years=False)
+    claim = _EQUATION_RE.sub(r"\g<a>；\g<b>", claim)
+    claim = _PAREN_DIFFERENCE_RE.sub(r"\g<a>；\g<b>", claim)
+    claim = _CHANGE_RESULT_RE.sub(" ", _LEADING_DIFFERENCE_RE.sub(" ", claim))
+    available = _parse_numbers_ex(_number_text(evidence, keep_years=False))
+    return [n for n in _parse_numbers_ex(claim) if _operand_matches(n, available)]
+
+
+def _difference_matches(result: _Number, a: _Number, b: _Number, *, magnitude: bool) -> bool:
+    _, value, kind, signed = result
+    if a[2] != b[2] or kind not in {"bare", a[2]}:
+        return False
+    delta = a[1] - b[1]
+    return isclose(abs(delta) if magnitude and not signed else delta, value,
+                   rel_tol=1e-9, abs_tol=1e-9)
+
+
+def _difference_claim(
+    claim: str, evidence: str, context: list[_Number],
+) -> tuple[str, bool, list[str]]:
+    """Check explicit calculations and consume only verified derived numbers."""
+    if not _CHANGE_RE.search(claim) and "=" not in claim and not re.search(r"[（(]", claim):
+        return claim, False, []
+    literal_evidence = _parse_numbers_ex(_number_text(evidence, keep_years=False))
+    derived = False
+    errors = []
+
+    def check_formula(match: re.Match[str], *, magnitude: bool) -> str:
+        nonlocal derived
+        a, b, result = (_parse_numbers_ex(match[key])[0] for key in ("a", "b", "result"))
+        result_token = _NUM.fullmatch(match["result"])
+        if result_token and result_token["unit"]:
+            a, b = (
+                (raw, *_apply_unit(value, result_token["unit"]), signed)
+                if kind == "bare" else (raw, value, kind, signed)
+                for raw, value, kind, signed in (a, b)
+            )
+        pairs = product(_operand_matches(a, literal_evidence),
+                        _operand_matches(b, literal_evidence))
+        if any(_difference_matches(result, x, y, magnitude=magnitude) for x, y in pairs):
+            derived = True
+        else:
+            errors.append(match[0])
+        return " "
+
+    # Consume equations even if the incorrect result happens to be a literal in the evidence.
+    remaining = _EQUATION_RE.sub(lambda m: check_formula(m, magnitude=False), claim)
+    remaining = _PAREN_DIFFERENCE_RE.sub(lambda m: check_formula(m, magnitude=True), remaining)
+    results = {
+        match.span("result"): match["result"]
+        for pattern in (_CHANGE_RESULT_RE, _LEADING_DIFFERENCE_RE)
+        for match in pattern.finditer(remaining)
+    }
+    if not results:
+        return remaining, derived, errors
+    # Other derived values cannot be reused as operands.
+    literals = _CHANGE_RESULT_RE.sub(" ", _LEADING_DIFFERENCE_RE.sub(" ", remaining))
+    mentioned = _parse_numbers_ex(_number_text(literals, keep_years=False))
+    local = {match for n in mentioned for match in _operand_matches(n, literal_evidence)}
+    verified = local | {match for n in context for match in _operand_matches(n, literal_evidence)}
+    metrics = _metric_terms_in(claim)
+    rows = [
+        _parse_numbers_ex(_number_text(line, keep_years=False))
+        for line in evidence.splitlines()
+        if not metrics or any(term in line for term in metrics)
+    ]
+    pairs = [*combinations(verified, 2), *(pair for row in rows for pair in combinations(row, 2))]
+    for (start, end), value in sorted(results.items(), reverse=True):
+        parsed = _parse_numbers_ex(value)
+        if not parsed:
+            continue
+        result = parsed[0]
+        if any(
+            _difference_matches(result, a, b, magnitude=True)
+            or _difference_matches(result, b, a, magnitude=True)
+            for a, b in pairs
+        ):
+            remaining = remaining[:start] + " " + remaining[end:]
+            derived = True
+    return remaining, derived, errors
+
+
+def _missing_evidence(
+    claim: str, evidence: str, context: list[_Number] | None = None,
+) -> list[str]:
     """论断里找不到依据的成分。
 
     两层检查，严格程度不同：
@@ -522,9 +672,9 @@ def _missing_evidence(claim: str, evidence: str) -> list[str]:
        软门禁不要求全部命中：答案的引导语（"根据检索到的研报内容："）
        不是论断内容，逐词要求全中会把正常答案误杀（实测踩坑）。
     """
-    missing: list[str] = []
-    evidence_numbers = _parse_numbers_ex(evidence)
-    for raw, value, kind, signed in _parse_numbers_ex(claim):
+    normalized, derived, missing = _difference_claim(_number_text(claim), evidence, context or [])
+    evidence_numbers = _parse_numbers_ex(_number_text(evidence))
+    for raw, value, kind, signed in _parse_numbers_ex(normalized):
         matched = any(
             _same_number(value, kind, ev, ek)
             and not (
@@ -540,7 +690,7 @@ def _missing_evidence(claim: str, evidence: str) -> list[str]:
     hits = sum(1 for g in bigrams if g in evidence)
     # 短论断（“670.91亿元”：只有“亿元”一个内容词）不能按 2 个二元组要求，
     # 否则答案数字完全正确也会被判无据；数字硬门禁仍是主要依据。
-    if bigrams and hits < min(2, len(bigrams)):
+    if bigrams and hits < min(2, len(bigrams)) and not (derived and not _metric_terms_in(claim)):
         missing.append(f"内容词命中不足({hits}/{len(bigrams)})")
     return missing
 

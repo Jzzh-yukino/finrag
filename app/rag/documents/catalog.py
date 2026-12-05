@@ -9,11 +9,17 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from asyncpg import Connection, Record
+
+from app.core.logging import get_logger
 from app.rag import store
-from app.rag.documents.parsers import EXTENSIONS, parse
+from app.rag.documents.parsers import EXTENSIONS, NATIVE_EXTENSIONS, parse
 from app.rag.documents.tables import Cell, extract_values, number_of
 
-PARSER_VERSION = 1
+PARSER_VERSION = 6
+_VALUE_PARSER_VERSION = 1
+_HTML_PERIOD_PARSER_VERSION = 5
+log = get_logger("disclosure.catalog")
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS rag.disclosure_documents (
@@ -148,6 +154,7 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
         )
         company = next((value for value in match.groups() if value), "") if match else ""
     values = extract_values(tables, metadata)
+    unresolved = []
     async with pool.acquire() as conn, conn.transaction():
         revision = 1
         inserted = await conn.fetchval(
@@ -159,7 +166,7 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
         if not inserted:
             if not reparse:
                 return {"id": doc_id, "status": "skipped"}
-            revision = await _prepare_reparse(conn, doc_id, values)
+            revision, unresolved = await _prepare_reparse(conn, doc_id, values)
             await conn.execute(
                 """UPDATE rag.disclosure_documents SET metadata=$2,
                    company=COALESCE(NULLIF($3,''),company),
@@ -186,18 +193,22 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
                      "parser_version": PARSER_VERSION,
                      **v["location"]}
                     for i, v in enumerate(values, 1)
-                    if v["uncertain"] or not v["unit"] or not v["scope"]],
+                    if v["uncertain"] or not v["unit"] or not v["scope"]] + unresolved,
     }
 
 
 def _locator(value: dict) -> dict:
-    location = {key: val for key, val in value["location"].items() if key != "headers"}
+    location = _position(value)
     return {**{name: value.get(name) for name in ("metric", "period", "scope", "prediction",
                                                  "restated", "fiscal_year_end")},
             "location": location}
 
 
-async def _prepare_reparse(conn, doc_id: str, values: list[dict]) -> int:
+def _position(value: dict) -> dict:
+    return {key: val for key, val in value["location"].items() if key != "headers"}
+
+
+async def _prepare_reparse(conn: Connection, doc_id: str, values: list[dict]) -> tuple[int, list[dict]]:
     revision = await conn.fetchval(
         "SELECT parse_revision FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id,
     )
@@ -207,24 +218,34 @@ async def _prepare_reparse(conn, doc_id: str, values: list[dict]) -> int:
     )
     before = [json.loads(r["payload"]) for r in raw]
     reviewed: dict[str, list[dict]] = {}
+    reviewed_positions = set()
     for value in before:
-        if value.get("reviewed"):
+        if value.get("reviewed") or value.get("recheck_required"):
             reviewed.setdefault(json.dumps(_locator(value), sort_keys=True), []).append(value)
+            reviewed_positions.add(json.dumps(_position(value), sort_keys=True))
     locators = [json.dumps(_locator(v), sort_keys=True) for v in values]
     locator_counts = Counter(locators)
+    new_positions = set()
     for value, locator in zip(values, locators):
         matches = reviewed.get(locator, [])
-        if (len(matches) == 1 and locator_counts[locator] == 1
+        position = json.dumps(_position(value), sort_keys=True)
+        new_positions.add(position)
+        if (len(matches) == 1 and matches[0].get("reviewed") and locator_counts[locator] == 1
                 and value["unit"] in ("", matches[0]["unit"])):
             for name in ("value", "unit", "uncertain", "reviewed"):
                 value[name] = matches[0][name]
-        elif matches:
-            value["uncertain"] = True
+        elif position in reviewed_positions:
+            value.update(uncertain=True, recheck_required=True)
+    unresolved = [{"ordinal": row["ordinal"], "parse_revision": revision, "locator": _locator(old),
+                   "reason": "新解析结果无法定位旧核验位置", **old["location"]}
+                  for row, old in zip(raw, before)
+                  if (old.get("reviewed") or old.get("recheck_required"))
+                  and json.dumps(_position(old), sort_keys=True) not in new_positions]
     await _record(conn, doc_id, {"type": "reparse", "before": before, "after": values,
                                 "before_ordinals": [r["ordinal"] for r in raw],
-                                "before_revision": revision})
+                                "before_revision": revision, "unresolved": unresolved})
     await conn.execute("DELETE FROM rag.disclosure_values WHERE document_id=$1", doc_id)
-    return revision + 1
+    return revision + 1, unresolved
 
 
 async def apply_corrections(items: list[dict]) -> list[dict]:
@@ -260,6 +281,7 @@ async def apply_corrections(items: list[dict]) -> list[dict]:
                 results.append({**result, "status": "failed", "reason": "核验值缺少单位"})
                 continue
             after = {**before, "value": value, "unit": unit, "uncertain": False, "reviewed": True}
+            after.pop("recheck_required", None)
             await _record(conn, doc_id, {
                 "type": "correction", "ordinal": ordinal, "reason": reason.strip(),
                 "before": before, "after": after,
@@ -272,7 +294,9 @@ async def apply_corrections(items: list[dict]) -> list[dict]:
     return results
 
 
-async def _correction_target(conn, document, item: dict) -> tuple[int, dict] | None:
+async def _correction_target(
+    conn: Connection, document: Record | None, item: dict,
+) -> tuple[int, dict] | None:
     if document is None:
         return None
     doc_id, ordinal = item["document_id"], item["ordinal"]
@@ -320,11 +344,15 @@ async def revision_history(doc_id: str) -> list[dict]:
 
 
 def _validate_metadata(metadata: dict) -> None:
-    for key in ("company", "publisher", "report_date", "scope"):
+    for key in ("company", "publisher", "report_date", "scope", "fiscal_year_end"):
         if key in metadata and not isinstance(metadata[key], str):
             raise TypeError(f"{key} 必须是文本")
     if metadata.get("report_date"):
         date.fromisoformat(metadata["report_date"])
+    if metadata.get("fiscal_year_end"):
+        if not re.fullmatch(r"\d{2}-\d{2}", metadata["fiscal_year_end"]):
+            raise ValueError("fiscal_year_end 使用 MM-DD 格式")
+        date.fromisoformat("2000-" + metadata["fiscal_year_end"])
     if metadata.get("scope") not in {None, "", "合并", "母公司"}:
         raise ValueError("scope 只能是合并或母公司")
     html_tables = metadata.get("html_tables", {})
@@ -393,7 +421,7 @@ async def select_values(
 ) -> list[dict]:
     rows = await store.get_pool().fetch(
         """
-        SELECT v.document_id, v.ordinal, v.payload, d.parser_version
+        SELECT v.document_id, v.ordinal, v.payload, d.parser_version, d.parse_revision
         FROM rag.disclosure_values AS v JOIN rag.disclosure_documents AS d ON d.id=v.document_id
         WHERE document_id=ANY($1::text[]) AND year=ANY($2::int[])
           AND ($4::text IS NULL OR lower(metric)=lower($4))
@@ -406,25 +434,84 @@ async def select_values(
         [d["id"] for d in documents], years, anchor_year, metric,
     )
     lookup = {d["id"]: d for d in documents}
+    legacy = {row["document_id"]: (row["parse_revision"], row["parser_version"]) for row in rows
+              if _requires_original(lookup[row["document_id"]]["filename"], row["parser_version"])}
+    native = {key: revision for key, revision in legacy.items()
+              if Path(lookup[key]["filename"]).suffix.lower() in NATIVE_EXTENSIONS}
+    checked = await _verify_legacy_originals(native) if native else {}
     values = []
     for row in rows:
         value = json.loads(row["payload"])
-        if row["parser_version"] < PARSER_VERSION:
-            value["uncertain"] = True
+        if row["document_id"] in legacy:
+            options = checked.get(row["document_id"], {})
+            candidates = options.get(_legacy_key(value), [])
+            if len(candidates) == 1 and _legacy_value_matches(value, candidates[0]):
+                value["location"] = candidates[0]["location"]
+                if candidates[0].get("period_kind"):
+                    value["period_kind"] = candidates[0]["period_kind"]
+            else:
+                value["uncertain"] = True
         values.append({**value, "document": lookup[row["document_id"]], "ordinal": row["ordinal"]})
     return values
 
 
-async def select_passages(document_ids: list[str], terms: list[str]) -> list[dict]:
+def _requires_original(filename: str, parser_version: int) -> bool:
+    minimum = (_HTML_PERIOD_PARSER_VERSION if Path(filename).suffix.lower() in {".htm", ".html"}
+               else _VALUE_PARSER_VERSION)
+    return parser_version < minimum
+
+
+def _legacy_key(value: dict) -> str:
+    return json.dumps(_locator(value), sort_keys=True)
+
+
+def _legacy_value_matches(saved: dict, current: dict) -> bool:
+    if saved["raw"] != current["raw"]:
+        return False
+    if saved.get("reviewed"):
+        return current["unit"] in {"", saved["unit"]}
+    return (not current["uncertain"] and saved["unit"] == current["unit"]
+            and saved["value"] == current["value"])
+
+
+async def _verify_legacy_originals(revisions: dict[str, tuple[int, int]]) -> dict[str, dict[str, list[dict]]]:
+    checked = {}
+    pool = store.get_pool()
+    for doc_id, (revision, parser_version) in revisions.items():
+        document = await pool.fetchrow(
+            """SELECT filename, metadata, original FROM rag.disclosure_documents
+               WHERE id=$1 AND parse_revision=$2 AND parser_version=$3""",
+            doc_id, revision, parser_version,
+        )
+        if document is None:
+            continue
+        try:
+            checked[doc_id] = await asyncio.to_thread(_read_legacy_values, document)
+        except Exception:  # noqa: BLE001 - 原件无法核实时保留待核验状态
+            log.warning("disclosure.legacy_original_unavailable", extra={"context": {"document_id": doc_id}})
+    return checked
+
+
+def _read_legacy_values(document: Record) -> dict[str, list[dict]]:
+    tables = parse(Path(document["filename"]), document["original"], native_only=True)
+    values = {}
+    for value in extract_values(tables, json.loads(document["metadata"])):
+        values.setdefault(_legacy_key(value), []).append(value)
+    return values
+
+
+async def select_passages(document_ids: list[str], terms: list[str], cues: tuple[str, ...]) -> list[dict]:
     rows = await store.get_pool().fetch(
         """
         SELECT document_id, text, location FROM rag.disclosure_passages
         WHERE document_id=ANY($1::text[]) AND EXISTS (
             SELECT 1 FROM unnest($2::text[]) term WHERE strpos(lower(text), lower(term)) > 0
+        ) AND EXISTS (
+            SELECT 1 FROM unnest($3::text[]) cue WHERE strpos(lower(text), cue) > 0
         )
         ORDER BY document_id, ordinal LIMIT 80
         """,
-        document_ids, terms,
+        document_ids, terms, cues,
     )
     return [{**row, "location": json.loads(row["location"])} for row in rows]
 

@@ -4,7 +4,9 @@
 覆盖：引用归属、列表序号、无引用数字论断、幻觉数字、纯定性放行。
 """
 
-from app.rag.verify import _parse_numbers, split_claims, verify_answer
+import pytest
+
+from app.rag.verify import _parse_numbers, is_declining_answer, split_claims, verify_answer
 
 
 def _chunk(cid: str, text: str) -> dict:
@@ -15,6 +17,90 @@ CHUNKS = [
     _chunk("c1", "公司2025年实现营业收入378.43亿元，同比增长56.4%。"),
     _chunk("c2", "经营性现金流净额16.85亿元，现金流状况良好。"),
 ]
+
+
+@pytest.mark.parametrize("date", ["2025-09-27", "2025/09/27", "2025.09.27", "2025年9月27日"])
+def test_dates_and_filing_references_preserve_year_but_do_not_add_metrics(date):
+    source = [_chunk("c1", "FY2025合并营业收入100百万元")]
+    prefix = f"FY 2025（截至{date}）10-K、10Q、Part II、Item 7、Note 3、ASC 606、Q4、4Q"
+    assert split_claims(prefix) == []
+    assert verify_answer(f"{prefix}：合并营业收入100百万元[c1]", source)[0]
+    assert not verify_answer("FY2019合并营业收入100百万元[c1]", source)[0]
+
+
+def test_chinese_unit_words_are_not_standalone_numbers():
+    assert split_claims("百分比口径，千万不要省略金额单位百万元。") == []
+    assert split_claims("收益率十%[c1]") == [("收益率十%", "c1")]
+
+
+def test_semicolon_keeps_next_clauses_prefix_citation():
+    assert split_claims("营业收入100亿元[c1]；[c2]净利润20亿元。") == [
+        ("营业收入100亿元", "c1"), ("净利润20亿元", "c2"),
+    ]
+    assert split_claims("营业收入100亿元；[c1]\n下一句。") == [("营业收入100亿元", "c1")]
+
+
+@pytest.mark.parametrize("closing", ["证据缺失", "证据不支持", "证据缺项", "无法核实"])
+def test_refusal_closure_after_semicolon(closing):
+    assert is_declining_answer(f"总资产为120亿元；AI资本开支归因{closing}。", "AI归因金额是多少？")
+
+
+@pytest.mark.parametrize(("claim", "passed"), [
+    ("416161 − 391035 = 25126 百万美元[c1]", True),
+    ("净销售额差额25,126百万美元（416,161 - 391,035）[c1]", True),
+    ("净销售额差额25,126百万美元（391,035 - 416,161）[c1]", True),
+    ("416161-391035=99999 百万美元[c1]", False),
+    ("391035 - 416161 = 25126 百万美元[c1]", False),
+    ("391035 - 416161 = -25126 百万美元[c1]", True),
+    ("416161 - 391035 = 7.49[c1]", False),
+    ("416162 - 391035 = 25127 百万美元[c1]", False),
+    ("416161 - 391035 = 25126 亿元[c1]", False),
+    ("净销售额由416161百万美元下降至391035百万美元，减少25126百万美元[c1]", True),
+    ("净销售额差额为25126百万美元[c1]", True),
+    ("净销售额为25126百万美元[c1]", False),
+    ("净利润差额为25126百万美元[c1]", False),
+    ("净销售额差额为25126%[c1]", False),
+    ("净销售额差额为25126百万美元，净利润999百万美元[c1]", False),
+    ("净销售额净增加了约25,126百万美元[c1]", True),
+    ("净销售额高出25,126百万美元[c1]", True),
+])
+def test_difference_requires_cited_operands_correct_result_and_matching_units(claim, passed):
+    chunks = [_chunk("c1", "净销售额｜416161 百万美元｜391035 百万美元\n净利润｜7.49 百万美元")]
+    assert verify_answer(claim, chunks)[0] is passed
+
+
+def test_difference_can_use_later_verified_sibling_operands():
+    chunks = [
+        _chunk("c1", "本期营业收入100亿元\n上期营业收入40亿元"),
+        _chunk("c2", "本期营业收入100亿元"),
+    ]
+    difference = "营业收入差额为60亿元[c1]。"
+    assert not verify_answer(difference, chunks)[0]
+    assert verify_answer(difference + "本期营业收入100亿元，上期40亿元[c1]。", chunks)[0]
+    assert not verify_answer(difference + "本期营业收入100亿元，上期40亿元[c2]。", chunks)[0]
+    assert verify_answer("100 - 40 = 60亿元[c1]", chunks)[0]
+    assert not verify_answer("100 - 40 = 60万元[c1]", chunks)[0]
+
+
+def test_difference_context_extracts_only_cited_literals_from_calculated_statement():
+    chunks = [_chunk("c1", "本期营业收入100亿元\n上期营业收入40亿元")]
+    context = "营业收入由40亿元增至100亿元，增长60亿元[c1]。"
+    assert verify_answer("营业收入差额为60亿元[c1]", chunks, context=context)[0]
+    assert verify_answer("证据未提供该60亿元差额的构成[c1]", chunks, context=context)[0]
+    assert not verify_answer("营业收入差额为30亿元[c1]", chunks,
+                             context="营业收入100亿元，另一项为70亿元[c1]。")[0]
+
+
+def test_calculation_cannot_substitute_for_unsupported_year():
+    chunks = [_chunk("c1", "FY2025营业收入｜2100亿元｜181亿元")]
+    assert not verify_answer("营业收入增加1919年，达到2100亿元[c1]", chunks)[0]
+
+
+def test_annual_amount_does_not_make_a_monthly_refusal_publishable():
+    assert is_declining_answer(
+        "全年营业收入为100亿元[c1]，未提供单月营业收入。",
+        "给我最后一个月的单月营业收入。",
+    )
 
 
 def test_引用在句末也能正确归属():

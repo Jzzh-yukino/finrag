@@ -28,6 +28,8 @@ python -m app.main
 
 英文 HTML 财报可在文件清单中用 `"html_tables": {"17": {"scope": "合并", "currency": "USD"}}` 声明第 17 张顶层表经核实的口径和币种。表序号以导入原件为准，从 1 开始。数值单位还需原表的缩放说明，例如 `In millions`。指定章节时可用“2024 财年在 Income Statements 中的 Net income 是多少”，并核对引用里的表号、财年截止日和金额单位。
 
+经年报核实财年结日后，可在该文件的清单中填写 `"fiscal_year_end": "12-31"`，格式为 `MM-DD`。缺少财年结日的英文中报仍可按原表提问，例如“截至 2024 年 6 月 30 日累计收入是多少”；“2024 年上半年”则需要足够的证据确认累计起点。资产负债表时点可以按原表日期查询。
+
 Excel 可用 `"excel_sheets": {"P&L": {"scope": "合并"}}` 声明已核对的工作表口径。提问时用“在「P&L」工作表中的 Revenue 是多少”限定工作表。原表的 `FY 2024` 和 `Q4 2024` 分别表示财年和季度。公式格采用文件保存的结果，缺少结果时保留为待核验。
 
 多行明细合计需要有可核实的互斥口径。可在该份文档的清单里用 `additive_groups` 声明互斥明细，例如 `[["国内收入", "海外收入"]]`。声明前应核对原表，先确认这些行属于同一口径且不存在重叠。
@@ -36,7 +38,7 @@ Excel 可用 `"excel_sheets": {"P&L": {"scope": "合并"}}` 声明已核对的�
 
 向原导入命令添加 `--reparse` 可重新解析相同原件，保留此前解析记录及仍能匹配到具体位置的人工核验结果。发布方修订文件以另一个原件 ID 保存。
 
-通过 `python -m app.rag --reparse-stored all` 从数据库保存的原件本地更新旧解析结果。将 `all` 换成原件 ID 可重解析单份报告。旧解析版本的值在重解析成功后恢复查数，仍模糊的值继续标为待核验。
+通过 `python -m app.rag --reparse-stored all` 从数据库保存的原件本地更新旧解析结果。将 `all` 换成原件 ID 可重解析单份报告。问答时用原件核对解析器版本 5 之前的 HTML 值，以及最早一版 DOCX、XLSX 和原生 PDF 表格值。单元格、期间、口径和数值等均能核实时，数值继续可查。旧扫描页、内嵌图片和旧版 DOC/XLS 的值等待批量重解析。原人工核验位置的财务含义改变时，在 `pending` 中列出对应位置，等待重新核验。
 
 通过 `python -m app.rag --corrections ./reviewed.json` 写入人工复核结果。每项包含 `document_id`、待核验清单的 `ordinal`、`parse_revision` 和 `locator`、核清的 `value` 及复核依据 `reason`。更正前后可通过 `python -m app.rag --history <原件ID>` 核对。
 
@@ -46,9 +48,13 @@ Excel 可用 `"excel_sheets": {"P&L": {"scope": "合并"}}` 声明已核对的�
 
 原因问答在所选报告内查找与指标和期间匹配的明确归因，并引用正文位置。若要让真实审核模型检查报告引文，在该份原件的清单中另设 `"external_text_review": true`，并启用 `LLM_MODE=real`。只授权视觉识别时，问答仍按本地原段提供引文。
 
+HTML 的原因引用保存区块号及 `location.selector`，可在对应原件中定位具体元素。若原因承接标题或上段，引用还带 `heading` 或 `preceding` 的位置。已经导入的 HTML 可用 `--reparse-stored <原件ID>` 提取新版正文。财务表的现有引用仍使用原表行列。
+
 ## 分格式验收
 
-正式验收运行 `python -m app.eval.disclosure --cases ./gold.json --verified`。通过 `FINRAG_EVAL_API_KEY` 提供评测接口 Key。金标是 JSON 数组，题型字段取 `scan_pdf`、`text_pdf`、`html`、`word`、`excel`。可答题的 `accepted_answers` 列出人工核实的完整表述，覆盖值、期间、口径、单位和公式。评分器折叠多余空白后比较正文，按 `citations` 核对原件与位置。仅带 `answer_parts` 的旧题集可用于金额片段回归，输出会标记为片段评分。
+正式验收运行 `python -m app.eval.disclosure --cases ./gold.json --verified --output ./run.json`。通过 `FINRAG_EVAL_API_KEY` 提供评测接口 Key。金标是 JSON 数组，题型字段取 `scan_pdf`、`text_pdf`、`html`、`word`、`excel`。可答题的 `accepted_answers` 列出人工核实的完整表述，覆盖值、期间、口径、单位和公式。评分器折叠多余空白后比较正文，按 `citations` 核对原件与位置。可用 `accepted_refusals` 和 `refusal_citations` 标注符合原件的拒答或部分答复。仅带 `answer_parts` 的旧题集可用于金额片段回归。
+
+复核 `run.json` 中 `grading` 为 `pending` 的答复。每条判定记录 `snapshot_id`（取自该题 `snapshot.id`）、`verdict` 和 `reason`。已正确回答所问目标填 `correct`，作答有误填 `incorrect`，仅给可信事实或明确拒答填 `unanswered`，发布无依据内容填 `unsupported`。不可答题使用后两项，按正文及引用判分。将记录保存为 JSON 数组，运行 `python -m app.eval.disclosure --cases ./gold.json --verified --replay ./run.json --judgments ./judgments.json` 重算。所有待判题完成后，输出才标记 `verified: true`。
 
 ```json
 [
