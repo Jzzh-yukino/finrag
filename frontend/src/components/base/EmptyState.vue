@@ -13,13 +13,9 @@ defineProps<{ icon?: string; title: string; description?: string }>()
 </template>
 
 <style scoped>
-.empty-state {
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 36px 20px; text-align: center;
-  border: 1px dashed var(--line-strong); border-radius: var(--radius-l);
-}
-.empty-icon { font-size: 26px; line-height: 1; opacity: 0.8; }
-.empty-title { margin: 4px 0 0; font-size: 14px; font-weight: 700; color: var(--ink-dim); font-family: var(--serif); }
-.empty-desc { margin: 0; font-size: 12.5px; color: var(--ink-faint); max-width: 440px; line-height: 1.8; }
-.empty-actions { margin-top: 10px; display: flex; gap: 10px; }
+.empty-state { padding: 26px 0; border-top: 1px solid var(--line); }
+.empty-icon { color: var(--accent); }
+.empty-title { margin-block: 4px; font: 600 var(--text-heading)/1.4 var(--serif); }
+.empty-desc { max-width: 66ch; font-size: var(--text-sm); color: var(--ink-dim); }
+.empty-actions { display: flex; gap: 10px; margin-top: 12px; }
 </style>

@@ -16,61 +16,68 @@ const HEALTH_TEXT = computed(() => ({
 <template>
   <div class="app-shell">
     <header class="masthead">
-      <div class="brand">
-        <span class="logo">研</span>
-        <div class="brand-text">
-          <h1>FinRAG 研报问答</h1>
-          <p>带引用生成的金融知识库 · 引用校验不过则拒答</p>
-        </div>
+      <div class="masthead-inner">
+        <svg class="logo" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="finrag-seal" x1="4" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#163A5F" />
+              <stop offset="1" stop-color="#0C2238" />
+            </linearGradient>
+          </defs>
+          <rect width="36" height="36" rx="9" fill="url(#finrag-seal)" />
+          <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="8.25" stroke="white" stroke-opacity="0.16" />
+          <g stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9.5 26.5V9.5h17" />
+            <path d="M14.5 9.5v17" />
+            <path d="M9.5 15.5h17" />
+            <path d="M9.5 21h11" />
+            <path d="M19 12.5h7.5" stroke-opacity="0.72" />
+          </g>
+        </svg>
+        <h1>FinRAG 研报问答</h1>
+        <button class="health" :class="health.status" title="点击立即重新探测" @click="probeNow">
+          <span class="dot" />{{ HEALTH_TEXT[health.status] ?? health.status }}
+        </button>
       </div>
-      <button class="health" :class="health.status" title="点击立即重新探测" @click="probeNow">
-        <span class="dot" />
-        <span>{{ HEALTH_TEXT[health.status] ?? health.status }}</span>
-      </button>
     </header>
-    <main class="reading-room">
-      <router-view />
-    </main>
-    <footer class="colophon">
-      <span>数据来自合成研报语料（FactRegistry 同源登记）· mock / local 双模式</span>
-      <span class="faint">零幻觉原则：没有引用支撑的论断，宁可拒答</span>
-    </footer>
+    <main class="reading-room"><router-view /></main>
   </div>
 </template>
 
 <style scoped>
-.app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.app-shell { min-height: 100dvh; display: flex; flex-direction: column; }
 .masthead {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 18px 36px; border-bottom: 1px solid var(--line);
-  background: var(--sheet);
+  position: sticky; top: 0; z-index: 20;
+  background: rgba(255, 255, 255, .86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; gap: 14px; align-items: center; }
-.logo {
-  width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; flex: none;
-  background: var(--accent); color: #fff; font-family: var(--serif); font-size: 22px; font-weight: 700;
-  box-shadow: 0 3px 10px rgba(154, 107, 63, 0.35);
-}
-.brand-text h1 { margin: 0; font-family: var(--serif); font-size: 21px; letter-spacing: 1px; }
-.brand-text p { margin: 1px 0 0; font-size: 12.5px; color: var(--ink-dim); }
+.masthead-inner, .reading-room { width: min(calc(100% - 48px), 1200px); margin-inline: auto; }
+.masthead-inner { min-height: 64px; display: flex; align-items: center; gap: 12px; }
+.logo { width: 36px; height: 36px; flex: none; filter: drop-shadow(0 2px 4px rgba(15, 41, 66, 0.16)); }
+h1 { font: 700 1.375rem/1.25 var(--serif); letter-spacing: -.02em; color: var(--ink); }
 .health {
-  display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-dim);
-  font-family: var(--mono); background: none; border: none; padding: 4px 8px; border-radius: 8px;
+  display: inline-flex; align-items: center; gap: 8px; margin-left: auto;
+  padding: 6px 13px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: var(--sheet); color: var(--ink-dim); font-size: var(--text-sm); font-weight: 500; white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: background-color .18s var(--ease), border-color .18s var(--ease), color .18s var(--ease), transform .18s var(--ease);
 }
-.health:hover { background: var(--paper-2); }
-.health .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-faint); flex: none; }
-.health.up .dot { background: var(--teal); box-shadow: 0 0 8px rgba(47, 125, 107, 0.6); }
-.health.down .dot { background: var(--red); }
-.health.unreachable .dot { animation: pulse 1.4s ease-in-out infinite; }
-.reading-room { flex: 1; width: 100%; max-width: 1060px; margin: 0 auto; padding: 28px 32px 60px; }
-.colophon {
-  display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 16px 36px; border-top: 1px solid var(--line);
-  font-size: 12px; color: var(--ink-dim);
-}
-@media (max-width: 720px) {
-  .masthead { padding: 14px 18px; }
-  .reading-room { padding: 18px 16px 40px; }
-  .colophon { padding: 12px 18px; }
+.health:hover { transform: translateY(-1px); }
+.health.ok { background: var(--teal-soft); border-color: var(--teal-border); color: var(--teal); }
+.health.unreachable { background: var(--red-soft); border-color: var(--red-border); color: var(--red); }
+.health.probing { background: var(--gold-soft); border-color: var(--gold-border); color: var(--gold); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.health.ok .dot { background: var(--teal); box-shadow: 0 0 0 3px rgba(13, 122, 102, 0.18); }
+.health.unreachable .dot { background: var(--red); box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.16); }
+.health.probing .dot { background: var(--gold); animation: pulse 1.4s ease-in-out infinite; }
+.reading-room { flex: 1; padding-block: clamp(24px, 4vw, 48px) 56px; }
+@media (max-width: 760px) {
+  .masthead-inner, .reading-room { width: calc(100% - 32px); }
+  .masthead-inner { min-height: 60px; gap: 10px; }
+  h1 { font-size: 1.2rem; }
+  .health { padding: 5px 11px; }
+  .reading-room { padding-block: 20px 40px; }
 }
 </style>

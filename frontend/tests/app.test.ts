@@ -22,7 +22,6 @@ describe('FinRAG App 外壳', () => {
     await router.isReady()
     await vi.waitFor(() => expect(w.text()).toContain('知识库在线'))
     expect(w.text()).toContain('FinRAG 研报问答')
-    expect(w.text()).toContain('零幻觉原则')
     expect(w.find('.stub-view').exists()).toBe(true)
   })
 

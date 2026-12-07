@@ -9,7 +9,7 @@ defineProps<{ size?: number }>()
 <style scoped>
 .base-spinner {
   display: inline-block; flex: none;
-  border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%;
+  border: 2px solid var(--line-strong); border-top-color: currentColor; border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
 </style>

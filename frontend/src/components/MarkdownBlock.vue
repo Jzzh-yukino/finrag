@@ -16,17 +16,45 @@ const html = computed(() =>
 </template>
 
 <style scoped>
-.markdown :deep(table) { border-collapse: collapse; margin: 12px 0; display: block; overflow: auto; }
-.markdown :deep(th), .markdown :deep(td) { border: 1px solid var(--line-strong); padding: 6px 14px; }
-.markdown :deep(th) { background: var(--paper-2); color: var(--ink-dim); font-family: var(--mono); font-size: 12.5px; }
-.markdown :deep(h1), .markdown :deep(h2), .markdown :deep(h3) {
-  font-family: var(--serif); margin: 16px 0 6px; color: var(--ink);
+.markdown { max-width: 66ch; font-size: var(--text-body); line-height: 1.8; overflow-wrap: anywhere; }
+.markdown :deep(> * + *) { margin-top: 1em; }
+.markdown :deep(:is(h1, h2, h3, h4, h5, h6)) { font: 600 var(--text-heading)/1.4 var(--serif); }
+.markdown :deep(table) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-collapse: collapse;
 }
-.markdown :deep(p) { margin: 9px 0; line-height: 1.9; }
-.markdown :deep(code) { background: var(--paper-2); padding: 1px 6px; border-radius: 5px; color: var(--accent-deep); font-family: var(--mono); font-size: 12.5px; }
-.markdown :deep(pre) { background: var(--paper-2); }
-.markdown :deep(pre code) { background: none; padding: 0; }
-.markdown :deep(ul) { margin: 6px 0; padding-left: 22px; }
-.markdown :deep(li) { margin: 3px 0; line-height: 1.8; }
-.markdown :deep(strong) { color: var(--ink); }
+.markdown :deep(:is(th, td)) {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.markdown :deep(th) {
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  color: var(--ink-dim);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.markdown :deep(tbody tr:hover) { background: rgba(15, 41, 66, 0.025); }
+.markdown :deep(code) { padding: 2px 6px; border-radius: 5px; color: var(--accent-deep); background: var(--paper-2); }
+.markdown :deep(pre) { padding: 12px 16px; border-radius: var(--radius-sm); background: var(--paper-2); overflow: auto; }
+.markdown :deep(pre code) { padding: 0; background: transparent; }
+.markdown :deep(blockquote) {
+  margin-inline: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--line-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--paper);
+  color: var(--ink-dim);
+}
+.markdown :deep(:is(ul, ol)) { padding-left: 1.5em; }
+.markdown :deep(li + li) { margin-top: .35em; }
+.markdown :deep(img) { max-width: 100%; }
+.markdown :deep(a) { color: var(--accent); text-underline-offset: 3px; }
 </style>

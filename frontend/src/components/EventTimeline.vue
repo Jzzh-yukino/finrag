@@ -11,9 +11,9 @@ const total = computed(() => totalLatency(rows.value))
 </script>
 
 <template>
-  <div v-if="rows.length > 0" class="timeline">
-    <div class="tl-head">
-      <span class="tl-title">执行轨迹</span>
+  <div v-if="rows.length > 0" class="card timeline">
+    <div class="panel-head">
+      <h3>执行轨迹</h3>
       <span class="tl-meta">{{ rows.length }} 节点 · 合计 {{ formatLatency(total) }}</span>
     </div>
     <ol class="tl-list">
@@ -23,11 +23,11 @@ const total = computed(() => totalLatency(rows.value))
           <div class="tl-line">
             <span class="tl-label">{{ row.label }}</span>
             <span v-if="row.attempt > 1" class="tl-retry" title="节点执行次数">×{{ row.attempt }}</span>
-            <span class="tl-node mono">{{ row.node }}</span>
-            <span class="tl-latency mono">{{ formatLatency(row.latency_ms) }}</span>
+            <span class="tl-node">{{ row.node }}</span>
+            <span class="tl-latency">{{ formatLatency(row.latency_ms) }}</span>
           </div>
           <div v-if="row.detail.length > 0" class="tl-detail">
-            <span v-for="[k, v] in row.detail" :key="k" class="tl-chip"><b>{{ k }}</b>{{ v }}</span>
+            <span v-for="[k, v] in row.detail" :key="k" class="tl-pair"><b>{{ k }}</b>{{ v }}</span>
           </div>
         </div>
       </li>
@@ -36,45 +36,44 @@ const total = computed(() => totalLatency(rows.value))
 </template>
 
 <style scoped>
-.timeline {
-  background: var(--sheet); border: 1px solid var(--line); border-radius: var(--radius-l);
-  padding: 14px 18px; box-shadow: var(--shadow);
-}
-.tl-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
-.tl-title {
-  font-size: 12px; letter-spacing: 3px; color: var(--accent-deep);
-  text-transform: uppercase; font-weight: 700; font-family: var(--serif);
-}
-.tl-meta { font-size: 11.5px; color: var(--ink-faint); font-family: var(--mono); }
-.tl-list { list-style: none; margin: 0; padding: 0; }
-.tl-row { display: flex; gap: 12px; padding: 7px 0; position: relative; }
+.tl-list { margin: 0; padding: 16px 0 0; list-style: none; }
+.tl-row { position: relative; display: flex; gap: 13px; }
+.tl-row + .tl-row { margin-top: 15px; }
 .tl-row:not(:last-child)::before {
-  content: ''; position: absolute; left: 4px; top: 23px; bottom: -7px;
-  width: 1px; background: var(--line-strong);
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 18px;
+  bottom: -20px;
+  width: 1.5px;
+  background: var(--line-strong);
 }
 .tl-dot {
-  width: 9px; height: 9px; border-radius: 50%; flex: none; margin-top: 7px;
+  position: relative;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex: none;
+  margin-top: 6px;
   background: var(--accent);
+  box-shadow: 0 0 0 3px var(--sheet), 0 0 0 4px var(--line);
 }
 .tl-dot.teal { background: var(--teal); }
-.tl-dot.accent { background: var(--accent); }
-.tl-dot.violet { background: #7c6cff; }
-.tl-dot.gold { background: var(--gold); }
-.tl-dot.warn { background: var(--gold); }
+.tl-dot.violet { background: #4f46e5; }
+.tl-dot.gold, .tl-dot.warn { background: var(--gold); }
 .tl-body { flex: 1; min-width: 0; }
-.tl-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.tl-label { font-size: 13.5px; font-weight: 600; font-family: var(--serif); }
+.tl-line, .tl-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.tl-label { font-weight: 600; color: var(--ink); }
+.tl-retry, .tl-node, .tl-latency, .tl-detail { font-size: var(--text-sm); }
 .tl-retry {
-  font-family: var(--mono); font-size: 10.5px; color: var(--gold);
-  border: 1px solid rgba(176, 132, 48, 0.35); background: var(--gold-soft);
-  border-radius: 5px; padding: 0 6px; cursor: help;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-weight: 600;
 }
-.tl-node { font-size: 11px; color: var(--ink-faint); }
-.tl-latency { margin-left: auto; font-size: 12px; color: var(--ink-dim); }
-.tl-detail { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
-.tl-chip {
-  display: inline-flex; gap: 5px; font-size: 11px; font-family: var(--mono);
-  color: var(--ink-dim); background: var(--paper-2); border-radius: 5px; padding: 0 7px;
-}
-.tl-chip b { color: var(--ink-faint); font-weight: 600; }
+.tl-node, .tl-pair b { color: var(--ink-faint); }
+.tl-latency { margin-left: auto; color: var(--ink-dim); font-weight: 500; }
+.tl-detail { margin-top: 4px; column-gap: 12px; color: var(--ink-dim); }
+.tl-pair b { margin-right: 5px; font-weight: 500; }
 </style>

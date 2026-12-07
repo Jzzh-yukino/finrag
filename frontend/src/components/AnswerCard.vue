@@ -37,12 +37,21 @@ async function copy() {
 <template>
   <div class="card answer rise">
     <div class="answer-head">
-      <span class="panel-title">答案</span>
+      <h3>答案</h3>
       <span class="meta">
-        <span v-for="m in meta" :key="m">{{ m }}</span>
+        <span v-for="m in meta" :key="m" class="meta-item">{{ m }}</span>
         <span v-if="streaming" class="hint">生成中<span class="stream-caret" /></span>
       </span>
-      <button class="copy-btn" :disabled="streaming" @click="copy">{{ copied ? '已复制 ✓' : '复制' }}</button>
+      <button type="button" class="btn btn-sm copy-btn" :class="{ copied }" :disabled="streaming" @click="copy">
+        <svg v-if="!copied" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" />
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+        </svg>
+        <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m20 6-11 11-5-5" />
+        </svg>
+        {{ copied ? '已复制 ✓' : '复制' }}
+      </button>
     </div>
     <MarkdownBlock :content="content" />
   </div>
@@ -50,21 +59,45 @@ async function copy() {
 
 <style scoped>
 .answer {
-  background: var(--sheet);
-  box-shadow: 0 2px 6px rgba(90, 75, 55, 0.07), 0 16px 40px rgba(90, 75, 55, 0.1);
-  border-color: var(--line-strong);
+  border-color: rgba(15, 41, 66, 0.13);
+  box-shadow: var(--shadow-elevated);
 }
-.answer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
-.panel-title {
-  font-size: 12px; letter-spacing: 3px; color: var(--accent-deep);
-  text-transform: uppercase; font-weight: 700; font-family: var(--serif);
+.answer-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-bottom: 13px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
 }
-.meta { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--ink-dim); font-family: var(--mono); }
-.hint { color: var(--gold); }
-.copy-btn {
-  border: 1px solid var(--line-strong); background: transparent; color: var(--ink-dim);
-  border-radius: 6px; font-size: 12px; padding: 2px 10px; transition: all .15s;
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-left: auto;
+  font-size: var(--text-sm);
+  color: var(--ink-dim);
 }
-.copy-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-deep); }
-.copy-btn:disabled { opacity: .4; cursor: not-allowed; }
+.meta-item + .meta-item::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--ink-faint);
+}
+.hint { color: var(--gold); font-weight: 500; }
+.stream-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 4px;
+  vertical-align: middle;
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite;
+}
+.copy-btn.copied {
+  color: var(--teal);
+  border-color: var(--teal-border);
+  background: var(--teal-soft);
+}
 </style>
