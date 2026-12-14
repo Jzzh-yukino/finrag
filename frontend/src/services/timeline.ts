@@ -5,6 +5,8 @@ import type { TimelineEntry } from '@/services/reducer'
 
 export const NODE_LABELS: Record<string, string> = {
   understand_query: '查询理解',
+  disclosure: '财报查数',
+  aggregate: '行业聚合',
   retrieve: '混合检索',
   generate: '带引用生成',
   verify: '引用校验',
@@ -14,6 +16,8 @@ export const NODE_LABELS: Record<string, string> = {
 
 export const NODE_TONES: Record<string, string> = {
   understand_query: 'teal',
+  disclosure: 'teal',
+  aggregate: 'accent',
   retrieve: 'accent',
   generate: 'violet',
   verify: 'gold',

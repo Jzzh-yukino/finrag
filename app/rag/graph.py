@@ -5,11 +5,15 @@ import asyncio
 import operator
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Annotated, Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.rag.aggregate import (
     AggregateSpec,
@@ -19,7 +23,7 @@ from app.rag.aggregate import (
 )
 from app.rag.answer_review import finalize_answer
 from app.rag.llm import get_llm
-from app.rag.retrieve import hybrid_search
+from app.rag.retrieve import fusion_strategy, hybrid_search
 
 log = get_logger("graph")
 
@@ -44,12 +48,28 @@ class RAGState(TypedDict, total=False):
     trace: Annotated[list[dict], operator.add]
 
 
+_partial_steps: ContextVar[list[dict] | None] = ContextVar("partial_steps", default=None)
+
+
+@contextmanager
+def capture_partial_steps(steps: list[dict]) -> Iterator[None]:
+    """同步 ainvoke 失败时没有终态，暂存已完成节点以保留实际路由和耗时。"""
+    token = _partial_steps.set(steps)
+    try:
+        yield
+    finally:
+        _partial_steps.reset(token)
+
+
 def _step(node: str, started: float, **detail: Any) -> dict:
-    return {
+    step = {
         "node": node,
         "latency_ms": round((time.perf_counter() - started) * 1000, 1),
         "detail": detail,
     }
+    if (partial := _partial_steps.get()) is not None:
+        partial.append(step)
+    return step
 
 
 async def understand_query(state: RAGState) -> dict:
@@ -62,6 +82,11 @@ async def understand_query(state: RAGState) -> dict:
     from app.rag.documents.catalog import select_documents
 
     documents = await select_documents(q, state.get("document_id"))
+    route = route_after_understand({
+        "document_id": state.get("document_id"),
+        "aggregate": spec.__dict__ if spec else None,
+        "disclosure_documents": documents,
+    })
     log.info(
         "graph.understand",
         extra={"context": {"industry": industry, "aggregate": bool(spec)}},
@@ -71,7 +96,7 @@ async def understand_query(state: RAGState) -> dict:
         "aggregate": spec.__dict__ if spec else None,
         "disclosure_documents": documents,
         "trace": [_step("understand_query", started, industry=industry,
-                        entities=entities, aggregate=bool(spec))],
+                        entities=entities, aggregate=bool(spec), route=route)],
     }
 
 
@@ -107,9 +132,26 @@ async def retrieve(state: RAGState) -> dict:
     """混合检索：向量 + 关键词并集，融合重排，挂引用编号。"""
     started = time.perf_counter()
     rows = await hybrid_search(state["question"], industry=state.get("industry"))
+    first = rows[0] if rows else {}
+    items = [{
+        "citation_id": row["citation_id"],
+        "source": row["source"],
+        "section_path": row.get("section_path", ""),
+        "score": float(row.get("score", 0)),
+        "via": list(row.get("via", [])),
+        "anchor_hit": bool(row.get("anchor_hit")),
+    } for row in rows]
     return {
         "retrieved": rows,
-        "trace": [_step("retrieve", started, n=len(rows))],
+        "trace": [_step(
+            "retrieve", started, n=len(rows),
+            strategy=first.get("retrieval_strategy", fusion_strategy()),
+            anchor=first.get("anchor"),
+            vector_hits=sum("vector" in item["via"] for item in items),
+            keyword_hits=sum("keyword" in item["via"] for item in items),
+            both_hits=sum({"vector", "keyword"}.issubset(item["via"]) for item in items),
+            items=items,
+        )],
     }
 
 
@@ -139,16 +181,16 @@ async def disclosure(state: RAGState) -> dict:
 
 
 async def generate(state: RAGState) -> dict:
-    """带引用生成：证据全部进 prompt，要求答案带 [cN] 引用编号。"""
+    """带引用生成：按排名和字符预算选择证据，要求答案带 [cN] 引用编号。"""
     started = time.perf_counter()
     chunks = state.get("retrieved") or []
-    prompt = _build_prompt(state["question"], chunks)
+    prompt, stats = _build_prompt_with_stats(state["question"], chunks)
     # asyncio.to_thread：OpenAI SDK 是同步阻塞调用，直接 await 会冻结
     # 整个事件循环（真实模式下一次挂起 = 所有并发请求排队至多 60s）。
     answer = await asyncio.to_thread(get_llm().generate, prompt)
     return {
         "draft": answer,
-        "trace": [_step("generate", started, answer_len=len(answer))],
+        "trace": [_step("generate", started, answer_len=len(answer), **stats)],
     }
 
 
@@ -162,6 +204,17 @@ async def review_answer(state: RAGState) -> dict:
 
 def _build_prompt(question: str, chunks: list[dict]) -> str:
     """构造带引用的生成 prompt。证据区用 [cN] 编号，与答案引用约定一致。"""
+    return _build_prompt_with_stats(question, chunks)[0]
+
+
+def _build_prompt_with_stats(
+    question: str, chunks: list[dict],
+) -> tuple[str, dict[str, int | bool]]:
+    """预算按原文字符计，不含标题、提示指令和截断标记。首块只受单块上限约束。"""
+    settings = get_settings()
+    cap = settings.max_chunk_chars_in_prompt
+    chars = kept = 0
+    truncated = False
     lines = [
         f"问题：{question}",
         "",
@@ -174,10 +227,22 @@ def _build_prompt(question: str, chunks: list[dict]) -> str:
         "证据（回答必须引用编号，数字仅可直接引用或由引证的操作数复算）：",
     ]
     for c in chunks:
+        text = c["text"][:cap]
+        if kept and chars + len(text) > settings.max_context_chars:
+            truncated = True
+            break
+        chars += len(text)
+        kept += 1
+        if len(c["text"]) > cap:
+            truncated = True
+            text += "…（已截断）"
         lines.append(f"[{c['citation_id']}] {c['source']} / {c['section_path']}")
-        lines.append(c["text"])
+        lines.append(text)
         lines.append("")
-    return chr(10).join(lines)
+    return chr(10).join(lines), {
+        "context_chars": chars, "context_truncated": truncated,
+        "kept_chunks": kept, "dropped_chunks": len(chunks) - kept,
+    }
 
 
 def build_rag_graph():

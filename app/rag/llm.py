@@ -14,8 +14,10 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextvars import ContextVar, Token
 from functools import lru_cache
-from typing import Any, Protocol
+from threading import Lock
+from typing import Any, Protocol, TypedDict
 
 from tenacity import (
     retry,
@@ -28,6 +30,63 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 
 log = get_logger("llm")
+
+
+class TokenUsage(TypedDict):
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    llm_calls: int
+
+
+_usage: ContextVar[TokenUsage | None] = ContextVar("llm_usage", default=None)
+_usage_lock = Lock()
+
+
+def _empty_usage() -> TokenUsage:
+    return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_calls": 0}
+
+
+def start_usage_scope() -> Token[TokenUsage | None]:
+    """子任务与 to_thread 共享本次请求的计数器，嵌套调用可恢复外层作用域。"""
+    return _usage.set(_empty_usage())
+
+
+def reset_usage_scope(token: Token[TokenUsage | None]) -> None:
+    _usage.reset(token)
+
+
+def get_usage() -> TokenUsage:
+    # 超时后后台线程仍可能完成，返回独立快照。
+    with _usage_lock:
+        return (_usage.get() or _empty_usage()).copy()
+
+
+def _count_call() -> None:
+    if (usage := _usage.get()) is not None:
+        with _usage_lock:
+            usage["llm_calls"] += 1
+
+
+def _count_tokens(data: Any) -> None:
+    usage = _usage.get()
+    if usage is None or data is None:
+        return
+
+    def read(key: str) -> int | None:
+        value = data.get(key) if isinstance(data, dict) else getattr(data, key, None)
+        return value if type(value) is int and value >= 0 else None
+
+    prompt = read("prompt_tokens")
+    completion = read("completion_tokens")
+    total = read("total_tokens")
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+    with _usage_lock:
+        usage["prompt_tokens"] += prompt or 0
+        usage["completion_tokens"] += completion or 0
+        usage["total_tokens"] += total or 0
+
 
 # 幻觉型触发词：问题含这些词时，mock 会编造语料中不存在的数字
 _HALLUCINATION_TRIGGERS = ("预测", "未来三年", "2030年", "股价目标")
@@ -49,6 +108,7 @@ class MockLLM:
 
     def generate(self, prompt: str, **kwargs: Any) -> str:
         self.calls += 1
+        _count_call()
         if kwargs.get("review"):
             return _mock_review(prompt)
         question = _extract_field(prompt, "问题")
@@ -156,12 +216,14 @@ class OpenAILLM:
 
     def _complete(self, prompt: str, **kwargs: Any) -> str:
         self.calls += 1
+        _count_call()
         resp = self._client.chat.completions.create(
             model=kwargs.get("model") or self._model,
             messages=[{"role": "user", "content": prompt}],
             temperature=kwargs.get("temperature", 0.1),
             timeout=kwargs.get("timeout", LLM_TIMEOUT_S),
         )
+        _count_tokens(getattr(resp, "usage", None))
         return resp.choices[0].message.content or ""
 
 

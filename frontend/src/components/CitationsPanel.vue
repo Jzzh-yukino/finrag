@@ -4,8 +4,13 @@
 import { computed, ref } from 'vue'
 import type { Citation, SourceLocation } from '@/types/events'
 import { downloadOriginal } from '@/services/api'
+import { isPdfCitation } from '@/services/pdf'
 
-const props = defineProps<{ citations: Citation[] }>()
+const props = defineProps<{
+  citations: Citation[]
+  activeCitationId?: string | null
+}>()
+const emit = defineEmits<{ openPdf: [citation: Citation] }>()
 // 最高分作为 100% 基准：面板内相对可比，不和外部比绝对
 const maxScore = computed(() => Math.max(...props.citations.map((c) => c.score), 0.0001))
 const downloadError = ref('')
@@ -40,7 +45,13 @@ async function download(citation: Citation) {
       <h3>引用来源</h3>
       <span>共 {{ citations.length }} 条</span>
     </div>
-    <div v-for="(c, i) in citations" :key="c.citation_id" class="cite rise">
+    <div
+      v-for="(c, i) in citations"
+      :id="'cite-' + c.citation_id"
+      :key="c.citation_id"
+      class="cite rise"
+      :class="{ focused: activeCitationId === c.citation_id }"
+    >
       <div class="cite-head">
         <span class="ord">{{ i + 1 }}</span>
         <span class="cid">[{{ c.citation_id }}]</span>
@@ -59,9 +70,19 @@ async function download(citation: Citation) {
         <div v-if="c.location.headers?.length">
           表头与口径出处 {{ [...new Set(c.location.headers.map(position).filter(Boolean))].join(' / ') }}
         </div>
-        <button v-if="c.document_id" type="button" class="btn btn-sm download-btn" @click="download(c)">
-          下载原件
-        </button>
+        <div v-if="c.document_id" class="loc-actions">
+          <button type="button" class="btn btn-sm download-btn" @click="download(c)">
+            下载原件
+          </button>
+          <button
+            v-if="isPdfCitation(c)"
+            type="button"
+            class="btn btn-sm preview-btn"
+            @click="emit('openPdf', c)"
+          >
+            定位原页
+          </button>
+        </div>
       </div>
     </div>
     <p v-if="downloadError" role="alert">{{ downloadError }}</p>
@@ -111,6 +132,23 @@ async function download(citation: Citation) {
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 .location { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
-.download-btn { color: var(--accent); margin-left: auto; }
+.loc-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.download-btn { color: var(--accent); }
+.preview-btn {
+  color: var(--gold);
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+}
+.preview-btn:hover:enabled {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #FFFFFF;
+}
+.cite.focused {
+  background: var(--gold-soft);
+  border-radius: var(--radius-sm);
+  padding: 14px 12px 12px;
+  margin-inline: -12px;
+}
 [role='alert'] { color: var(--red); margin-top: 10px; font-size: var(--text-sm); }
 </style>

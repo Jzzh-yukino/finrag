@@ -31,6 +31,7 @@ npm run dev
 
 ## 评测与开发
 
+- [同快照消融总表](reports/ablation_summary.md)汇总留出集 v2 检索与问答、SEC 答案审核的效果和耗时，并附复跑命令。
 - [真实模型审核评测](docs/eval/answer-review-sec-v2-results.md)使用 6 家公司的 SEC 年报和 120 条固定证据样本。回归中，6 道差额题的正确交付从 0/6 提升到 6/6。报告附题库、运行结果和逐题判分。
 - [历史检索与问答评测](reports/holdout_v2.md)记录独立留出集上的检索、计算和拒答表现。
 - 运行 `python -m pytest tests/ -q` 执行后端测试，数据库集成测试请使用独立的 PostgreSQL 和 Redis。在 `frontend/` 运行 `npm test` 和 `npm run build`。[贡献指南](AGENTS.md)

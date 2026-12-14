@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -32,8 +32,17 @@ from app.core.winloop import ensure_selector_loop
 from app.infra.cache import close_redis, token_bucket
 from app.infra.observability import end_trace, record_span, start_trace
 from app.infra.observability import shutdown as obs_shutdown
+from app.infra.traces import (
+    flush_query_traces,
+    get_traces_summary,
+    list_query_traces,
+    schedule_query_trace,
+    trace_route,
+)
+from app.infra.traces import trace_answer as _trace_answer
 from app.rag import store
-from app.rag.graph import ask, get_rag_graph
+from app.rag.graph import ask, capture_partial_steps, get_rag_graph
+from app.rag.llm import get_usage, reset_usage_scope, start_usage_scope
 
 log = get_logger("api")
 
@@ -55,10 +64,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         get_embedder()
         log.info("api.embedder_warm")
     log.info("api.startup", extra={"context": {"store": "ready"}})
-    yield
-    obs_shutdown()
-    await close_redis()
-    await store.close_store()
+    try:
+        yield
+    finally:
+        await flush_query_traces()
+        obs_shutdown()
+        await close_redis()
+        await store.close_store()
 
 
 app = FastAPI(
@@ -129,20 +141,67 @@ async def download_original(document_id: str, _key: str = Depends(require_api_ke
     )
 
 
+@app.get("/api/traces/summary")
+async def traces_summary(
+    window_hours: int = Query(default=168, ge=0, le=8760),
+    _key: str = Depends(require_api_key),
+) -> dict:
+    try:
+        return await get_traces_summary(window_hours)
+    except Exception:  # noqa: BLE001 - 避免底层连接信息进入响应
+        raise HTTPException(status_code=503, detail="遥测存储暂不可用") from None
+
+
+@app.get("/api/traces")
+async def traces_list(
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    route: str | None = Query(default=None, pattern="^(disclosure|aggregate|retrieve|)$"),
+    status: str | None = Query(default=None, pattern="^(done|insufficient|timeout|failed|)$"),
+    _key: str = Depends(require_api_key),
+) -> dict:
+    try:
+        return await list_query_traces(limit, offset, route or None, status or None)
+    except Exception:  # noqa: BLE001 - 避免底层连接信息进入响应
+        raise HTTPException(status_code=503, detail="遥测存储暂不可用") from None
+
+
+def _metrics(req: AskRequest, final: dict, started: float) -> dict:
+    return {
+        "total_ms": round((time.perf_counter() - started) * 1000, 1),
+        "route": trace_route(final, req.document_id),
+        "usage": get_usage(),
+    }
+
+
 @app.post("/ask/sync")
 async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dict:
     """同步问答：跑完整状态机，返回终态（评测脚本用这个）。"""
     started = time.perf_counter()
     trace = start_trace(req.question, req.session_id)
+    token = start_usage_scope()
+    final: dict = {"status": "failed", "trace": []}
     try:
         extras = {"document_id": req.document_id} if req.document_id else {}
-        final = await ask(req.question, session_id=req.session_id, **extras)
+        async with asyncio.timeout(SSE_TIMEOUT_S):
+            with capture_partial_steps(final["trace"]):
+                final = await ask(req.question, session_id=req.session_id, **extras)
+    except TimeoutError:
+        final["status"] = "timeout"
+        end_trace(trace, {"status": "timeout"}, "timeout")
+        raise HTTPException(status_code=504, detail="请求超时，请缩小问题范围后重试") from None
     except Exception:
         # 错误详情只进日志，不出接口（FR-8）：异常原文可能带 DSN / 路径 / key
         log.exception("api.ask_sync_failed")
         end_trace(trace, {"status": "failed"}, "failed")
         raise HTTPException(status_code=500, detail="服务内部错误，请稍后重试") from None
-    total_ms = round((time.perf_counter() - started) * 1000, 1)
+    finally:
+        metrics = _metrics(req, final, started)
+        reset_usage_scope(token)
+        schedule_query_trace(
+            request_id=uuid.uuid4().hex, session_id=req.session_id, endpoint="/ask/sync",
+            question=req.question, document_id=req.document_id, final=final, **metrics,
+        )
 
     for step in final.get("trace") or []:
         record_span(
@@ -155,7 +214,7 @@ async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dic
         trace,
         output={
             "status": final.get("status"),
-            "answer": _trace_answer(final),
+            "answer": _trace_answer(final, route=metrics["route"], document_id=req.document_id),
             "refusal_reason": final.get("refusal_reason", ""),
         },
         status=final.get("status"),
@@ -170,7 +229,7 @@ async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dic
         "verdicts": final.get("verdicts") or [],
         "retry_count": final.get("retry_count", 0),
         "trace": final.get("trace") or [],
-        "total_ms": total_ms,
+        **metrics,
     }
 
 
@@ -183,6 +242,8 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
         started = time.perf_counter()
         final: dict = {}
         trace = start_trace(req.question, req.session_id)
+        token = start_usage_scope()
+        metrics = None
         try:
             graph = get_rag_graph()
             # stream_mode=["updates","values"]：一次跑完同时拿两种数据——
@@ -223,12 +284,14 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                                 "status": delta["status"],
                                 "retry_count": delta.get("retry_count", 0),
                             })
-            total_ms = round((time.perf_counter() - started) * 1000, 1)
+            metrics = _metrics(req, final, started)
             end_trace(
                 trace,
                 output={
                     "status": final.get("status"),
-                    "answer": _trace_answer(final),
+                    "answer": _trace_answer(
+                        final, route=metrics["route"], document_id=req.document_id,
+                    ),
                     "refusal_reason": final.get("refusal_reason", ""),
                 },
                 status=final.get("status"),
@@ -238,7 +301,7 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                     "event": "answer",
                     "answer": final.get("answer", ""),
                     "citations": _citations(final),
-                    "total_ms": total_ms,
+                    **metrics,
                 })
             else:
                 yield _sse({
@@ -253,9 +316,10 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                     "verdicts": final.get("verdicts") or [],
                     "answer": final.get("answer", ""),
                     "citations": _citations(final),
-                    "total_ms": total_ms,
+                    **metrics,
                 })
         except TimeoutError:
+            final = {**final, "status": "timeout"}
             log.warning(
                 "api.ask_timeout",
                 extra={"context": {"timeout_s": SSE_TIMEOUT_S, "request_id": request_id}},
@@ -266,6 +330,7 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                 "detail": f"请求超时（>{int(SSE_TIMEOUT_S)}s），请缩小问题范围后重试",
             })
         except Exception:
+            final = {**final, "status": "failed"}
             # FR-8：异常原文只进日志（可能带 DSN/路径/key），接口只给编号
             log.exception("api.ask_failed", extra={"context": {"request_id": request_id}})
             end_trace(trace, {"status": "failed"}, "failed")
@@ -273,6 +338,15 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                 "event": "error",
                 "detail": f"服务内部错误，请稍后重试（错误编号 {request_id}）",
             })
+        finally:
+            if final.get("status") == "running":
+                final = {**final, "status": "failed"}
+            metrics = metrics or _metrics(req, final, started)
+            reset_usage_scope(token)
+            schedule_query_trace(
+                request_id=request_id, session_id=req.session_id, endpoint="/ask",
+                question=req.question, document_id=req.document_id, final=final, **metrics,
+            )
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -290,12 +364,6 @@ _REFUSAL_TEXTS = {
 
 def _refusal_text(reason: str) -> str:
     return _REFUSAL_TEXTS.get(reason, "证据不足或引用校验未通过")
-
-
-def _trace_answer(final: dict) -> str:
-    if any("document_id" in chunk for chunk in final.get("retrieved") or []):
-        return ""
-    return final.get("answer", "")
 
 
 def _citations(final: dict) -> list[dict]:

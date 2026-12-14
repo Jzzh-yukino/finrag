@@ -251,15 +251,40 @@ async def review_attribution(question: str, quote: str, source: dict) -> str:
     return "supported" if review.coverage == "complete" and review.supported and not review.issues else "missing"
 
 
+def _review_result(
+    result: dict, started: float, review: DraftReview | None = None,
+    initial_publishable: bool | None = None,
+) -> dict:
+    supported = len(review.supported) if review else 0
+    issues = len(review.issues) if review else 0
+    attempts = result["retry_count"]
+    result["trace"] = [{
+        "node": "review_answer",
+        "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        "detail": {
+            "status": result["status"], "reason": result["refusal_reason"],
+            "revision_attempts": attempts, "initial_publishable": initial_publishable,
+            "coverage": review.coverage if review else "none",
+            "revised": bool(attempts),
+            "verdict_count": supported + issues,
+            "supported_count": supported,
+            "issue_count": issues,
+            "review_incomplete": result["refusal_reason"] == "answer_review_unavailable",
+        },
+    }]
+    return result
+
+
 async def finalize_answer(question: str, draft: str, chunks: list[dict], prompt: str) -> dict:
+    started = time.perf_counter()
     if not chunks:
-        return _published("", [], "retrieval_empty")
+        return _review_result(_published("", [], "retrieval_empty"), started)
     if not draft.strip():
-        return _published(_INSUFFICIENT, [], "model_declined")
+        return _review_result(_published(_INSUFFICIENT, [], "model_declined"), started)
 
     attempts = 0
     initial_publishable = None
-    started = time.perf_counter()
+    review = None
     try:
         review = await _review(question, draft, chunks)
         initial_publishable = review.coverage == "complete" and bool(review.supported) and not review.issues
@@ -304,10 +329,4 @@ async def finalize_answer(question: str, draft: str, chunks: list[dict], prompt:
             )
     except (OpenAIError, TimeoutError, ConnectionError, ValueError, TypeError):
         result = _published(_INCOMPLETE, [], "answer_review_unavailable", attempts)
-    result["trace"] = [{
-        "node": "review_answer",
-        "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-        "detail": {"status": result["status"], "reason": result["refusal_reason"],
-                   "revision_attempts": attempts, "initial_publishable": initial_publishable},
-    }]
-    return result
+    return _review_result(result, started, review, initial_publishable)

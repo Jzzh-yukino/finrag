@@ -4,7 +4,7 @@
 题库由 `corpus.build_benchmark` 从 FactRegistry 同源派生：
     exact 300 / abbr 300 / calculation 100 / refusal 100
 
-检索策略（FR-6）：vector_only / keyword_only / hybrid(min-max) / rrf /
+检索策略（FR-6）：vector_only / keyword_only / hybrid(min-max) / rrf_no_anchor / rrf /
 rrf_rerank（本地 bge-reranker-base，模型缺失自动降级）。指标按题档报告
 recall@5、证据块命中、MRR；端到端按题档报告 answer_accuracy 与拒答率，
 守卫误拒与漏拒分开报告。逐题明细进 `per_fact.items`，可下钻到每条 miss。
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import re
 import statistics
@@ -21,6 +22,7 @@ import sys
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 os.environ.setdefault("EMBEDDING_MODE", "mock")
@@ -39,6 +41,7 @@ from app.eval.schema import EVAL_SCHEMA_SQL
 from app.rag import store
 from app.rag.corpus import build_benchmark, build_corpus
 from app.rag.ingest import embed_query_async, ingest_report
+from app.rag.llm import get_usage, reset_usage_scope, start_usage_scope
 from app.rag.retrieve import detect_anchor, fuse, keyword_weights, rrf_fuse
 from app.rag.sufficiency import check_sufficiency
 from app.rag.verify import _parse_numbers, _same_number, verify_answer
@@ -51,7 +54,7 @@ log = get_logger("eval")
 
 ANSWER_CATEGORIES = ("exact", "abbr", "calculation")
 ALL_CATEGORIES = (*ANSWER_CATEGORIES, "refusal")
-DEFAULT_STRATEGIES = ("vector_only", "keyword_only", "hybrid", "rrf")
+DEFAULT_STRATEGIES = ("vector_only", "keyword_only", "hybrid", "rrf_no_anchor", "rrf")
 NUM_RE = re.compile(r"\d")
 
 
@@ -117,14 +120,25 @@ def source_rank(rows: list[dict], source: str | None) -> int | None:
     return None
 
 
-async def candidate_rows(question: str, top_k: int) -> tuple[list[dict], list[dict], str | None]:
+async def candidate_rows(
+    question: str, top_k: int, timings: dict[str, float] | None = None,
+) -> tuple[list[dict], list[dict], str | None]:
+    started = time.perf_counter()
     qv = await embed_query_async(question)
     vector_rows = await store.vector_search(qv, top_k=top_k)
+    after_vector = time.perf_counter()
     weights = await keyword_weights(question)
     keyword_rows = await store.keyword_search(
         question, top_k=max(4, top_k), weights=weights
     )
+    after_keyword = time.perf_counter()
     anchor = detect_anchor(question, await store.company_names())
+    if timings is not None:
+        timings.update(
+            vector=(after_vector - started) * 1000,
+            keyword=(after_keyword - after_vector) * 1000,
+            anchor=(time.perf_counter() - after_keyword) * 1000,
+        )
     return vector_rows, keyword_rows, anchor
 
 
@@ -147,25 +161,45 @@ def rank_with_strategy(
     if strategy == "hybrid":
         return fuse(vector_rows, keyword_rows, vector_weight=vw, keyword_weight=kw,
                     anchor=anchor)[:top_k]
+    if strategy not in ("rrf", "rrf_no_anchor", "rrf_rerank"):
+        raise ValueError(f"未知检索策略 {strategy}")
     rrf = rrf_fuse(vector_rows, keyword_rows, vector_weight=vw, keyword_weight=kw,
-                   anchor=anchor)
+                   anchor=None if strategy == "rrf_no_anchor" else anchor)
     if strategy == "rrf_rerank":
         from app.rag.rerank import rerank
 
-        return rerank(question, rrf, top_n=top_k)
+        return rerank(question, rrf, top_n=top_k)[:top_k]
     return rrf[:top_k]
 
 
 async def _ask(question: str, session_id: str, timeout_s: float) -> dict:
     from app.rag.graph import ask
 
+    token = start_usage_scope()
+    started = time.perf_counter()
     try:
         async with asyncio.timeout(timeout_s):
-            return await ask(question, session_id=session_id)
+            final = await ask(question, session_id=session_id)
     except TimeoutError:
-        return {"status": "failed", "error": f"单题超时（>{int(timeout_s)}s）"}
+        final = {"status": "failed", "error": f"单题超时（>{int(timeout_s)}s）"}
     except Exception as e:  # noqa: BLE001 - runner 不因单题崩溃
-        return {"status": "failed", "error": str(e)[:200]}
+        final = {"status": "failed", "error": str(e)[:200]}
+    finally:
+        elapsed = (time.perf_counter() - started) * 1000
+        usage = get_usage()
+        reset_usage_scope(token)
+    return {**final, "usage": usage, "latency_ms": elapsed}
+
+
+def _latency_stats(samples: list[float]) -> dict[str, float]:
+    if not samples:
+        return {"avg_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0}
+    ordered = sorted(samples)
+    return {
+        "avg_ms": round(statistics.fmean(ordered), 3),
+        "p50_ms": round(statistics.median(ordered), 3),
+        "p95_ms": round(ordered[math.ceil(len(ordered) * 0.95) - 1], 3),
+    }
 
 
 def _rate(num: int, den: int) -> float:
@@ -269,6 +303,8 @@ async def run_eval(
     revised = review_unavailable = 0
     oracle_cache: dict[str, list[dict]] = {}
     latencies: list[float] = []
+    strategy_times: dict[str, list[float]] = {st: [] for st in strategies}
+    rerank_fallbacks = 0
     records: list[dict] = []
     end2end_used = 0
 
@@ -284,9 +320,22 @@ async def run_eval(
             "retrieval": {},
         }
         if q.category in ANSWER_CATEGORIES:
-            v, k, anchor = await candidate_rows(q.question, top_k=5)
+            timings: dict[str, float] = {}
+            v, k, anchor = await candidate_rows(q.question, top_k=5, timings=timings)
             for st in strategies:
+                started = time.perf_counter()
                 rows = rank_with_strategy(q.question, st, v, k, anchor, 5)
+                elapsed = (time.perf_counter() - started) * 1000
+                # 同题复用召回结果，只计入当前策略实际依赖的阶段。
+                if st != "keyword_only":
+                    elapsed += timings["vector"]
+                if st != "vector_only":
+                    elapsed += timings["keyword"]
+                if st in ("hybrid", "rrf", "rrf_rerank"):
+                    elapsed += timings["anchor"]
+                strategy_times[st].append(elapsed)
+                if st == "rrf_rerank" and rows and "rerank_score" not in rows[0]:
+                    rerank_fallbacks += 1
                 rank = source_rank(rows, q.source)
                 hit = rank is not None
                 ev = evidence_hit(rows, q.evidence_terms)
@@ -302,6 +351,7 @@ async def run_eval(
                 sub_cell["evidence"] += int(ev)
                 sub_cell["mrr"] += (1.0 / rank) if rank else 0.0
                 record["retrieval"][st] = {
+                    "latency_ms": round(elapsed, 3),
                     "rank": rank, "source_hit": hit, "evidence_hit": ev,
                     "top_sources": [r["source"] for r in rows[:5]],
                 }
@@ -316,10 +366,8 @@ async def run_eval(
             )
             if run_end2end:
                 end2end_used += 1
-                t0 = time.perf_counter()
                 final = await _ask(q.question, q.qid, timeout_s)
-                latency = (time.perf_counter() - t0) * 1000
-                latencies.append(latency)
+                latencies.append(final["latency_ms"])
                 got = final.get("answer", "")
                 ok = final.get("status") == "done" and answer_matches(q.answer, got)
                 answer[q.category]["n"] += 1
@@ -340,15 +388,13 @@ async def run_eval(
                     "verdicts": [
                         {"claim": v.claim, "supported": v.supported} for v in verdicts
                     ],
-                    "latency_ms": round(latency, 1),
+                    "latency_ms": round(final["latency_ms"], 3), "usage": final["usage"],
                 })
             else:
                 record.update({"answer": None, "status": "skipped", "answer_ok": None})
         else:
-            t0 = time.perf_counter()
             final = await _ask(q.question, q.qid, timeout_s)
-            latency = (time.perf_counter() - t0) * 1000
-            latencies.append(latency)
+            latencies.append(final["latency_ms"])
             unavailable = final.get("refusal_reason") == "answer_review_unavailable"
             review_unavailable += int(unavailable)
             ok = final.get("status") == "insufficient" and not unavailable
@@ -359,15 +405,18 @@ async def run_eval(
                 "status": final.get("status"),
                 "refusal_reason": final.get("refusal_reason"),
                 "refused": ok,
-                "latency_ms": round(latency, 1),
+                "latency_ms": round(final["latency_ms"], 3), "usage": final["usage"],
             })
         records.append(record)
         if idx % 50 == 0:
             print(f"  ... {idx}/{len(benchmark)}", flush=True)
 
-    retrieval_metrics: dict[str, dict[str, dict[str, float]]] = {}
+    retrieval_metrics: dict[str, dict[str, Any]] = {}
     for st in strategies:
-        retrieval_metrics[st] = {}
+        stats = _latency_stats(strategy_times[st])
+        retrieval_metrics[st] = {"avg_ms": stats["avg_ms"], "p95_ms": stats["p95_ms"]}
+        if st == "rrf_rerank":
+            retrieval_metrics[st]["fallback_count"] = rerank_fallbacks
         for cat in ALL_CATEGORIES:
             cell = retrieval[st][cat]
             n = int(cell["n"])
@@ -410,7 +459,11 @@ async def run_eval(
     }
     refusal_miss = 1.0 - (refusal_ok / refusal_n) if refusal_n else 0.0
 
-    latencies.sort()
+    latency = _latency_stats(latencies)
+    usage = {
+        key: sum(record["usage"][key] for record in records if "usage" in record)
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens", "llm_calls")
+    }
     metrics: dict[str, Any] = {
         "eval_database": eval_db,
         "mode": settings.embedding_mode,
@@ -423,6 +476,10 @@ async def run_eval(
         "n_chunks": n_chunks,
         "n_questions": len(benchmark),
         "end2end_sample": end2end_used,
+        "end2end": {
+            "n": total_eval, "refusal_n": refusal_n, "fusion_strategy": settings.fusion_strategy,
+            **latency, **usage,
+        },
         "seed_time_s": round(seed_s, 1),
         "retrieval": retrieval_metrics,
         "retrieval_by_subtype": retrieval_sub_metrics,
@@ -439,9 +496,9 @@ async def run_eval(
         "answer_revision_rate": _rate(revised, answerable_n),
         "answer_review_unavailable_rate": _rate(review_unavailable, total_eval),
         "latency_ms": {
-            "p50": round(statistics.median(latencies), 1) if latencies else 0.0,
-            "p95": round(latencies[min(int(len(latencies) * 0.95), len(latencies) - 1)], 1)
-            if latencies else 0.0,
+            "avg": round(latency["avg_ms"], 1),
+            "p50": round(latency["p50_ms"], 1),
+            "p95": round(latency["p95_ms"], 1),
         },
         "evaluated_at": datetime.now(UTC).isoformat(),
     }
@@ -515,6 +572,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--seeds", default="", help="多种子逗号分隔（覆盖 --seed）")
     parser.add_argument("--strategies", default=",".join(DEFAULT_STRATEGIES))
+    parser.add_argument("--output", type=Path, help="单次运行导出完整 metrics JSON")
     parser.add_argument("--exact", type=int, default=300)
     parser.add_argument("--abbr", type=int, default=300)
     parser.add_argument("--calc", type=int, default=100)
@@ -535,6 +593,10 @@ def main() -> None:
         else [args.seed]
     )
     strategies = tuple(s.strip() for s in args.strategies.split(",") if s.strip())
+    if not strategies or set(strategies) - {*DEFAULT_STRATEGIES, "rrf_rerank"}:
+        parser.error("--strategies 必须指定支持的检索策略")
+    if args.output and len(seeds) != 1:
+        parser.error("--output 仅支持单次运行")
     defaults = {"n_companies": args.companies, "years": years, "strategies": strategies,
                 "n_exact": args.exact, "n_abbr": args.abbr, "n_calc": args.calc,
                 "n_refusal": args.refusal, "limit": args.limit,
@@ -545,6 +607,9 @@ def main() -> None:
     for seed in seeds:
         print(f"\n===== seed={seed} =====", flush=True)
         metrics = asyncio.run(run_eval(seed=seed, **defaults))
+        if args.output:
+            args.output.write_text(json.dumps(metrics, ensure_ascii=False, indent=2),
+                                   encoding="utf-8")
         runs.append(metrics)
         print(
             f"  文档 {metrics['n_reports']} / 块 {metrics['n_chunks']} / "

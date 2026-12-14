@@ -50,6 +50,8 @@ class Settings(BaseSettings):
 
     # ---- 检索 ----
     retrieve_top_k: int = 8
+    max_context_chars: int = Field(default=12000, ge=1)
+    max_chunk_chars_in_prompt: int = Field(default=3000, ge=1)
     # FR-6 融合策略：minmax（当前默认）/ rrf / rrf_rerank
     fusion_strategy: str = "minmax"
     rerank_model: str = "BAAI/bge-reranker-base"

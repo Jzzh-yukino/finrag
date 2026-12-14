@@ -13,6 +13,8 @@ export interface SourceLocation {
   column?: number
   paragraph?: number
   block?: number
+  text?: string
+  heading?: SourceLocation
   headers?: SourceLocation[]
 }
 
@@ -25,6 +27,24 @@ export interface Citation {
   document_id?: string
   original_url?: string
   location?: SourceLocation
+}
+
+export type QueryRoute = 'disclosure' | 'aggregate' | 'retrieve'
+
+export interface TokenUsage {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  llm_calls: number
+}
+
+export interface RetrievalInspectItem {
+  citation_id: string
+  source: string
+  section_path: string
+  score: number
+  via: string[]
+  anchor_hit: boolean
 }
 
 export interface NodeEvent {
@@ -46,6 +66,8 @@ export interface AnswerDeltaEvent {
   // 终态帧才带：
   citations?: Citation[]
   total_ms?: number
+  route?: QueryRoute
+  usage?: TokenUsage
 }
 
 export interface RefuseEvent {
@@ -59,6 +81,8 @@ export interface RefuseEvent {
   answer?: string
   citations?: Citation[]
   total_ms?: number
+  route?: QueryRoute
+  usage?: TokenUsage
 }
 
 export interface ErrorEvent {

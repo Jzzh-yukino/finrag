@@ -176,6 +176,11 @@ async def keyword_weights(question: str) -> dict[str, float]:
     return boost_metric_terms(question, dict.fromkeys(terms, 1.0))
 
 
+def fusion_strategy() -> str:
+    strategy = get_settings().fusion_strategy.lower()
+    return strategy if strategy in ("rrf", "rrf_rerank") else "minmax"
+
+
 async def hybrid_search(
     question: str, industry: str | None = None, top_k: int | None = None
 ) -> list[dict]:
@@ -208,7 +213,7 @@ async def hybrid_search(
     # 实体锚定（D13）：问题点到哪家公司，就给该公司的块加分——
     # 易混公司对共享前缀，纯词面打分会混排；完整实体名是可靠判别依据
     anchor = detect_anchor(question, await store.company_names())
-    strategy = settings.fusion_strategy.lower()
+    strategy = fusion_strategy()
     if strategy in ("rrf", "rrf_rerank"):
         ranked = rrf_fuse(
             vector_rows, keyword_rows,
@@ -218,6 +223,8 @@ async def hybrid_search(
             from app.rag.rerank import rerank
 
             ranked = rerank(question, ranked, top_n=top_k)
+            if ranked and "rerank_score" not in ranked[0]:
+                strategy = "rrf"
     else:
         ranked = fuse(
             vector_rows, keyword_rows,
@@ -227,6 +234,9 @@ async def hybrid_search(
     # 引用编号 c1..cN：生成阶段强制带编号，校验阶段按编号回溯证据
     for i, item in enumerate(ranked[:top_k]):
         item["citation_id"] = f"c{i + 1}"
+        item["anchor"] = anchor
+        item["anchor_hit"] = bool(anchor and anchor in item["source"])
+        item["retrieval_strategy"] = strategy
     log.info(
         "retrieve.done",
         extra={"context": {

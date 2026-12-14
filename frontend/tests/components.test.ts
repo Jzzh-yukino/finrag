@@ -74,6 +74,42 @@ describe('MarkdownBlock（LLM 输出消毒）', () => {
     expect(w.html()).not.toContain('onerror')
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined()
   })
+
+  it('将正文 [c1] 转为可点击 .cite-chip 并触发 selectCitation，且不破坏 code 内文本', async () => {
+    const w = mount(MarkdownBlock, {
+      props: { content: '毛利率为 32.5% [c1]，代码样例 `[c2]` 保持原样。' },
+    })
+    const chips = w.findAll('button.cite-chip')
+    expect(chips).toHaveLength(1)
+    expect(chips[0].text()).toBe('[c1]')
+    expect(w.find('code').text()).toBe('[c2]')
+
+    await chips[0].trigger('click')
+    expect(w.emitted('selectCitation')).toEqual([['c1']])
+  })
+
+  it('嵌套标签（<a><code>x</code>[c1]</a>、链接内与 <pre><code>）不误替换，仅纯文本 [c3] 生效且保留 XSS 消毒', () => {
+    const w = mount(MarkdownBlock, {
+      props: {
+        content: [
+          '<a><code>x</code>[c1]</a>',
+          '[链接 [c1]](https://example.com)',
+          '',
+          '<pre><code>[c2]</code></pre>',
+          '',
+          '外部结论 [c3]<img src=x onerror="window.__xss=1">',
+        ].join('\n'),
+      },
+    })
+    const chips = w.findAll('button.cite-chip')
+    expect(chips).toHaveLength(1)
+    expect(chips[0].text()).toBe('[c3]')
+    expect(chips[0].attributes('data-cite')).toBe('c3')
+    expect(w.find('a')?.text()).toContain('[c1]')
+    expect(w.find('pre code').text()).toBe('[c2]')
+    expect(w.html()).not.toContain('onerror')
+    expect((window as unknown as { __xss?: number }).__xss).toBeUndefined()
+  })
 })
 
 describe('CitationsPanel', () => {
@@ -86,7 +122,7 @@ describe('CitationsPanel', () => {
     expect(mount(CitationsPanel, { props: { citations: [] } }).find('.citations').exists()).toBe(false)
   })
 
-  it('显示跨页财务引用的数值页、表头页和原件入口', () => {
+  it('显示跨页财务引用的数值页、表头页和原件入口，点击定位原页触发 openPdf', async () => {
     const financialCite = {
       ...cite,
       document_id: 'a'.repeat(64),
@@ -99,7 +135,12 @@ describe('CitationsPanel', () => {
     const wrapper = mount(CitationsPanel, { props: { citations: [financialCite] } })
     expect(wrapper.text()).toContain('第 39 页')
     expect(wrapper.text()).toContain('第 38 页')
-    expect(wrapper.find('button').text()).toBe('下载原件')
+    const buttons = wrapper.findAll('button')
+    expect(buttons[0].text()).toBe('下载原件')
+    expect(buttons[1].text()).toBe('定位原页')
+
+    await buttons[1].trigger('click')
+    expect(wrapper.emitted('openPdf')).toEqual([[financialCite]])
   })
 
   it('渲染序号/来源/章节/分数与占比条', () => {

@@ -27,7 +27,33 @@ from app.rag.chunker import Chunk
 
 log = get_logger("store")
 
-SCHEMA_SQL = """
+QUERY_TRACES_SQL = """
+CREATE TABLE IF NOT EXISTS rag.query_traces (
+    id                BIGSERIAL PRIMARY KEY,
+    request_id        TEXT NOT NULL,
+    session_id        TEXT NOT NULL DEFAULT 'default',
+    endpoint          TEXT NOT NULL DEFAULT '/ask',
+    question          TEXT NOT NULL,
+    route             TEXT NOT NULL DEFAULT 'retrieve',
+    status            TEXT NOT NULL,
+    refusal_reason    TEXT NOT NULL DEFAULT '',
+    answer_preview    TEXT NOT NULL DEFAULT '',
+    total_ms          DOUBLE PRECISION NOT NULL DEFAULT 0,
+    prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens      INTEGER NOT NULL DEFAULT 0,
+    llm_calls         INTEGER NOT NULL DEFAULT 0,
+    review_revised    BOOLEAN NOT NULL DEFAULT FALSE,
+    context_truncated BOOLEAN NOT NULL DEFAULT FALSE,
+    citation_count    INTEGER NOT NULL DEFAULT 0,
+    node_spans        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS query_traces_created_idx ON rag.query_traces (created_at DESC);
+CREATE INDEX IF NOT EXISTS query_traces_route_status_idx ON rag.query_traces (route, status);
+"""
+
+SCHEMA_SQL = QUERY_TRACES_SQL + """
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;  -- 关键词召回的 trigram 索引
 

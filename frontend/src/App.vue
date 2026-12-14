@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 应用外壳：阅读室式报头（品牌/连接）+ 主阅读区。
+// 应用外壳：阅读室式报头（品牌/轻导航/连接状态）+ 主阅读区。
 // 重构点：报头健康灯不再自带 setInterval——与提问门控共用 useHealth() 单例。
 import { computed } from 'vue'
 import { useHealth } from '@/composables/useHealth'
@@ -35,6 +35,10 @@ const HEALTH_TEXT = computed(() => ({
           </g>
         </svg>
         <h1>FinRAG 研报问答</h1>
+        <nav class="top-nav" aria-label="主导航">
+          <router-link to="/" class="nav-link" exact-active-class="active">研报问答</router-link>
+          <router-link to="/traces" class="nav-link" active-class="active">运行遥测</router-link>
+        </nav>
         <button class="health" :class="health.status" title="点击立即重新探测" @click="probeNow">
           <span class="dot" />{{ HEALTH_TEXT[health.status] ?? health.status }}
         </button>
@@ -54,9 +58,36 @@ const HEALTH_TEXT = computed(() => ({
   border-bottom: 1px solid var(--line);
 }
 .masthead-inner, .reading-room { width: min(calc(100% - 48px), 1200px); margin-inline: auto; }
-.masthead-inner { min-height: 64px; display: flex; align-items: center; gap: 12px; }
+.masthead-inner { min-height: 64px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .logo { width: 36px; height: 36px; flex: none; filter: drop-shadow(0 2px 4px rgba(15, 41, 66, 0.16)); }
 h1 { font: 700 1.375rem/1.25 var(--serif); letter-spacing: -.02em; color: var(--ink); }
+.top-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.nav-link {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-dim);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color .16s var(--ease), color .16s var(--ease);
+}
+.nav-link:hover { color: var(--accent); }
+.nav-link.active {
+  background: var(--sheet);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
 .health {
   display: inline-flex; align-items: center; gap: 8px; margin-left: auto;
   padding: 6px 13px; border: 1px solid var(--line-strong); border-radius: 999px;
@@ -75,8 +106,9 @@ h1 { font: 700 1.375rem/1.25 var(--serif); letter-spacing: -.02em; color: var(--
 .reading-room { flex: 1; padding-block: clamp(24px, 4vw, 48px) 56px; }
 @media (max-width: 760px) {
   .masthead-inner, .reading-room { width: calc(100% - 32px); }
-  .masthead-inner { min-height: 60px; gap: 10px; }
+  .masthead-inner { min-height: 60px; gap: 10px; padding-block: 8px; }
   h1 { font-size: 1.2rem; }
+  .top-nav { margin-left: 0; }
   .health { padding: 5px 11px; }
   .reading-room { padding-block: 20px 40px; }
 }

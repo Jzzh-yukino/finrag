@@ -15,15 +15,20 @@ export const API_BASE: string = import.meta.env.VITE_API_BASE ?? ''
 
 /** API Key（FR-8）：dev 默认与后端 .env.example 的 dev-key-001 对齐；
  *  生产由 VITE_API_KEY 注入，绝不把真实 key 写进仓库。 */
-const API_KEY: string = import.meta.env.VITE_API_KEY ?? 'dev-key-001'
+export const API_KEY: string = import.meta.env.VITE_API_KEY ?? 'dev-key-001'
 
-export async function downloadOriginal(documentId: string, filename: string) {
+export async function fetchOriginalBytes(documentId: string): Promise<ArrayBuffer> {
   if (!/^[a-f0-9]{64}$/.test(documentId)) throw new Error('无效的原件标识')
   const response = await fetch(API_BASE + '/documents/' + documentId + '/original', {
     headers: { 'X-API-Key': API_KEY },
   })
-  if (!response.ok) throw new Error('下载失败，请稍后重试')
-  const url = URL.createObjectURL(await response.blob())
+  if (!response.ok) throw new Error('原件加载失败，请稍后重试')
+  return response.arrayBuffer()
+}
+
+export async function downloadOriginal(documentId: string, filename: string) {
+  const bytes = await fetchOriginalBytes(documentId)
+  const url = URL.createObjectURL(new Blob([bytes]))
   const link = document.createElement('a')
   link.href = url
   link.download = filename.split('/').at(-1) || '原件'

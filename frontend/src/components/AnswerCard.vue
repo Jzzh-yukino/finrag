@@ -13,6 +13,7 @@ const props = defineProps<{
   citationCount: number
   retryCount: number
 }>()
+const emit = defineEmits<{ selectCitation: [citationId: string] }>()
 const copied = ref(false)
 
 const meta = computed(() => {
@@ -53,7 +54,7 @@ async function copy() {
         {{ copied ? '已复制 ✓' : '复制' }}
       </button>
     </div>
-    <MarkdownBlock :content="content" />
+    <MarkdownBlock :content="content" @select-citation="emit('selectCitation', $event)" />
   </div>
 </template>
 

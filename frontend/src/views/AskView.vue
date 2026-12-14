@@ -8,21 +8,65 @@ import { computed, onUnmounted, ref } from 'vue'
 import AskForm from '@/components/AskForm.vue'
 import AnswerCard from '@/components/AnswerCard.vue'
 import CitationsPanel from '@/components/CitationsPanel.vue'
+import PdfPreviewDrawer from '@/components/PdfPreviewDrawer.vue'
+import RetrievalInspectorDrawer from '@/components/RetrievalInspectorDrawer.vue'
 import VerdictsPanel from '@/components/VerdictsPanel.vue'
 import { useAsk } from '@/composables/useAsk'
+import { isPdfCitation } from '@/services/pdf'
 import { isReviewIncomplete } from '@/services/reducer'
+import type { Citation } from '@/types/events'
 
 const {
   state, running, errorMessage, sessionId, setSessionId, healthDown, healthState, probeNow,
   ask, cancel, reset,
 } = useAsk()
 
+const previewCitation = ref<Citation | null>(null)
+const inspectorOpen = ref(false)
+const focusedCitationId = ref<string | null>(null)
+let focusTimer: number | undefined
+
+function onAsk(question: string) {
+  previewCitation.value = null
+  inspectorOpen.value = false
+  focusedCitationId.value = null
+  ask(question)
+}
+
+function onReset() {
+  previewCitation.value = null
+  inspectorOpen.value = false
+  focusedCitationId.value = null
+  reset()
+}
+
+function onSelectCitation(citationId: string) {
+  const found = state.value.citations.find((c) => c.citation_id === citationId)
+  if (!found) return
+  if (isPdfCitation(found)) {
+    previewCitation.value = found
+    return
+  }
+  focusedCitationId.value = citationId
+  window.clearTimeout(focusTimer)
+  focusTimer = window.setTimeout(() => {
+    focusedCitationId.value = null
+  }, 2400)
+  document.getElementById('cite-' + citationId)?.scrollIntoView?.({
+    behavior: 'smooth',
+    block: 'center',
+  })
+}
+
 // 不可达持续多久：给用户"等了多久"的实感
 const downSeconds = ref(0)
 const timer = window.setInterval(() => {
   downSeconds.value = Math.max(0, Math.round((Date.now() - healthState.since) / 1000))
 }, 1000)
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => {
+  window.clearInterval(timer)
+  window.clearTimeout(focusTimer)
+})
 
 const PHASE_LABEL: Record<string, string> = {
   idle: '待命',
@@ -35,6 +79,13 @@ const PHASE_LABEL: Record<string, string> = {
 }
 const hasAudit = computed(() => state.value.verdicts.length > 0)
 const reviewIncomplete = computed(() => isReviewIncomplete(state.value))
+const showInspectorButton = computed(
+  () =>
+    state.value.timeline.length > 0 ||
+    state.value.phase === 'done' ||
+    state.value.phase === 'refused' ||
+    state.value.phase === 'error',
+)
 const phaseLabel = computed(() => {
   if (running.value && state.value.timeline.at(-1)?.node === 'generate') return '正在核对原文'
   if (reviewIncomplete.value) return '校验未完成'
@@ -55,7 +106,7 @@ const phaseLabel = computed(() => {
               @input="setSessionId(($event.target as HTMLInputElement).value)"
             />
           </label>
-          <button type="button" class="btn utility-btn" :disabled="running" @click="reset">清空本轮</button>
+          <button type="button" class="btn utility-btn" :disabled="running" @click="onReset">清空本轮</button>
         </div>
         <p class="session-hint">
           单轮问答模式，<b>每次提问请说明完整公司、年份与指标口径</b>。
@@ -70,7 +121,7 @@ const phaseLabel = computed(() => {
         <button type="button" class="btn retry-btn btn-sm" @click="probeNow">立即重试</button>
       </div>
 
-      <AskForm :running="running" :disabled="running || healthDown" @submit="ask" />
+      <AskForm :running="running" :disabled="running || healthDown" @submit="onAsk" />
 
       <div v-if="errorMessage" class="banner error-banner">
         <b>出错了</b><span>{{ errorMessage }}</span>
@@ -84,6 +135,15 @@ const phaseLabel = computed(() => {
         <span class="phase-tag" :class="state.phase">
           {{ phaseLabel }}
         </span>
+        <button
+          v-if="showInspectorButton"
+          type="button"
+          class="btn btn-sm inspector-btn"
+          :aria-expanded="inspectorOpen"
+          @click="inspectorOpen = !inspectorOpen"
+        >
+          检索透视
+        </button>
         <span v-if="running" class="running">
           <button type="button" class="btn btn-sm" @click="cancel">取消</button>
         </span>
@@ -106,9 +166,14 @@ const phaseLabel = computed(() => {
             :streaming="running && state.phase === 'streaming'"
             :citation-count="0"
             :retry-count="0"
+            @select-citation="onSelectCitation"
           />
 
-          <CitationsPanel :citations="state.citations" />
+          <CitationsPanel
+            :citations="state.citations"
+            :active-citation-id="focusedCitationId"
+            @open-pdf="previewCitation = $event"
+          />
         </div>
         <aside v-if="hasAudit" class="audit-col" aria-label="论断核验明细">
           <VerdictsPanel :verdicts="state.verdicts" />
@@ -146,6 +211,9 @@ const phaseLabel = computed(() => {
         </div>
       </div>
     </div>
+
+    <PdfPreviewDrawer :citation="previewCitation" @close="previewCitation = null" />
+    <RetrievalInspectorDrawer :open="inspectorOpen" :state="state" @close="inspectorOpen = false" />
   </div>
 </template>
 

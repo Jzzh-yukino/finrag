@@ -8,7 +8,10 @@ import App from '@/App.vue'
 
 const router = createRouter({
   history: createMemoryHistory(),
-  routes: [{ path: '/', component: { template: '<div class="stub-view" />' } }],
+  routes: [
+    { path: '/', component: { template: '<div class="stub-view" />' } },
+    { path: '/traces', component: { template: '<div class="stub-traces" />' } },
+  ],
 })
 
 describe('FinRAG App 外壳', () => {
@@ -16,12 +19,14 @@ describe('FinRAG App 外壳', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true })))
   })
 
-  it('挂载即显示报头与知识库在线灯', async () => {
+  it('挂载即显示报头、双项轻导航与知识库在线灯', async () => {
     await router.push('/')
     const w = mount(App, { global: { plugins: [router] } })
     await router.isReady()
     await vi.waitFor(() => expect(w.text()).toContain('知识库在线'))
     expect(w.text()).toContain('FinRAG 研报问答')
+    expect(w.text()).toContain('研报问答')
+    expect(w.text()).toContain('运行遥测')
     expect(w.find('.stub-view').exists()).toBe(true)
   })
 

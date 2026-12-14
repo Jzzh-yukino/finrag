@@ -16,6 +16,7 @@ export default defineConfig({
       '/ask': { target: 'http://127.0.0.1:8001', changeOrigin: true },
       '/health': { target: 'http://127.0.0.1:8001', changeOrigin: true },
       '/documents': { target: 'http://127.0.0.1:8001', changeOrigin: true },
+      '/api': { target: 'http://127.0.0.1:8001', changeOrigin: true },
     },
   },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] },
