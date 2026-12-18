@@ -80,6 +80,10 @@ async def seed_eval_corpus(
     reports = build_corpus(n_companies=n_companies, years=years, seed=seed)
     for report in reports:
         await ingest_report(report)
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "ANALYZE rag.documents, rag.chunks, rag.chunk_terms, rag.term_df, rag.corpus_stats, rag.entities"
+        )
     return reports, eval_db
 
 

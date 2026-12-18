@@ -135,6 +135,8 @@ CREATE TABLE IF NOT EXISTS rag.chunk_terms (
     PRIMARY KEY (chunk_id, term)
 );
 CREATE INDEX IF NOT EXISTS chunk_terms_term_idx ON rag.chunk_terms(term);
+CREATE INDEX IF NOT EXISTS chunk_terms_term_chunk_tf_idx
+    ON rag.chunk_terms(term, chunk_id) INCLUDE (tf);
 
 CREATE TABLE IF NOT EXISTS rag.term_df (
     term TEXT PRIMARY KEY,
@@ -590,19 +592,56 @@ _SEARCH_FIELDS = """
     COALESCE(e.canonical_name,d.meta->>'short') AS company,
     COALESCE(NULLIF(d.meta->>'filing_date','')::date,c.filing_date,d.filing_date,d.report_date) AS filing_date
 """
-_SEARCH_FROM = """
+_SEARCH_JOINS = """
     JOIN rag.documents d ON d.source=c.source
     LEFT JOIN rag.entities e ON e.company_id=d.company_id
-    WHERE ($2::text[] IS NULL OR d.industry = ANY($2))
-      AND ($4::date IS NULL OR (
-            COALESCE(NULLIF(d.meta->>'filing_date','')::date,d.filing_date,d.report_date) <= $4
-            AND COALESCE(NULLIF(d.meta->>'filing_date','')::date,c.filing_date,d.filing_date,d.report_date) <= $4))
-      AND ($4::date IS NULL OR d.disclosure_doc_id IS NULL
-           OR (d.filing_date <= $4 AND c.filing_date <= $4))
-      AND ($5::text IS NULL OR c.document_id=$5)
-      AND ($6::text IS NULL OR (c.company_id=d.company_id AND e.canonical_name=$6))
-      AND ($7::int[] IS NULL OR c.report_year=ANY($7))
 """
+
+
+def _build_search_filters(
+    *,
+    selected: list[str] | None,
+    as_of_date: date | None,
+    document_id: str | None,
+    company: str | None,
+    years: list[int] | None,
+    start_idx: int,
+) -> tuple[str, list[Any]]:
+    """Build dynamic WHERE clauses for active filters only.
+
+    Omitting inactive ($N IS NULL OR ...) predicates prevents PostgreSQL's
+    6th-execution generic prepared plan from misestimating selectivity.
+    """
+    clauses: list[str] = []
+    params: list[Any] = []
+    idx = start_idx
+    if selected:
+        clauses.append(f"d.industry = ANY(${idx}::text[])")
+        params.append(selected)
+        idx += 1
+    if as_of_date is not None:
+        clauses.append(
+            f"(COALESCE(NULLIF(d.meta->>'filing_date','')::date,d.filing_date,d.report_date) <= ${idx}::date"
+            f" AND COALESCE(NULLIF(d.meta->>'filing_date','')::date,c.filing_date,d.filing_date,d.report_date) <= ${idx}::date)"
+        )
+        clauses.append(
+            f"(d.disclosure_doc_id IS NULL OR (d.filing_date <= ${idx}::date AND c.filing_date <= ${idx}::date))"
+        )
+        params.append(as_of_date)
+        idx += 1
+    if document_id is not None:
+        clauses.append(f"c.document_id = ${idx}::text")
+        params.append(document_id)
+        idx += 1
+    if company is not None:
+        clauses.append(f"(c.company_id = d.company_id AND e.canonical_name = ${idx}::text)")
+        params.append(company)
+        idx += 1
+    if years:
+        clauses.append(f"c.report_year = ANY(${idx}::int[])")
+        params.append(years)
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where_sql, params
 
 
 def _search_hits(rows: list[asyncpg.Record]) -> list[dict]:
@@ -638,27 +677,30 @@ async def vector_search(
     document_id: str | None = None, company: str | None = None, years: list[int] | None = None,
 ) -> list[dict]:
     selected = industries or ([industry] if industry else None)
+    where_sql, filter_params = _build_search_filters(
+        selected=selected, as_of_date=as_of_date, document_id=document_id,
+        company=company, years=years or None, start_idx=3,
+    )
     # Materialize selective cohorts first. HNSW post-filtering can return zero rows for
     # a small issuer, even when that issuer has an entire report in the index.
-    filtered = bool(selected or as_of_date or document_id or company or years)
-    if filtered:
+    if where_sql:
         sql = f"""
             WITH candidates AS MATERIALIZED (
-                SELECT {_SEARCH_FIELDS}, c.embedding FROM rag.chunks c {_SEARCH_FROM}
+                SELECT {_SEARCH_FIELDS}, c.embedding
+                FROM rag.chunks c {_SEARCH_JOINS} {where_sql}
             )
             SELECT *, 1 - (embedding <=> $1::vector) AS score FROM candidates
-            ORDER BY embedding <=> $1::vector LIMIT $3
+            ORDER BY embedding <=> $1::vector LIMIT $2
         """
     else:
         sql = f"""
             SELECT {_SEARCH_FIELDS}, 1 - (c.embedding <=> $1::vector) AS score
-            FROM rag.chunks c {_SEARCH_FROM}
-            ORDER BY c.embedding <=> $1::vector LIMIT $3
+            FROM rag.chunks c {_SEARCH_JOINS}
+            ORDER BY c.embedding <=> $1::vector LIMIT $2
         """
     async with get_pool().acquire() as conn, conn.transaction():
         await conn.execute(f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}")
-        rows = await conn.fetch(sql, _vec_literal(query_vec), selected, top_k, as_of_date,
-                                document_id, company, years or None)
+        rows = await conn.fetch(sql, _vec_literal(query_vec), top_k, *filter_params)
     return _search_hits(rows)
 
 
@@ -671,36 +713,74 @@ async def keyword_search(
     if not weighted:
         return []
     selected = industries or ([industry] if industry else None)
-    args = (list(weighted), selected, top_k, as_of_date, document_id, company,
-            years or None, list(weighted.values()))
+    where_sql, filter_params = _build_search_filters(
+        selected=selected, as_of_date=as_of_date, document_id=document_id,
+        company=company, years=years or None, start_idx=4,
+    )
+    terms = list(weighted)
+    term_weights = list(weighted.values())
     async with get_pool().acquire() as conn:
         n = await conn.fetchval("SELECT n_chunks FROM rag.corpus_stats WHERE id = 1")
         if not n:
             # Legacy, unindexed corpora still obey every hard filter.
             sql = f"""
                 SELECT {_SEARCH_FIELDS}, SUM(q.weight * length(q.term)) AS score
-                FROM unnest($1::text[], $8::float8[]) AS q(term, weight)
+                FROM unnest($1::text[], $2::float8[]) AS q(term, weight)
                 JOIN rag.chunks c ON c.text ILIKE '%'||q.term||'%' OR c.source ILIKE '%'||q.term||'%'
-                {_SEARCH_FROM}
+                {_SEARCH_JOINS} {where_sql}
                 GROUP BY c.id, d.source, e.company_id
                 ORDER BY score DESC LIMIT $3
+            """
+        elif where_sql:
+            # Selective hard filters narrow chunks first, then join chunk_terms via PK (chunk_id, term).
+            sql = f"""
+                WITH candidates AS MATERIALIZED (
+                    SELECT c.id, c.char_len
+                    FROM rag.chunks c {_SEARCH_JOINS} {where_sql}
+                ),
+                scored AS (
+                    SELECT c.id AS chunk_id,
+                        SUM(q.weight * ln(1 + (st.n_chunks - td.df + 0.5) / (td.df + 0.5))
+                            * (ct.tf * 2.2) / (ct.tf + 1.2 * (0.25 + 0.75 * c.char_len
+                                                               / NULLIF(st.avg_len, 0)))) AS score
+                    FROM candidates c
+                    JOIN rag.chunk_terms ct ON ct.chunk_id = c.id
+                    JOIN unnest($1::text[], $2::float8[]) AS q(term, weight) ON q.term = ct.term
+                    JOIN rag.term_df td ON td.term = q.term
+                    CROSS JOIN rag.corpus_stats st
+                    GROUP BY c.id
+                    ORDER BY score DESC LIMIT $3
+                )
+                SELECT {_SEARCH_FIELDS}, s.score
+                FROM scored s
+                JOIN rag.chunks c ON c.id = s.chunk_id
+                {_SEARCH_JOINS}
+                ORDER BY s.score DESC
             """
         else:
+            # Unfiltered BM25: score narrow chunk_id using covering index (term, chunk_id) INCLUDE (tf)
+            # and LIMIT top_k before fetching wide c.text / documents / entities rows.
             sql = f"""
-                SELECT {_SEARCH_FIELDS},
-                    SUM(q.weight * ln(1 + (st.n_chunks - td.df + 0.5) / (td.df + 0.5))
-                        * (ct.tf * 2.2) / (ct.tf + 1.2 * (0.25 + 0.75 * c.char_len
-                                                           / NULLIF(st.avg_len, 0)))) AS score
-                FROM unnest($1::text[], $8::float8[]) AS q(term, weight)
-                JOIN rag.term_df td ON td.term = q.term
-                JOIN rag.chunk_terms ct ON ct.term = q.term
-                JOIN rag.chunks c ON c.id = ct.chunk_id
-                CROSS JOIN rag.corpus_stats st
-                {_SEARCH_FROM}
-                GROUP BY c.id, d.source, e.company_id
-                ORDER BY score DESC LIMIT $3
+                WITH scored AS (
+                    SELECT ct.chunk_id,
+                        SUM(q.weight * ln(1 + (st.n_chunks - td.df + 0.5) / (td.df + 0.5))
+                            * (ct.tf * 2.2) / (ct.tf + 1.2 * (0.25 + 0.75 * c.char_len
+                                                               / NULLIF(st.avg_len, 0)))) AS score
+                    FROM unnest($1::text[], $2::float8[]) AS q(term, weight)
+                    JOIN rag.term_df td ON td.term = q.term
+                    JOIN rag.chunk_terms ct ON ct.term = q.term
+                    JOIN rag.chunks c ON c.id = ct.chunk_id
+                    CROSS JOIN rag.corpus_stats st
+                    GROUP BY ct.chunk_id
+                    ORDER BY score DESC LIMIT $3
+                )
+                SELECT {_SEARCH_FIELDS}, s.score
+                FROM scored s
+                JOIN rag.chunks c ON c.id = s.chunk_id
+                {_SEARCH_JOINS}
+                ORDER BY s.score DESC
             """
-        rows = await conn.fetch(sql, *args)
+        rows = await conn.fetch(sql, terms, term_weights, top_k, *filter_params)
     return _search_hits(rows)
 
 

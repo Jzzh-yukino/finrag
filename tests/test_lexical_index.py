@@ -218,3 +218,53 @@ def test_reset_lexical_index清空统计():
         assert await store.corpus_stats() == (0, 0.0)
 
     _run(body)
+
+
+def test_build_search_filters_omits_inactive_predicates() -> None:
+    from datetime import date
+
+    where_empty, params_empty = store._build_search_filters(
+        selected=None, as_of_date=None, document_id=None, company=None, years=None, start_idx=4,
+    )
+    assert where_empty == "" and params_empty == []
+
+    where_active, params_active = store._build_search_filters(
+        selected=["新能源"],
+        as_of_date=date(2025, 5, 1),
+        document_id=None,
+        company="宁德润能",
+        years=[2024, 2025],
+        start_idx=4,
+    )
+    import re
+
+    assert not re.search(r"\$\d+(?:::\w+(?:\[\])?)?\s+IS NULL OR", where_active)
+    assert "c.document_id" not in where_active
+    assert "$4::text[]" in where_active and "$5::date" in where_active
+    assert "$6::text" in where_active and "$7::int[]" in where_active
+    assert params_active == [["新能源"], date(2025, 5, 1), "宁德润能", [2024, 2025]]
+
+
+@requires_db
+def test_bm25_covering_index_and_stable_past_generic_plan_threshold() -> None:
+    async def body() -> None:
+        await _seed_source()
+        pool = store.get_pool()
+        async with pool.acquire() as conn:
+            idx_def = await conn.fetchval(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE schemaname='rag' AND tablename='chunk_terms' "
+                "AND indexname='chunk_terms_term_chunk_tf_idx'"
+            )
+            assert idx_def and "INCLUDE (tf)" in idx_def
+        baseline = None
+        for _ in range(8):
+            rows = await store.keyword_search("宁德润能2025年的营业收入是多少", top_k=3)
+            assert rows and rows[0]["source"] == SOURCE
+            sig = [(r["source"], r["chunk_index"], round(r["score"], 6)) for r in rows]
+            if baseline is None:
+                baseline = sig
+            else:
+                assert sig == baseline
+
+    _run(body)
