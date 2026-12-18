@@ -85,9 +85,9 @@ def end_trace(
         return
     try:
         trace.update(output=output or {}, metadata={"status": status or "unknown"})
-        client = get_langfuse()
-        if client is not None:
-            client.flush()
+        # 不在单次请求热路径同步 client.flush()：Langfuse SDK 自带后台批处理线程
+        # 异步上报，shutdown() 会在优雅停机时兜底刷盘；每请求同步 flush 会阻塞
+        # asyncio 事件循环等待云端 HTTPS RTT，实测把并发 10 吞吐压垮至 0.9 QPS。
     except Exception as e:  # noqa: BLE001
         log.warning("langfuse.end_failed", extra={"context": {"reason": str(e)[:120]}})
 
