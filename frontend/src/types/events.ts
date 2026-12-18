@@ -13,6 +13,9 @@ export interface SourceLocation {
   column?: number
   paragraph?: number
   block?: number
+  source?: string
+  section_path?: string
+  chunk_index?: number
   text?: string
   heading?: SourceLocation
   headers?: SourceLocation[]
@@ -27,9 +30,66 @@ export interface Citation {
   document_id?: string
   original_url?: string
   location?: SourceLocation
+  // v2 金融治理元数据
+  company?: string
+  period?: string
+  scope?: string
+  filing_date?: string
+  is_restated?: boolean
+  is_forecast?: boolean
 }
 
-export type QueryRoute = 'disclosure' | 'aggregate' | 'retrieve'
+export type QueryRoute = 'disclosure' | 'aggregate' | 'retrieve' | 'planner'
+
+export type FailureClass =
+  | 'generation_error'
+  | 'evidence_gap'
+  | 'unanswerable'
+  | 'review_unavailable'
+
+export interface AskOptions {
+  documentId?: string | null
+  asOfDate?: string | null // YYYY-MM-DD，空串不传
+}
+
+export interface VerdictOperand {
+  label: string
+  value: string
+  unit?: string
+  currency?: string
+  citation_id?: string
+}
+
+export interface VerdictEvidenceLocation extends SourceLocation {
+  citation_id?: string
+  document_id?: string
+}
+
+export interface CoverageDisclosure {
+  industry: string
+  year: number
+  metric: string
+  scope?: string
+  currency?: string
+  covered_companies: number
+  total_companies: number
+  coverage_ratio: number
+  missing_companies: string[]
+  has_ties?: boolean
+}
+
+export interface PlanStep {
+  step_id: string
+  op: 'fact_lookup' | 'sql_aggregate' | 'financial_calc' | 'hybrid_retrieve' | 'synthesize' | (string & {})
+  description: string
+  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | (string & {})
+  latency_ms?: number
+}
+
+export interface ExecutionPlan {
+  mode: 'planner' | 'fast_path' | (string & {})
+  steps: PlanStep[]
+}
 
 export interface TokenUsage {
   prompt_tokens: number
@@ -68,6 +128,12 @@ export interface AnswerDeltaEvent {
   total_ms?: number
   route?: QueryRoute
   usage?: TokenUsage
+  // v2 可选字段：
+  verdicts?: Verdict[]
+  failure_class?: FailureClass | null
+  as_of_date?: string | null
+  coverage_disclosure?: CoverageDisclosure | null
+  plan?: ExecutionPlan | null
 }
 
 export interface RefuseEvent {
@@ -83,6 +149,11 @@ export interface RefuseEvent {
   total_ms?: number
   route?: QueryRoute
   usage?: TokenUsage
+  // v2 可选字段：
+  failure_class?: FailureClass | null
+  as_of_date?: string | null
+  coverage_disclosure?: CoverageDisclosure | null
+  plan?: ExecutionPlan | null
 }
 
 export interface ErrorEvent {
@@ -90,12 +161,20 @@ export interface ErrorEvent {
   detail: string
 }
 
-// verify.py 的 ClaimVerdict 扁平化：claim/citation_id/supported/missing
+// verify.py 的 ClaimVerdict 扁平化：claim/citation_id/supported/missing + v2 事实级证据链
 export interface Verdict {
   claim: string
   citation_id: string
   supported: boolean
   missing: string[]
+  // v2 事实级证据链扩展
+  claim_id?: string
+  cited_ids?: string[]
+  decision?: 'supported' | 'contradicted' | 'missing' | 'non_claim'
+  failure_class?: FailureClass | null
+  reason?: string
+  operands?: VerdictOperand[]
+  evidence_locations?: VerdictEvidenceLocation[]
 }
 
 export type RagEvent =

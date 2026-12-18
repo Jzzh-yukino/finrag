@@ -22,18 +22,24 @@ describe('finrag buildTimelineRows', () => {
   it('节点中文名按问答图登记', () => {
     const rows = buildTimelineRows([
       { node: 'understand_query' },
+      { node: 'plan' },
       { node: 'disclosure' },
       { node: 'aggregate' },
+      { node: 'sql_aggregate' },
       { node: 'retrieve' },
+      { node: 're_retrieve' },
       { node: 'generate' },
       { node: 'verify' },
       { node: 'review_answer' },
     ])
     expect(rows.map((r) => r.label)).toEqual([
       '查询理解',
+      '执行规划',
       '财报查数',
       '行业聚合',
+      '规范聚合',
       '混合检索',
+      '缺口补检',
       '带引用生成',
       '引用校验',
       '答案审核',

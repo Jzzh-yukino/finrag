@@ -247,6 +247,61 @@ describe('RetrievalInspectorDrawer 组件', () => {
     expect(w.text()).toContain('完整覆盖')
     expect(w.text()).toContain('答案校验未完成')
   })
+
+  it('渲染 Planner DAG 执行计划、检索约束与年份回退徽标、Reviewer 补检摘要', () => {
+    const state = {
+      ...initialState,
+      phase: 'done' as const,
+      route: 'planner',
+      totalMs: 420,
+      plan: {
+        mode: 'planner',
+        steps: [
+          { step_id: 's1', op: 'sql_aggregate', description: '查询Top-3公司', status: 'done', latency_ms: 14 },
+          { step_id: 's2', op: 'hybrid_retrieve', description: '并行检索增长归因', status: 'done', latency_ms: 62 },
+        ],
+      },
+      retrievalMeta: {
+        strategy: 'rrf_rerank',
+        anchor: '公司A',
+        vector_hits: 5,
+        keyword_hits: 4,
+        both_hits: 2,
+        filters_applied: {
+          companies: ['公司A', '公司B'],
+          industries: ['新能源'],
+          years: [2024],
+          as_of_date: '2025-05-01',
+        },
+        fallback_level: 'relaxed_year',
+        per_entity_counts: { 公司A: 3, 公司B: 3 },
+      },
+      reviewMeta: {
+        coverage: 'partial',
+        revised: false,
+        verdict_count: 2,
+        supported_count: 1,
+        issue_count: 1,
+        failure_class: 'evidence_gap' as const,
+        re_retrieved: true,
+        new_evidence_count: 2,
+      },
+    }
+
+    const w = mount(RetrievalInspectorDrawer, {
+      props: { open: true, state },
+    })
+    expect(w.text()).toContain('复合规划')
+    expect(w.text()).toContain('执行计划（Planner DAG）')
+    expect(w.text()).toContain('规范聚合')
+    expect(w.text()).toContain('查询Top-3公司')
+    expect(w.text()).toContain('时点约束 ≤ 2025-05-01')
+    expect(w.text()).toContain('公司：公司A、公司B')
+    expect(w.text()).toContain('已触发年份回退（放宽年度硬过滤）')
+    expect(w.text()).toContain('公司A 3 条')
+    expect(w.text()).toContain('已触发缺口补检（新增 2 条）')
+    expect(w.text()).toContain('证据缺口')
+  })
 })
 
 describe('AskView 检索透视入口', () => {

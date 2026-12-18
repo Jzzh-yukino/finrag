@@ -1,6 +1,7 @@
 // FinRAG 后端客户端（X-API-Key 鉴权；CORS 后端收紧到前端源，dev 仍走 proxy）。
 import { createSseParser, type SseFrame } from './sse'
-import type { RagEvent } from '@/types/events'
+import type { HealthPayload, HealthProbeResult } from './health'
+import type { AskOptions, RagEvent } from '@/types/events'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -16,6 +17,43 @@ export const API_BASE: string = import.meta.env.VITE_API_BASE ?? ''
 /** API Key（FR-8）：dev 默认与后端 .env.example 的 dev-key-001 对齐；
  *  生产由 VITE_API_KEY 注入，绝不把真实 key 写进仓库。 */
 export const API_KEY: string = import.meta.env.VITE_API_KEY ?? 'dev-key-001'
+
+export function isValidAsOfDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  )
+}
+
+export async function probeHealth(signal: AbortSignal): Promise<HealthProbeResult> {
+  try {
+    const res = await fetch(API_BASE + '/health', { signal })
+    let detail: HealthPayload | undefined
+    if (typeof res.json === 'function') {
+      try {
+        const raw = (await res.json()) as unknown
+        if (raw && typeof raw === 'object' && 'status' in raw) {
+          detail = raw as HealthPayload
+        }
+      } catch {
+        // 忽略非 JSON 或空响应体
+      }
+    }
+    if (!res.ok || res.status === 503 || detail?.status === 'unavailable') {
+      return { status: 'unreachable', detail }
+    }
+    if (detail?.status === 'degraded') {
+      return { status: 'degraded', detail }
+    }
+    return { status: 'ok', detail }
+  } catch {
+    return { status: 'unreachable' }
+  }
+}
 
 export async function fetchOriginalBytes(documentId: string): Promise<ArrayBuffer> {
   if (!/^[a-f0-9]{64}$/.test(documentId)) throw new Error('无效的原件标识')
@@ -40,11 +78,23 @@ export async function* askStream(
   question: string,
   sessionId: string,
   signal?: AbortSignal,
+  options?: AskOptions,
 ): AsyncGenerator<RagEvent> {
+  const payloadBody: Record<string, string> = { question, session_id: sessionId }
+  const docId = options?.documentId?.trim()
+  if (docId) payloadBody.document_id = docId
+  const rawAsOf = options?.asOfDate?.trim()
+  if (rawAsOf) {
+    if (!isValidAsOfDate(rawAsOf)) {
+      throw new Error(`无效的历史时点日期（需为 YYYY-MM-DD 合法日期）：${rawAsOf}`)
+    }
+    payloadBody.as_of_date = rawAsOf
+  }
+
   const res = await fetch(API_BASE + '/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-API-Key': API_KEY },
-    body: JSON.stringify({ question, session_id: sessionId }),
+    body: JSON.stringify(payloadBody),
     signal,
   })
   if (!res.ok || !res.body) {

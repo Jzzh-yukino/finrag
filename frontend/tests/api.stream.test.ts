@@ -79,4 +79,77 @@ describe('finrag askStream 多分片流', () => {
     const evs = await collect(askStream('q', 's1'))
     expect(evs.map((e) => e.event)).toEqual(['node', 'node', 'answer', 'status'])
   })
+
+  it('透传合法 as_of_date 与 document_id，空串省略，非法格式拒绝', async () => {
+    const fetchSpy = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => {
+      const enc = new TextEncoder()
+      return {
+        ok: true,
+        body: new ReadableStream({
+          start(ctrl) {
+            ctrl.enqueue(
+              enc.encode(
+                'data: ' +
+                  JSON.stringify({
+                    event: 'answer',
+                    answer: 'ok',
+                    citations: [],
+                    total_ms: 12,
+                    route: 'planner',
+                    as_of_date: '2024-04-30',
+                    failure_class: null,
+                    coverage_disclosure: {
+                      industry: '新能源',
+                      year: 2024,
+                      metric: '净利润',
+                      covered_companies: 3,
+                      total_companies: 5,
+                      coverage_ratio: 0.6,
+                      missing_companies: ['公司A', '公司B'],
+                    },
+                    plan: {
+                      mode: 'planner',
+                      steps: [{ step_id: 's1', op: 'sql_aggregate', description: '聚合', status: 'done' }],
+                    },
+                  }) +
+                  '\n\n',
+              ),
+            )
+            ctrl.close()
+          },
+        }),
+      } as unknown as Response
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const evs = await collect(
+      askStream('q', 's1', undefined, { asOfDate: '2024-04-30', documentId: 'doc-1' }),
+    )
+    const firstBody = JSON.parse(String((fetchSpy.mock.calls[0][1] as RequestInit).body))
+    expect(firstBody).toEqual({
+      question: 'q',
+      session_id: 's1',
+      document_id: 'doc-1',
+      as_of_date: '2024-04-30',
+    })
+    expect(evs[0]).toMatchObject({
+      event: 'answer',
+      route: 'planner',
+      as_of_date: '2024-04-30',
+    })
+
+    // 空串 / 纯空白不发送 as_of_date
+    await collect(askStream('q', 's1', undefined, { asOfDate: '   ' }))
+    const secondBody = JSON.parse(String((fetchSpy.mock.calls[1][1] as RequestInit).body))
+    expect(secondBody).toEqual({ question: 'q', session_id: 's1' })
+    expect('as_of_date' in secondBody).toBe(false)
+
+    // 非法格式或无效公历日期拒绝
+    await expect(
+      collect(askStream('q', 's1', undefined, { asOfDate: '2024/04/30' })),
+    ).rejects.toThrow('无效的历史时点日期')
+    await expect(
+      collect(askStream('q', 's1', undefined, { asOfDate: '2024-02-30' })),
+    ).rejects.toThrow('无效的历史时点日期')
+  })
 })

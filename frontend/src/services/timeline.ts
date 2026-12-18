@@ -5,9 +5,12 @@ import type { TimelineEntry } from '@/services/reducer'
 
 export const NODE_LABELS: Record<string, string> = {
   understand_query: '查询理解',
+  plan: '执行规划',
   disclosure: '财报查数',
   aggregate: '行业聚合',
+  sql_aggregate: '规范聚合',
   retrieve: '混合检索',
+  re_retrieve: '缺口补检',
   generate: '带引用生成',
   verify: '引用校验',
   rewrite_query: '查询改写',
@@ -16,9 +19,12 @@ export const NODE_LABELS: Record<string, string> = {
 
 export const NODE_TONES: Record<string, string> = {
   understand_query: 'teal',
+  plan: 'violet',
   disclosure: 'teal',
   aggregate: 'accent',
+  sql_aggregate: 'accent',
   retrieve: 'accent',
+  re_retrieve: 'warn',
   generate: 'violet',
   verify: 'gold',
   rewrite_query: 'warn',

@@ -208,4 +208,101 @@ describe('TracesView 运行遥测页', () => {
     await vi.waitFor(() => expect(w.text()).toContain('20,900'))
     expect(w.find('[role="alert"]').exists()).toBe(false)
   })
+
+  it('渲染 v2 P99、补检率、估算成本与归因分布，支持 planner/failure_class 筛选，且兼容旧版 summary', async () => {
+    const v2Summary: TraceSummary = {
+      ...SAMPLE_SUMMARY,
+      p99_ms: 2150,
+      re_retrieve_count: 3,
+      re_retrieve_rate: 3 / 24,
+      estimated_total_cost_usd: 0.42,
+      estimated_avg_cost_usd: 0.0175,
+      by_route: [
+        ...SAMPLE_SUMMARY.by_route,
+        { route: 'planner', count: 4, avg_ms: 680, p95_ms: 1900 },
+      ],
+      by_failure_class: [
+        { failure_class: 'evidence_gap', count: 3 },
+        { failure_class: 'generation_error', count: 1 },
+      ],
+      by_attribution: [{ attribution: 'recall_error', count: 2 }],
+    }
+    const v2List: TraceListResponse = {
+      total: 1,
+      items: [
+        {
+          ...SAMPLE_LIST.items[0],
+          id: 201,
+          route: 'planner',
+          as_of_date: '2024-04-30',
+          failure_class: 'evidence_gap',
+          re_retrieved: true,
+          estimated_cost_usd: 0.0185,
+          node_spans: [
+            { node: 'understand_query', latency_ms: 3 },
+            { node: 'plan', latency_ms: 28 },
+            { node: 're_retrieve', latency_ms: 42 },
+          ],
+        },
+      ],
+    }
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/traces/summary')) {
+        return { ok: true, status: 200, json: async () => v2Summary }
+      }
+      return { ok: true, status: 200, json: async () => v2List }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const w = mount(TracesView)
+    await vi.waitFor(() => expect(w.text()).toContain('$0.42'))
+
+    expect(w.text()).toContain('P99 2.1s')
+    expect(w.text()).toContain('补检触发率')
+    expect(w.text()).toContain('12.5%')
+    expect(w.text()).toContain('单次均值 $0.02')
+    expect(w.text()).toContain('审核失败归因分布')
+    expect(w.text()).toContain('证据缺口')
+    expect(w.text()).toContain('召回缺失')
+    expect(w.text()).toContain('复合规划')
+    expect(w.text()).toContain('时点 2024-04-30')
+    expect(w.text()).toContain('已补检')
+
+    // 展开轨迹查看 v2 元数据与新节点名
+    await w.find('button.trace-row-btn').trigger('click')
+    expect(w.text()).toContain('查询理解')
+    expect(w.text()).toContain('执行规划')
+    expect(w.text()).toContain('缺口补检')
+    expect(w.text()).toContain('估算成本 $0.02')
+
+    // 选择 planner 路由与 failure_class 筛选
+    await w.find('select[aria-label="路由筛选"]').setValue('planner')
+    await w.find('select[aria-label="失败分类筛选"]').setValue('evidence_gap')
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          (c) =>
+            String(c[0]).includes('route=planner') &&
+            String(c[0]).includes('failure_class=evidence_gap'),
+        ),
+      ).toBe(true),
+    )
+
+    // 切换回旧版 v1 summary（缺新字段）时安全降级渲染
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/api/traces/summary')) {
+          return { ok: true, status: 200, json: async () => SAMPLE_SUMMARY }
+        }
+        return { ok: true, status: 200, json: async () => SAMPLE_LIST }
+      }),
+    )
+    await w.findAll('.win-btn').find((b) => b.text() === '全部')!.trigger('click')
+    await vi.waitFor(() => expect(w.text()).toContain('旧版遥测未上报'))
+    expect(w.text()).toContain('当前时间窗口内暂无审核失败归因记录')
+  })
 })

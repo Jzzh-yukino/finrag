@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { effect, reactive } from 'vue'
-import { createHealthMonitor } from '@/services/health'
+import { computed, effect, reactive } from 'vue'
+import { createHealthMonitor, type HealthProbeResult, type HealthState } from '@/services/health'
 
 // 回归测试（真实事故，两连踩）：
 // ① useAsk 曾把 health.state 裸接给 Vue——computed 缓存首值，永远“探测中”；
@@ -54,5 +54,56 @@ describe('health 经 onStateChange 桥接后可被 Vue 观测', () => {
     await flush()
     expect(state.status).toBe('ok')
     expect(seen).toEqual(['probing', 'unreachable', 'ok'])
+  })
+
+  it('4 态桥接：degraded 时 isDown=false、isDegraded=true，unreachable 时 isDown=true', async () => {
+    const timers = fakeTimers()
+    let next: HealthProbeResult = {
+      status: 'degraded',
+      detail: { status: 'degraded', rate_limiter_mode: 'local_fallback' },
+    }
+    const state = reactive<HealthState>({ status: 'probing', since: 0, fails: 0 })
+    const isDown = computed(() => state.status === 'unreachable' || state.status === 'probing')
+    const isDegraded = computed(() => state.status === 'degraded')
+
+    const m = createHealthMonitor({
+      probe: () => Promise.resolve(next),
+      intervalMs: 15000,
+      probeTimeoutMs: 6000,
+      onStateChange: (s) => Object.assign(state, s),
+      ...timers,
+    })
+
+    const seen: string[] = []
+    effect(() => {
+      seen.push(`${state.status}:${isDown.value}:${isDegraded.value}`)
+    })
+
+    m.start()
+    await flush()
+    expect(state.status).toBe('degraded')
+    expect(isDown.value).toBe(false)
+    expect(isDegraded.value).toBe(true)
+
+    next = { status: 'unreachable' }
+    await timers.fireAll()
+    await flush()
+    expect(state.status).toBe('unreachable')
+    expect(isDown.value).toBe(true)
+    expect(isDegraded.value).toBe(false)
+
+    next = { status: 'ok' }
+    await timers.fireAll()
+    await flush()
+    expect(state.status).toBe('ok')
+    expect(isDown.value).toBe(false)
+    expect(isDegraded.value).toBe(false)
+
+    expect(seen).toEqual([
+      'probing:true:false',
+      'degraded:false:true',
+      'unreachable:true:false',
+      'ok:false:false',
+    ])
   })
 })

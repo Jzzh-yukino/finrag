@@ -1,6 +1,6 @@
 import { computed, reactive, type ComputedRef } from 'vue'
 import { createHealthMonitor, type HealthMonitor, type HealthState } from '@/services/health'
-import { API_BASE } from '@/services/api'
+import { probeHealth } from '@/services/api'
 
 // ===== App 级健康探测：全局唯一实例 =====
 // 与 datacrew 前端的同款教训：App 报头曾自带 setInterval 轮询，useAsk 又持
@@ -20,20 +20,20 @@ interface Singleton {
 
 let singleton: Singleton | null = null
 
-function probe(signal: AbortSignal): Promise<boolean> {
-  return fetch(API_BASE + '/health', { signal })
-    .then((r) => r.ok)
-    .catch(() => false)
-}
-
 function ensureSingleton(): Singleton {
   if (singleton) return singleton
   // 必须先包 reactive 再让 onStateChange 闭包持有 proxy——
   // 若闭包持有原始对象，Object.assign 走原生赋值，代理 setter 不触发，
   // 界面永远停在"检测中"（health.reactive.test.ts 锁死的同款坑，别踩第二次）
-  const mirror = reactive<HealthState>({ status: 'probing', since: Date.now(), fails: 0 })
+  const mirror = reactive<HealthState>({
+    status: 'probing',
+    since: Date.now(),
+    fails: 0,
+    detail: undefined,
+    degradedReason: undefined,
+  })
   const monitor = createHealthMonitor({
-    probe,
+    probe: probeHealth,
     intervalMs: HEALTH_INTERVAL_MS,
     probeTimeoutMs: HEALTH_TIMEOUT_MS,
     onStateChange: (s) => Object.assign(mirror, s), // 只桥接一次，别迟到
@@ -49,6 +49,7 @@ export interface UseHealth {
    *  曾经的坑（datacrew 前端实机复现的同款）：普通 getter 被解构那一刻值即固化，
    *  status 从 probing→ok 后界面仍显示"后端不可达"、提问按钮永远禁用。 */
   isDown: ComputedRef<boolean>
+  isDegraded: ComputedRef<boolean>
   probeNow: () => Promise<void>
 }
 
@@ -56,7 +57,9 @@ export function useHealth(): UseHealth {
   const state = ensureSingleton().mirror
   return {
     state,
-    isDown: computed(() => state.status !== 'ok'),
+    // degraded 仍允许提问，仅 probing 与 unreachable 阻断提问
+    isDown: computed(() => state.status === 'unreachable' || state.status === 'probing'),
+    isDegraded: computed(() => state.status === 'degraded'),
     probeNow: async () => {
       await ensureSingleton().monitor.probeNow()
     },

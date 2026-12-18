@@ -15,6 +15,10 @@ import type {
   TokenUsage,
   RetrievalInspectItem,
   QueryRoute,
+  FailureClass,
+  CoverageDisclosure,
+  ExecutionPlan,
+  PlanStep,
 } from '@/types/events'
 
 export type Phase = 'idle' | 'running' | 'streaming' | 'done' | 'refused' | 'error' | 'cancelled'
@@ -25,6 +29,14 @@ export interface TimelineEntry {
   detail?: Record<string, unknown>
 }
 
+export interface RetrievalFiltersApplied {
+  companies?: string[]
+  industries?: string[]
+  years?: number[]
+  as_of_date?: string | null
+  [key: string]: unknown
+}
+
 export interface RetrievalMeta {
   strategy?: string
   anchor?: string | null
@@ -32,6 +44,9 @@ export interface RetrievalMeta {
   keyword_hits?: number
   both_hits?: number
   items?: RetrievalInspectItem[]
+  filters_applied?: RetrievalFiltersApplied
+  fallback_level?: 'none' | 'relaxed_year' | (string & {})
+  per_entity_counts?: Record<string, number>
 }
 
 export interface ContextMeta {
@@ -48,11 +63,15 @@ export interface ReviewMeta {
   supported_count?: number
   issue_count?: number
   review_incomplete?: boolean
+  failure_class?: FailureClass | null
+  re_retrieved?: boolean
+  new_evidence_count?: number
 }
 
 export interface AskState {
   phase: Phase
   question: string
+  asOfDate?: string | null
   timeline: TimelineEntry[]
   /** 当前答案快照（最新一份全量，不是增量拼接结果） */
   streamed: string
@@ -60,6 +79,9 @@ export interface AskState {
   verdicts: Verdict[]
   refusalReason: string
   refusalCode: string
+  failureClass?: FailureClass | null
+  coverageDisclosure?: CoverageDisclosure | null
+  plan?: ExecutionPlan | null
   status: string
   retryCount: number
   totalMs?: number
@@ -89,7 +111,7 @@ export function isReviewIncomplete(state: AskState): boolean {
 }
 
 export type AskAction =
-  | { type: 'start'; question: string }
+  | { type: 'start'; question: string; asOfDate?: string | null }
   | { type: 'event'; ev: RagEvent }
   | { type: 'reset' }
   | { type: 'cancel' }
@@ -97,7 +119,12 @@ export type AskAction =
 export function askReducer(state: AskState, action: AskAction): AskState {
   switch (action.type) {
     case 'start':
-      return { ...initialState, phase: 'running', question: action.question }
+      return {
+        ...initialState,
+        phase: 'running',
+        question: action.question,
+        ...(action.asOfDate ? { asOfDate: action.asOfDate } : {}),
+      }
     case 'reset':
       return initialState
     case 'cancel':
@@ -120,18 +147,47 @@ function asOptionalBool(v: unknown): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined
 }
 
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
 function extractNodeMeta(
   node: string,
   detail: Record<string, unknown> | undefined,
+  state: AskState,
 ): Partial<AskState> {
   if (!detail) return {}
 
   if (node === 'understand_query') {
+    const patch: Partial<AskState> = {}
     const route = asOptionalStr(detail.route)
-    return route ? { route } : {}
+    if (route) patch.route = route
+    const asOfDate = asOptionalStr(detail.as_of_date)
+    if (asOfDate) patch.asOfDate = asOfDate
+    return patch
   }
 
-  if (node === 'retrieve') {
+  if (node === 'plan') {
+    const nested = isPlainRecord(detail.plan) ? detail.plan : undefined
+    const stepsRaw = Array.isArray(detail.steps)
+      ? detail.steps
+      : nested && Array.isArray(nested.steps)
+        ? nested.steps
+        : undefined
+    if (!stepsRaw) return {}
+    const mode =
+      asOptionalStr(detail.mode) ??
+      (nested ? asOptionalStr(nested.mode) : undefined) ??
+      'planner'
+    return {
+      plan: {
+        mode,
+        steps: stepsRaw as PlanStep[],
+      },
+    }
+  }
+
+  if (node === 'retrieve' || node === 're_retrieve') {
     const strategy = asOptionalStr(detail.strategy)
     const anchor = detail.anchor === null ? null : asOptionalStr(detail.anchor)
     const vector_hits = asOptionalNum(detail.vector_hits)
@@ -140,19 +196,41 @@ function extractNodeMeta(
     const items = Array.isArray(detail.items)
       ? (detail.items as RetrievalInspectItem[])
       : undefined
+    const filters_applied = isPlainRecord(detail.filters_applied)
+      ? (detail.filters_applied as RetrievalFiltersApplied)
+      : undefined
+    const fallback_level = asOptionalStr(detail.fallback_level)
+    const per_entity_counts = isPlainRecord(detail.per_entity_counts)
+      ? (detail.per_entity_counts as Record<string, number>)
+      : undefined
+
     if (
       strategy === undefined &&
       anchor === undefined &&
       vector_hits === undefined &&
       keyword_hits === undefined &&
       both_hits === undefined &&
-      items === undefined
+      items === undefined &&
+      filters_applied === undefined &&
+      fallback_level === undefined &&
+      per_entity_counts === undefined
     ) {
       return {}
     }
-    return {
-      retrievalMeta: { strategy, anchor, vector_hits, keyword_hits, both_hits, items },
-    }
+
+    const base: RetrievalMeta =
+      node === 're_retrieve' && state.retrievalMeta ? { ...state.retrievalMeta } : {}
+    if (strategy !== undefined) base.strategy = strategy
+    if (anchor !== undefined) base.anchor = anchor
+    if (vector_hits !== undefined) base.vector_hits = vector_hits
+    if (keyword_hits !== undefined) base.keyword_hits = keyword_hits
+    if (both_hits !== undefined) base.both_hits = both_hits
+    if (items !== undefined) base.items = items
+    if (filters_applied !== undefined) base.filters_applied = filters_applied
+    if (fallback_level !== undefined) base.fallback_level = fallback_level
+    if (per_entity_counts !== undefined) base.per_entity_counts = per_entity_counts
+
+    return { retrievalMeta: base }
   }
 
   if (node === 'generate') {
@@ -180,36 +258,66 @@ function extractNodeMeta(
     const supported_count = asOptionalNum(detail.supported_count)
     const issue_count = asOptionalNum(detail.issue_count)
     const review_incomplete = asOptionalBool(detail.review_incomplete)
+    const failure_class =
+      detail.failure_class === null
+        ? null
+        : (asOptionalStr(detail.failure_class) as FailureClass | undefined)
+    const re_retrieved = asOptionalBool(detail.re_retrieved)
+    const new_evidence_count = asOptionalNum(detail.new_evidence_count)
     if (
       coverage === undefined &&
       revised === undefined &&
       verdict_count === undefined &&
       supported_count === undefined &&
       issue_count === undefined &&
-      review_incomplete === undefined
+      review_incomplete === undefined &&
+      failure_class === undefined &&
+      re_retrieved === undefined &&
+      new_evidence_count === undefined
     ) {
       return {}
     }
-    return {
-      reviewMeta: {
-        coverage,
-        revised,
-        verdict_count,
-        supported_count,
-        issue_count,
-        review_incomplete,
-      },
+    const reviewMeta: ReviewMeta = {
+      coverage,
+      revised,
+      verdict_count,
+      supported_count,
+      issue_count,
+      review_incomplete,
     }
+    if (failure_class !== undefined) reviewMeta.failure_class = failure_class
+    if (re_retrieved !== undefined) reviewMeta.re_retrieved = re_retrieved
+    if (new_evidence_count !== undefined) reviewMeta.new_evidence_count = new_evidence_count
+    return { reviewMeta }
   }
 
   return {}
+}
+
+function applyTerminalMeta(
+  state: AskState,
+  ev: AnswerDeltaEvent | RefuseEvent,
+): Partial<AskState> {
+  return {
+    citations: ev.citations ?? state.citations,
+    failureClass: ev.failure_class !== undefined ? ev.failure_class : state.failureClass,
+    asOfDate: ev.as_of_date !== undefined ? ev.as_of_date : state.asOfDate,
+    coverageDisclosure:
+      ev.coverage_disclosure !== undefined
+        ? ev.coverage_disclosure
+        : state.coverageDisclosure,
+    plan: ev.plan !== undefined ? ev.plan : state.plan,
+    totalMs: ev.total_ms ?? state.totalMs,
+    route: ev.route ?? state.route,
+    usage: ev.usage ?? state.usage,
+  }
 }
 
 function applyEvent(state: AskState, ev: RagEvent): AskState {
   switch (ev.event) {
     case 'node': {
       const e = ev as NodeEvent
-      const metaPatch = extractNodeMeta(e.node, e.detail)
+      const metaPatch = extractNodeMeta(e.node, e.detail, state)
       return {
         ...state,
         ...metaPatch,
@@ -225,29 +333,24 @@ function applyEvent(state: AskState, ev: RagEvent): AskState {
       const isFinal = e.citations !== undefined || e.total_ms !== undefined
       return {
         ...state,
+        ...applyTerminalMeta(state, e),
         // 快照语义：整体替换。isFinal 只决定相态与 citations/total_ms 落定，
         // 不决定文本拼接方式——任何时候 streamed 都是"最新一份全量答案"。
         streamed: e.answer ?? '',
         phase: isFinal ? 'done' : 'streaming',
-        citations: e.citations ?? state.citations,
-        totalMs: e.total_ms ?? state.totalMs,
-        route: e.route ?? state.route,
-        usage: e.usage ?? state.usage,
+        verdicts: e.verdicts ?? state.verdicts,
       }
     }
     case 'refuse': {
       const e = ev as RefuseEvent
       return {
         ...state,
+        ...applyTerminalMeta(state, e),
         phase: 'refused',
         refusalReason: e.reason,
         refusalCode: e.refusal_reason ?? '',
         verdicts: e.verdicts ?? [],
         streamed: e.answer ?? state.streamed,
-        citations: e.citations ?? state.citations,
-        totalMs: e.total_ms ?? state.totalMs,
-        route: e.route ?? state.route,
-        usage: e.usage ?? state.usage,
       }
     }
     case 'error': {
@@ -257,4 +360,89 @@ function applyEvent(state: AskState, ev: RagEvent): AskState {
     default:
       return state
   }
+}
+
+export const PLAN_OP_LABELS: Record<string, string> = {
+  fact_lookup: '精确查数',
+  sql_aggregate: '规范聚合',
+  financial_calc: '确定性计算',
+  hybrid_retrieve: '混合检索',
+  synthesize: '综合生成',
+}
+
+export const PLAN_STATUS_LABELS: Record<string, string> = {
+  pending: '待执行',
+  running: '执行中',
+  done: '已完成',
+  failed: '失败',
+  skipped: '已跳过',
+}
+
+export const RETRIEVAL_STRATEGY_LABELS: Record<string, string> = {
+  minmax: 'Min-Max 加权融合',
+  rrf: 'RRF 混合融合',
+  rrf_no_anchor: 'RRF（无实体锚定）',
+  rrf_rerank: 'RRF + 交叉编码重排',
+  vector: '纯向量检索',
+  bm25: '纯 BM25 词法',
+}
+
+export const REVIEW_COVERAGE_LABELS: Record<string, string> = {
+  complete: '完整覆盖',
+  full: '完整覆盖',
+  partial: '部分覆盖',
+  none: '未覆盖',
+}
+
+export const RETRIEVAL_VIA_LABELS: Record<string, string> = {
+  vector: '向量',
+  keyword: 'BM25',
+  bm25: 'BM25',
+}
+
+export function planOpLabel(op: string): string {
+  return PLAN_OP_LABELS[op] ?? op
+}
+
+export function planStatusLabel(status: string): string {
+  return PLAN_STATUS_LABELS[status] ?? status
+}
+
+export function retrievalStrategyLabel(strategy?: string): string {
+  if (!strategy) return '默认融合'
+  return RETRIEVAL_STRATEGY_LABELS[strategy] ?? strategy
+}
+
+export function reviewCoverageLabel(coverage?: string): string {
+  if (!coverage) return '未知'
+  return REVIEW_COVERAGE_LABELS[coverage] ?? coverage
+}
+
+export function retrievalViaLabel(via: string): string {
+  return RETRIEVAL_VIA_LABELS[via.toLowerCase()] ?? via
+}
+
+export function shouldShowCoverageDisclosure(state: AskState): boolean {
+  const cd = state.coverageDisclosure
+  if (!cd) return false
+  return cd.covered_companies < cd.total_companies || Boolean(cd.has_ties)
+}
+
+export function coveragePercent(state: AskState): number {
+  const cd = state.coverageDisclosure
+  if (!cd) return 0
+  if (Number.isFinite(cd.coverage_ratio)) return Math.round(cd.coverage_ratio * 100)
+  if (cd.total_companies <= 0) return 0
+  return Math.round((cd.covered_companies / cd.total_companies) * 100)
+}
+
+export function hasRetrievalConstraints(meta?: RetrievalMeta): boolean {
+  if (!meta) return false
+  const f = meta.filters_applied
+  const hasFilters = Boolean(
+    f && (f.as_of_date || f.companies?.length || f.industries?.length || f.years?.length),
+  )
+  const hasFallback = Boolean(meta.fallback_level && meta.fallback_level !== 'none')
+  const hasQuota = Boolean(meta.per_entity_counts && Object.keys(meta.per_entity_counts).length > 0)
+  return hasFilters || hasFallback || hasQuota
 }

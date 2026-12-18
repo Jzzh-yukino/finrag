@@ -9,8 +9,16 @@ const { state: health, probeNow } = useHealth()
 const HEALTH_TEXT = computed(() => ({
   probing: '检测中',
   ok: '知识库在线',
+  degraded: '服务降级 · 本地限流',
   unreachable: '后端不可达',
 }))
+
+const healthTitle = computed(() => {
+  if (health.status === 'degraded' && health.degradedReason) {
+    return `${health.degradedReason}（点击立即重新探测）`
+  }
+  return '点击立即重新探测'
+})
 </script>
 
 <template>
@@ -39,7 +47,7 @@ const HEALTH_TEXT = computed(() => ({
           <router-link to="/" class="nav-link" exact-active-class="active">研报问答</router-link>
           <router-link to="/traces" class="nav-link" active-class="active">运行遥测</router-link>
         </nav>
-        <button class="health" :class="health.status" title="点击立即重新探测" @click="probeNow">
+        <button class="health" :class="health.status" :title="healthTitle" @click="probeNow">
           <span class="dot" />{{ HEALTH_TEXT[health.status] ?? health.status }}
         </button>
       </div>
@@ -97,10 +105,12 @@ h1 { font: 700 1.375rem/1.25 var(--serif); letter-spacing: -.02em; color: var(--
 }
 .health:hover { transform: translateY(-1px); }
 .health.ok { background: var(--teal-soft); border-color: var(--teal-border); color: var(--teal); }
+.health.degraded { background: var(--gold-soft); border-color: var(--gold-border); color: var(--gold); }
 .health.unreachable { background: var(--red-soft); border-color: var(--red-border); color: var(--red); }
 .health.probing { background: var(--gold-soft); border-color: var(--gold-border); color: var(--gold); }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .health.ok .dot { background: var(--teal); box-shadow: 0 0 0 3px rgba(13, 122, 102, 0.18); }
+.health.degraded .dot { background: var(--gold); box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.18); }
 .health.unreachable .dot { background: var(--red); box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.16); }
 .health.probing .dot { background: var(--gold); animation: pulse 1.4s ease-in-out infinite; }
 .reading-room { flex: 1; padding-block: clamp(24px, 4vw, 48px) 56px; }

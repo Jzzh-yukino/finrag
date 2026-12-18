@@ -1,16 +1,22 @@
 <script setup lang="ts">
 // 运行遥测视图：轻量展示绑定，状态机与格式化逻辑已下沉到 services/traces.ts 与 composables/useTraces.ts。
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useTraces } from '@/composables/useTraces'
 import { formatLatency } from '@/services/timeline'
 import {
+  buildAttributionSections,
   buildWaterfallRows,
+  FAILURE_CLASS_LABELS,
+  failureClassLabel,
+  formatCostUsd,
   formatCount,
   formatPercent,
   formatTokenCount,
   formatTraceTime,
   refusalReasonLabel,
+  ROUTE_LABELS,
   routeLabel,
+  STATUS_LABELS,
   statusLabel,
   TRACE_PAGE_SIZE,
   TRACE_WINDOW_OPTIONS,
@@ -22,6 +28,7 @@ const {
   successRate,
   totalRouteCount,
   maxRefusalCount,
+  maxFailureCount,
   loadAll,
   setWindow,
   setFilters,
@@ -31,17 +38,25 @@ const {
 
 const routeFilter = ref('')
 const statusFilter = ref('')
+const failureClassFilter = ref('')
+
+const routeOptions = Object.entries(ROUTE_LABELS)
+const statusOptions = Object.entries(STATUS_LABELS)
+const failureClassOptions = Object.entries(FAILURE_CLASS_LABELS)
+
+const attributionSections = computed(() => buildAttributionSections(state.value.summary))
 
 watch(
-  () => [state.value.routeFilter, state.value.statusFilter],
-  ([r, s]) => {
+  () => [state.value.routeFilter, state.value.statusFilter, state.value.failureClassFilter],
+  ([r, s, f]) => {
     routeFilter.value = r
     statusFilter.value = s
+    failureClassFilter.value = f
   },
 )
 
 function onFilterChange() {
-  void setFilters(routeFilter.value, statusFilter.value)
+  void setFilters(routeFilter.value, statusFilter.value, failureClassFilter.value)
 }
 
 onMounted(() => {
@@ -109,7 +124,12 @@ onMounted(() => {
           <strong class="kpi-value">
             {{ formatLatency(state.summary.p50_ms) }} / {{ formatLatency(state.summary.p95_ms) }}
           </strong>
-          <span class="kpi-sub">平均耗时 {{ formatLatency(state.summary.avg_ms) }}</span>
+          <span class="kpi-sub">
+            平均 {{ formatLatency(state.summary.avg_ms) }}
+            <template v-if="state.summary.p99_ms != null">
+              · P99 {{ formatLatency(state.summary.p99_ms) }}
+            </template>
+          </span>
         </div>
 
         <div class="kpi-card">
@@ -122,6 +142,32 @@ onMounted(() => {
           <span class="kpi-label">校验修订率</span>
           <strong class="kpi-value">{{ formatPercent(state.summary.review_revised_rate) }}</strong>
           <span class="kpi-sub">触发修订 {{ state.summary.review_revised_count }} 次</span>
+        </div>
+
+        <div class="kpi-card">
+          <span class="kpi-label">补检触发率</span>
+          <strong class="kpi-value">
+            {{ state.summary.re_retrieve_rate != null ? formatPercent(state.summary.re_retrieve_rate) : '—' }}
+          </strong>
+          <span class="kpi-sub">
+            <template v-if="state.summary.re_retrieve_count != null">
+              定向补检 {{ state.summary.re_retrieve_count }} 次
+            </template>
+            <template v-else>旧版遥测未上报</template>
+          </span>
+        </div>
+
+        <div class="kpi-card">
+          <span class="kpi-label">估算成本（USD）</span>
+          <strong class="kpi-value">
+            {{ formatCostUsd(state.summary.estimated_total_cost_usd) }}
+          </strong>
+          <span class="kpi-sub">
+            <template v-if="state.summary.estimated_avg_cost_usd != null">
+              单次均值 {{ formatCostUsd(state.summary.estimated_avg_cost_usd) }}
+            </template>
+            <template v-else>旧版遥测未上报</template>
+          </span>
         </div>
 
         <div class="kpi-card">
@@ -187,6 +233,33 @@ onMounted(() => {
             </li>
           </ul>
         </div>
+
+        <div class="card dist-card dist-card-wide">
+          <div class="panel-head">
+            <h3>审核失败归因分布</h3>
+            <span>Failure Class / Attribution</span>
+          </div>
+          <div v-if="attributionSections.length === 0" class="empty-inline">
+            当前时间窗口内暂无审核失败归因记录
+          </div>
+          <div v-else class="failure-split">
+            <ul v-for="sec in attributionSections" :key="sec.key" class="bar-list">
+              <li v-for="item in sec.items" :key="item.key" class="bar-item">
+                <div class="bar-meta">
+                  <span class="bar-name">{{ item.label }}</span>
+                  <span class="bar-stat"><b>{{ item.count }}</b> 次</span>
+                </div>
+                <div class="bar-track" aria-hidden="true">
+                  <div
+                    class="bar-fill"
+                    :class="sec.barClass"
+                    :style="{ width: Math.max(4, Math.round((item.count / maxFailureCount) * 100)) + '%' }"
+                  />
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
       </section>
     </template>
 
@@ -200,16 +273,21 @@ onMounted(() => {
         <div class="list-filters">
           <select v-model="routeFilter" aria-label="路由筛选" class="filter-select" @change="onFilterChange">
             <option value="">全部路由</option>
-            <option value="retrieve">混合检索</option>
-            <option value="disclosure">财报查数</option>
-            <option value="aggregate">行业聚合</option>
+            <option v-for="[value, label] in routeOptions" :key="value" :value="value">
+              {{ label }}
+            </option>
           </select>
           <select v-model="statusFilter" aria-label="状态筛选" class="filter-select" @change="onFilterChange">
             <option value="">全部状态</option>
-            <option value="done">已完成</option>
-            <option value="insufficient">已拒答</option>
-            <option value="timeout">超时</option>
-            <option value="failed">失败</option>
+            <option v-for="[value, label] in statusOptions" :key="value" :value="value">
+              {{ label }}
+            </option>
+          </select>
+          <select v-model="failureClassFilter" aria-label="失败分类筛选" class="filter-select" @change="onFilterChange">
+            <option value="">全部归因</option>
+            <option v-for="[value, label] in failureClassOptions" :key="value" :value="value">
+              {{ label }}
+            </option>
           </select>
         </div>
       </div>
@@ -231,6 +309,9 @@ onMounted(() => {
             <span class="tr-route" :class="item.route">{{ routeLabel(item.route) }}</span>
             <span class="tr-question">{{ item.question }}</span>
             <span class="tr-tags">
+              <span v-if="item.as_of_date" class="tag pit">时点 {{ item.as_of_date }}</span>
+              <span v-if="item.re_retrieved" class="tag warn">已补检</span>
+              <span v-if="item.failure_class" class="tag fail">{{ failureClassLabel(item.failure_class) }}</span>
               <span v-if="item.review_revised" class="tag warn">已修订</span>
               <span v-if="item.context_truncated" class="tag warn">上下文裁剪</span>
               <span class="tr-status" :class="item.status">{{ statusLabel(item.status) }}</span>
@@ -285,6 +366,10 @@ onMounted(() => {
                   Token {{ formatTokenCount(item.prompt_tokens) }} /
                   {{ formatTokenCount(item.completion_tokens) }}
                 </span>
+                <span v-if="item.as_of_date">时点 {{ item.as_of_date }}</span>
+                <span v-if="item.failure_class">失败分类 {{ failureClassLabel(item.failure_class) }}</span>
+                <span v-if="item.re_retrieved !== undefined">{{ item.re_retrieved ? '已触发补检' : '未触发补检' }}</span>
+                <span v-if="item.estimated_cost_usd != null">估算成本 {{ formatCostUsd(item.estimated_cost_usd) }}</span>
               </div>
             </div>
           </div>
@@ -370,7 +455,7 @@ onMounted(() => {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 .kpi-card {
@@ -431,7 +516,15 @@ onMounted(() => {
 }
 .bar-fill.disclosure { background: var(--teal); }
 .bar-fill.aggregate { background: var(--gold); }
-.bar-fill.refusal { background: var(--red); }
+.bar-fill.planner { background: #4f46e5; }
+.bar-fill.refusal, .bar-fill.failure { background: var(--red); }
+.bar-fill.attribution { background: var(--gold); }
+.dist-card-wide { grid-column: 1 / -1; }
+.failure-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
 
 .list-card { display: grid; gap: 14px; }
 .list-head {
@@ -445,7 +538,7 @@ onMounted(() => {
 }
 .list-title { display: flex; align-items: baseline; gap: 10px; }
 .list-title span { font-size: var(--text-sm); color: var(--ink-dim); }
-.list-filters { display: flex; align-items: center; gap: 8px; }
+.list-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .filter-select {
   height: 32px;
   padding: 0 10px;
@@ -499,6 +592,7 @@ onMounted(() => {
 }
 .tr-route.disclosure { background: var(--teal-soft); color: var(--teal); }
 .tr-route.aggregate { background: var(--gold-soft); color: var(--gold); }
+.tr-route.planner { background: rgba(79, 70, 229, 0.1); color: #4f46e5; }
 .tr-question {
   font-weight: 500;
   color: var(--ink);
@@ -506,12 +600,28 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tr-tags { display: inline-flex; align-items: center; gap: 5px; }
+.tr-tags { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .tag.warn {
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--gold-soft);
   color: var(--gold);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.tag.pit {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.tag.fail {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--red-soft);
+  color: var(--red);
   font-size: 0.72rem;
   font-weight: 600;
 }

@@ -18,6 +18,16 @@ export interface TraceRefusalReason {
   count: number
 }
 
+export interface TraceFailureClassCount {
+  failure_class: string
+  count: number
+}
+
+export interface TraceAttributionCount {
+  attribution: string
+  count: number
+}
+
 export interface TraceSummary {
   window_hours: number
   total_requests: number
@@ -30,11 +40,18 @@ export interface TraceSummary {
   avg_ms: number
   p50_ms: number
   p95_ms: number
+  p99_ms?: number
+  re_retrieve_count?: number
+  re_retrieve_rate?: number
+  estimated_total_cost_usd?: number
+  estimated_avg_cost_usd?: number
   total_prompt_tokens: number
   total_completion_tokens: number
   total_tokens: number
   by_route: TraceRouteSummary[]
   refusal_reasons: TraceRefusalReason[]
+  by_failure_class?: TraceFailureClassCount[]
+  by_attribution?: TraceAttributionCount[]
 }
 
 export interface TraceNodeSpan {
@@ -63,6 +80,10 @@ export interface TraceRecord {
   citation_count: number
   node_spans: TraceNodeSpan[]
   created_at: string
+  as_of_date?: string | null
+  failure_class?: string | null
+  re_retrieved?: boolean
+  estimated_cost_usd?: number
 }
 
 export interface TraceListResponse {
@@ -75,6 +96,7 @@ export interface TraceListQuery {
   offset?: number
   route?: string
   status?: string
+  failure_class?: string
 }
 
 export interface WaterfallRow extends TimelineRow {
@@ -93,6 +115,27 @@ export const ROUTE_LABELS: Record<QueryRoute, string> = {
   disclosure: '财报查数',
   aggregate: '行业聚合',
   retrieve: '混合检索',
+  planner: '复合规划',
+}
+
+export const FAILURE_CLASS_LABELS: Record<string, string> = {
+  generation_error: '生成未过审',
+  evidence_gap: '证据缺口',
+  unanswerable: '不可答问题',
+  review_unavailable: '校验未完成',
+}
+
+export const ATTRIBUTION_LABELS: Record<string, string> = {
+  recall_error: '召回缺失',
+  retrieval_error: '检索异常',
+  generation_error: '生成未过审',
+  evidence_gap: '证据缺口',
+  unanswerable: '不可答问题',
+  review_unavailable: '校验未完成',
+  verification_failed: '引用核验失败',
+  context_truncated: '上下文裁剪损失',
+  planner_error: '规划异常',
+  none: '无异常归因',
 }
 
 export const STATUS_LABELS: Record<string, string> = {
@@ -128,6 +171,65 @@ export function statusLabel(status?: string): string {
 export function refusalReasonLabel(reason?: string): string {
   if (!reason) return REFUSAL_REASON_LABELS['']
   return REFUSAL_REASON_LABELS[reason] ?? reason
+}
+
+export function failureClassLabel(fc?: string | null): string {
+  if (!fc) return '—'
+  return FAILURE_CLASS_LABELS[fc] ?? fc
+}
+
+export interface TraceAttributionSectionItem {
+  key: string
+  label: string
+  count: number
+}
+
+export interface TraceAttributionSection {
+  key: string
+  barClass: string
+  items: TraceAttributionSectionItem[]
+}
+
+export function buildAttributionSections(
+  summary?: TraceSummary | null,
+): TraceAttributionSection[] {
+  if (!summary) return []
+  const sections: TraceAttributionSection[] = []
+  if (summary.by_failure_class?.length) {
+    sections.push({
+      key: 'failure_class',
+      barClass: 'failure',
+      items: summary.by_failure_class.map((fc) => ({
+        key: 'fc-' + fc.failure_class,
+        label: failureClassLabel(fc.failure_class),
+        count: fc.count,
+      })),
+    })
+  }
+  if (summary.by_attribution?.length) {
+    sections.push({
+      key: 'attribution',
+      barClass: 'attribution',
+      items: summary.by_attribution.map((attr) => ({
+        key: 'attr-' + attr.attribution,
+        label: attributionLabel(attr.attribution),
+        count: attr.count,
+      })),
+    })
+  }
+  return sections
+}
+
+export function attributionLabel(attr?: string | null): string {
+  if (!attr) return '未归因'
+  return ATTRIBUTION_LABELS[attr] ?? attr
+}
+
+export function formatCostUsd(usd?: number): string {
+  if (usd == null || !Number.isFinite(usd)) return '—'
+  if (usd === 0) return '$0.00'
+  if (usd < 0.01) return '$' + usd.toFixed(4)
+  return '$' + usd.toFixed(2)
 }
 
 export function formatCount(n: number): string {
@@ -216,6 +318,9 @@ export async function fetchTraceList(query: TraceListQuery = {}): Promise<TraceL
     route: query.route ?? '',
     status: query.status ?? '',
   })
+  if (query.failure_class) {
+    qs.set('failure_class', query.failure_class)
+  }
   return fetchJson<TraceListResponse>(`/api/traces?${qs.toString()}`)
 }
 
@@ -223,6 +328,7 @@ export interface TracesControllerState {
   windowHours: number
   routeFilter: string
   statusFilter: string
+  failureClassFilter: string
   offset: number
   summary: TraceSummary | null
   list: TraceListResponse
@@ -242,7 +348,7 @@ export interface TracesController {
   readonly state: TracesControllerState
   loadAll(): Promise<void>
   setWindow(hours: number): Promise<void>
-  setFilters(route: string, status: string): Promise<void>
+  setFilters(route: string, status: string, failureClass?: string): Promise<void>
   changePage(delta: number): Promise<void>
   toggleExpand(id: number): void
 }
@@ -255,6 +361,7 @@ export function createTracesController(deps: TracesControllerDeps = {}): TracesC
     windowHours: 168,
     routeFilter: '',
     statusFilter: '',
+    failureClassFilter: '',
     offset: 0,
     summary: null,
     list: { total: 0, items: [] },
@@ -288,6 +395,7 @@ export function createTracesController(deps: TracesControllerDeps = {}): TracesC
         offset: state.offset,
         route: state.routeFilter,
         status: state.statusFilter,
+        failure_class: state.failureClassFilter,
       })
     } finally {
       state.loadingList = false
@@ -312,9 +420,10 @@ export function createTracesController(deps: TracesControllerDeps = {}): TracesC
     await loadAll()
   }
 
-  async function setFilters(route: string, status: string) {
+  async function setFilters(route: string, status: string, failureClass = '') {
     state.routeFilter = route
     state.statusFilter = status
+    state.failureClassFilter = failureClass
     state.offset = 0
     state.expandedId = null
     state.errorMessage = ''

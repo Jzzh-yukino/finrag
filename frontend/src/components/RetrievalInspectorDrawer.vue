@@ -2,9 +2,23 @@
 // 单次「检索透视」抽屉：展示本次问答的路由、Token、上下文保险丝、节点耗时瀑布流、
 // 混合检索命中明细与答案审核摘要。默认折叠，不打扰普通阅读。
 import { computed, onMounted, onUnmounted } from 'vue'
-import type { AskState } from '@/services/reducer'
+import {
+  hasRetrievalConstraints as checkRetrievalConstraints,
+  planOpLabel,
+  planStatusLabel,
+  retrievalStrategyLabel,
+  retrievalViaLabel,
+  reviewCoverageLabel,
+  type AskState,
+} from '@/services/reducer'
 import { formatLatency, totalLatency } from '@/services/timeline'
-import { buildWaterfallRows, formatCount, formatTokenCount, routeLabel } from '@/services/traces'
+import {
+  buildWaterfallRows,
+  failureClassLabel,
+  formatCount,
+  formatTokenCount,
+  routeLabel,
+} from '@/services/traces'
 
 const props = defineProps<{
   open: boolean
@@ -12,28 +26,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ close: [] }>()
-
-const STRATEGY_LABELS: Record<string, string> = {
-  minmax: 'Min-Max 加权融合',
-  rrf: 'RRF 混合融合',
-  rrf_no_anchor: 'RRF（无实体锚定）',
-  rrf_rerank: 'RRF + 交叉编码重排',
-  vector: '纯向量检索',
-  bm25: '纯 BM25 词法',
-}
-
-const COVERAGE_LABELS: Record<string, string> = {
-  complete: '完整覆盖',
-  full: '完整覆盖',
-  partial: '部分覆盖',
-  none: '未覆盖',
-}
-
-const VIA_LABELS: Record<string, string> = {
-  vector: '向量',
-  keyword: 'BM25',
-  bm25: 'BM25',
-}
 
 const timelineRows = computed(() => buildWaterfallRows(props.state.timeline))
 const effectiveTotalMs = computed(
@@ -45,19 +37,14 @@ const isMockUsage = computed(() => {
   return Boolean(u && u.prompt_tokens === 0 && u.completion_tokens === 0 && u.total_tokens === 0)
 })
 
-function strategyLabel(strategy?: string): string {
-  if (!strategy) return '默认融合'
-  return STRATEGY_LABELS[strategy] ?? strategy
-}
+const hasRetrievalConstraints = computed(() =>
+  checkRetrievalConstraints(props.state.retrievalMeta),
+)
 
-function coverageLabel(coverage?: string): string {
-  if (!coverage) return '未知'
-  return COVERAGE_LABELS[coverage] ?? coverage
-}
-
-function viaLabel(v: string): string {
-  return VIA_LABELS[v.toLowerCase()] ?? v
-}
+const opLabel = planOpLabel
+const strategyLabel = retrievalStrategyLabel
+const coverageLabel = reviewCoverageLabel
+const viaLabel = retrievalViaLabel
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.open) emit('close')
@@ -142,7 +129,26 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           </div>
         </section>
 
-        <!-- 2. 节点耗时瀑布流 -->
+        <!-- 2. 执行计划（Planner DAG） -->
+        <section v-if="state.plan?.steps?.length" class="panel-section">
+          <div class="section-head">
+            <h4>执行计划（Planner DAG）</h4>
+            <span class="chip planner-chip">
+              {{ state.plan.mode === 'fast_path' ? '快速路径' : 'DAG 复合规划' }} · {{ state.plan.steps.length }} 步
+            </span>
+          </div>
+          <ol class="plan-steps">
+            <li v-for="(step, idx) in state.plan.steps" :key="step.step_id || idx" class="plan-step">
+              <span class="step-idx">{{ step.step_id || `s${idx + 1}` }}</span>
+              <span class="step-op">{{ opLabel(step.op) }}</span>
+              <span class="step-desc">{{ step.description }}</span>
+              <span class="step-status" :class="step.status">{{ planStatusLabel(step.status) }}</span>
+              <span v-if="step.latency_ms != null" class="step-ms">{{ formatLatency(step.latency_ms) }}</span>
+            </li>
+          </ol>
+        </section>
+
+        <!-- 3. 节点耗时瀑布流 -->
         <section v-if="timelineRows.length > 0" class="panel-section">
           <div class="section-head">
             <h4>节点耗时瀑布流</h4>
@@ -177,6 +183,57 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                     ? `实体锚定：${state.retrievalMeta.anchor}`
                     : '未触发实体锚定'
                 }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="hasRetrievalConstraints" class="constraints-box">
+            <div class="constraints-row">
+              <span
+                v-if="state.retrievalMeta.filters_applied?.as_of_date"
+                class="chip constraint-chip"
+              >
+                时点约束 ≤ {{ state.retrievalMeta.filters_applied.as_of_date }}
+              </span>
+              <span
+                v-if="state.retrievalMeta.filters_applied?.companies?.length"
+                class="chip constraint-chip"
+              >
+                公司：{{ state.retrievalMeta.filters_applied.companies.join('、') }}
+              </span>
+              <span
+                v-if="state.retrievalMeta.filters_applied?.industries?.length"
+                class="chip constraint-chip"
+              >
+                行业：{{ state.retrievalMeta.filters_applied.industries.join('、') }}
+              </span>
+              <span
+                v-if="state.retrievalMeta.filters_applied?.years?.length"
+                class="chip constraint-chip"
+              >
+                年份：{{ state.retrievalMeta.filters_applied.years.join('、') }}
+              </span>
+              <span
+                v-if="state.retrievalMeta.fallback_level === 'relaxed_year'"
+                class="warn-pill"
+              >
+                已触发年份回退（放宽年度硬过滤）
+              </span>
+              <span
+                v-else-if="state.retrievalMeta.fallback_level && state.retrievalMeta.fallback_level !== 'none'"
+                class="warn-pill"
+              >
+                检索回退：{{ state.retrievalMeta.fallback_level }}
+              </span>
+            </div>
+            <div v-if="state.retrievalMeta.per_entity_counts && Object.keys(state.retrievalMeta.per_entity_counts).length" class="quota-row">
+              <span class="quota-title">分实体召回配额：</span>
+              <span
+                v-for="(cnt, entity) in state.retrievalMeta.per_entity_counts"
+                :key="entity"
+                class="chip quota-chip"
+              >
+                {{ entity }} {{ cnt }} 条
               </span>
             </div>
           </div>
@@ -237,16 +294,30 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           </div>
         </section>
 
-        <!-- 4. 答案校验 -->
+        <!-- 5. 答案校验 -->
         <section v-if="state.reviewMeta" class="panel-section">
           <div class="section-head">
             <h4>答案校验</h4>
-            <span
-              class="chip"
-              :class="state.reviewMeta.revised ? 'warn' : 'ok'"
-            >
-              {{ state.reviewMeta.revised ? '已触发修订' : '无需修订' }}
-            </span>
+            <div class="meta-pills">
+              <span
+                v-if="state.reviewMeta.failure_class"
+                class="chip failure-chip"
+              >
+                {{ failureClassLabel(state.reviewMeta.failure_class) }}
+              </span>
+              <span
+                v-if="state.reviewMeta.re_retrieved"
+                class="chip warn"
+              >
+                已触发缺口补检<template v-if="state.reviewMeta.new_evidence_count != null">（新增 {{ state.reviewMeta.new_evidence_count }} 条）</template>
+              </span>
+              <span
+                class="chip"
+                :class="state.reviewMeta.revised ? 'warn' : 'ok'"
+              >
+                {{ state.reviewMeta.revised ? '已触发修订' : '无需修订' }}
+              </span>
+            </div>
           </div>
           <div class="review-grid">
             <div class="stat-tile">
@@ -260,6 +331,21 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                 {{ state.reviewMeta.issue_count ?? 0 }}
                 <template v-if="state.reviewMeta.verdict_count != null">
                   （共 {{ state.reviewMeta.verdict_count }} 条）
+                </template>
+              </strong>
+            </div>
+            <div v-if="state.reviewMeta.re_retrieved !== undefined || state.reviewMeta.failure_class" class="stat-tile wide">
+              <span class="stat-label">审核归因与补检</span>
+              <strong class="stat-value">
+                <template v-if="state.reviewMeta.failure_class">
+                  分类：{{ failureClassLabel(state.reviewMeta.failure_class) }}
+                </template>
+                <template v-if="state.reviewMeta.failure_class && state.reviewMeta.re_retrieved !== undefined"> · </template>
+                <template v-if="state.reviewMeta.re_retrieved !== undefined">
+                  {{ state.reviewMeta.re_retrieved ? '已执行定向补检' : '未触发补检' }}
+                  <template v-if="state.reviewMeta.re_retrieved && state.reviewMeta.new_evidence_count != null">
+                    （新增证据 {{ state.reviewMeta.new_evidence_count }} 条）
+                  </template>
                 </template>
               </strong>
             </div>
@@ -362,6 +448,91 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 .route-pill.disclosure { background: var(--teal-soft); color: var(--teal); border-color: var(--teal-border); }
 .route-pill.aggregate { background: var(--gold-soft); color: var(--gold); border-color: var(--gold-border); }
+.route-pill.planner { background: rgba(79, 70, 229, 0.1); color: #4f46e5; border-color: rgba(79, 70, 229, 0.25); }
+
+.plan-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.plan-step {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-size: var(--text-sm);
+}
+.step-idx {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.step-op {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(79, 70, 229, 0.09);
+  color: #4f46e5;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+.step-desc { flex: 1; min-width: 14ch; color: var(--ink); }
+.step-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  background: var(--paper-2);
+  color: var(--ink-dim);
+}
+.step-status.done { background: var(--teal-soft); color: var(--teal); }
+.step-status.running { background: var(--gold-soft); color: var(--gold); }
+.step-status.failed { background: var(--red-soft); color: var(--red); }
+.step-ms { color: var(--ink-dim); font-size: 0.76rem; font-weight: 500; }
+
+.constraints-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: grid;
+  gap: 8px;
+}
+.constraints-row, .quota-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.quota-title { font-size: 0.76rem; color: var(--ink-dim); font-weight: 500; }
+.chip.constraint-chip {
+  background: var(--sheet);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+}
+.chip.quota-chip {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent);
+}
+.chip.planner-chip {
+  background: rgba(79, 70, 229, 0.1);
+  color: #4f46e5;
+  border: 1px solid rgba(79, 70, 229, 0.24);
+}
+.chip.failure-chip {
+  background: var(--red-soft);
+  color: var(--red);
+  border: 1px solid var(--red-border);
+}
 
 .overview-grid, .review-grid {
   display: grid;

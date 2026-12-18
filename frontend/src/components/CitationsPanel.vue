@@ -2,8 +2,9 @@
 // 引用面板：每个论断的出处（来源报告 / 章节路径 / 相关度 / 原文片段）。
 // 相关度用横向占比条可视化——0.83 这种数字不如一根条直观。
 import { computed, ref } from 'vue'
-import type { Citation, SourceLocation } from '@/types/events'
+import type { Citation } from '@/types/events'
 import { downloadOriginal } from '@/services/api'
+import { formatSourceLocation } from '@/services/location'
 import { isPdfCitation } from '@/services/pdf'
 
 const props = defineProps<{
@@ -15,18 +16,7 @@ const emit = defineEmits<{ openPdf: [citation: Citation] }>()
 const maxScore = computed(() => Math.max(...props.citations.map((c) => c.score), 0.0001))
 const downloadError = ref('')
 
-function position(loc: SourceLocation) {
-  const parts = []
-  if (loc.page) parts.push('第 ' + loc.page + ' 页')
-  if (loc.sheet) parts.push(loc.sheet + (loc.cell ? '!' + loc.cell : ''))
-  if (loc.table) parts.push('第 ' + loc.table + ' 张表')
-  if (loc.row && loc.column) parts.push('第 ' + loc.row + ' 行、第 ' + loc.column + ' 列')
-  if (loc.paragraph) parts.push('段落 ' + loc.paragraph)
-  if (loc.image) parts.push('图 ' + loc.image)
-  if (!parts.length && loc.block) parts.push('文档区块 ' + loc.block)
-  if (loc.bbox) parts.push('区域 ' + loc.bbox.join(', '))
-  return parts.join(' · ')
-}
+const position = formatSourceLocation
 
 async function download(citation: Citation) {
   if (!citation.document_id) return
@@ -63,6 +53,17 @@ async function download(citation: Citation) {
             <span class="score-bar" :style="{ width: Math.round((c.score / maxScore) * 100) + '%' }" />
           </span>
         </span>
+      </div>
+      <div
+        v-if="c.company || c.period || c.scope || c.filing_date || c.is_restated || c.is_forecast"
+        class="cite-gov-meta"
+      >
+        <span v-if="c.company" class="gov-chip">{{ c.company }}</span>
+        <span v-if="c.period" class="gov-chip">{{ c.period }}</span>
+        <span v-if="c.scope" class="gov-chip scope">{{ c.scope }}</span>
+        <span v-if="c.filing_date" class="gov-chip">披露日 {{ c.filing_date }}</span>
+        <span v-if="c.is_restated" class="gov-chip restated">经重述</span>
+        <span v-if="c.is_forecast" class="gov-chip forecast">管理层预测</span>
       </div>
       <blockquote class="text">{{ c.text }}</blockquote>
       <div v-if="c.location" class="location">
@@ -121,6 +122,38 @@ async function download(citation: Citation) {
   border-radius: 999px;
   background: linear-gradient(90deg, var(--accent), #255888);
   transition: width .24s var(--ease);
+}
+.cite-gov-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.gov-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-dim);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+.gov-chip.scope {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.gov-chip.restated {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-weight: 600;
+}
+.gov-chip.forecast {
+  border-color: rgba(109, 40, 217, 0.24);
+  background: rgba(109, 40, 217, 0.08);
+  color: #6d28d9;
+  font-weight: 600;
 }
 .text {
   margin: 14px 0;

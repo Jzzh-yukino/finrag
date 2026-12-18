@@ -11,6 +11,7 @@ export function useTraces() {
     windowHours: 168,
     routeFilter: '',
     statusFilter: '',
+    failureClassFilter: '',
     offset: 0,
     summary: null,
     list: { total: 0, items: [] },
@@ -36,6 +37,13 @@ export function useTraces() {
     const max = Math.max(...(state.value.summary?.refusal_reasons ?? []).map((r) => r.count), 0)
     return Math.max(max, 1)
   })
+  const maxFailureCount = computed(() => {
+    const counts = [
+      ...(state.value.summary?.by_failure_class ?? []).map((f) => f.count),
+      ...(state.value.summary?.by_attribution ?? []).map((a) => a.count),
+    ]
+    return Math.max(...counts, 1)
+  })
 
   return {
     state,
@@ -43,9 +51,11 @@ export function useTraces() {
     successRate,
     totalRouteCount,
     maxRefusalCount,
+    maxFailureCount,
     loadAll: () => controller.loadAll(),
     setWindow: (hours: number) => controller.setWindow(hours),
-    setFilters: (route: string, status: string) => controller.setFilters(route, status),
+    setFilters: (route: string, status: string, failureClass = '') =>
+      controller.setFilters(route, status, failureClass),
     changePage: (delta: number) => controller.changePage(delta),
     toggleExpand: (id: number) => controller.toggleExpand(id),
   }

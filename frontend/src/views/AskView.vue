@@ -4,7 +4,7 @@
 //   1. 答案抽出 AnswerCard（流式光标/复制按钮）；
 //   2. 面向普通用户的简洁阅读布局（不暴露内部耗时遥测）；
 //   3. 健康门控与报头灯共用 useHealth 单例，附"立即重试"。
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import AskForm from '@/components/AskForm.vue'
 import AnswerCard from '@/components/AnswerCard.vue'
 import CitationsPanel from '@/components/CitationsPanel.vue'
@@ -13,30 +13,47 @@ import RetrievalInspectorDrawer from '@/components/RetrievalInspectorDrawer.vue'
 import VerdictsPanel from '@/components/VerdictsPanel.vue'
 import { useAsk } from '@/composables/useAsk'
 import { isPdfCitation } from '@/services/pdf'
-import { isReviewIncomplete } from '@/services/reducer'
+import {
+  coveragePercent,
+  isReviewIncomplete,
+  shouldShowCoverageDisclosure,
+} from '@/services/reducer'
+import { failureClassLabel } from '@/services/traces'
 import type { Citation } from '@/types/events'
 
 const {
-  state, running, errorMessage, sessionId, setSessionId, healthDown, healthState, probeNow,
+  state, running, errorMessage, sessionId, setSessionId, asOfDate,
+  healthDown, healthDegraded, healthState, probeNow,
   ask, cancel, reset,
 } = useAsk()
 
 const previewCitation = ref<Citation | null>(null)
 const inspectorOpen = ref(false)
 const focusedCitationId = ref<string | null>(null)
+const degradedDismissed = ref(false)
+const missingCompaniesExpanded = ref(false)
 let focusTimer: number | undefined
 
-function onAsk(question: string) {
+watch(
+  () => healthState.status,
+  (status) => {
+    if (status !== 'degraded') degradedDismissed.value = false
+  },
+)
+
+function onAsk(question: string, submittedAsOfDate?: string) {
   previewCitation.value = null
   inspectorOpen.value = false
   focusedCitationId.value = null
-  ask(question)
+  missingCompaniesExpanded.value = false
+  ask(question, submittedAsOfDate)
 }
 
 function onReset() {
   previewCitation.value = null
   inspectorOpen.value = false
   focusedCitationId.value = null
+  missingCompaniesExpanded.value = false
   reset()
 }
 
@@ -79,6 +96,8 @@ const PHASE_LABEL: Record<string, string> = {
 }
 const hasAudit = computed(() => state.value.verdicts.length > 0)
 const reviewIncomplete = computed(() => isReviewIncomplete(state.value))
+const showCoverageDisclosure = computed(() => shouldShowCoverageDisclosure(state.value))
+const coveragePct = computed(() => coveragePercent(state.value))
 const showInspectorButton = computed(
   () =>
     state.value.timeline.length > 0 ||
@@ -113,6 +132,17 @@ const phaseLabel = computed(() => {
         </p>
       </div>
 
+      <div v-if="healthDegraded && !degradedDismissed" class="banner degraded-banner">
+        <div class="banner-text">
+          <b>服务降级（本地限流）</b>
+          <span>{{ healthState.degradedReason || '部分依赖降级，已切换本地限流，问答功能仍可正常使用。' }}</span>
+        </div>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-sm degraded-btn" @click="probeNow">重新探测</button>
+          <button type="button" class="btn btn-sm degraded-btn" @click="degradedDismissed = true">收起</button>
+        </div>
+      </div>
+
       <div v-if="healthDown" class="banner health-banner">
         <div class="banner-text">
           <b>后端不可达{{ healthState.status === 'probing' ? '（探测中）' : '已 ' + downSeconds + 's' }}</b>
@@ -121,7 +151,12 @@ const phaseLabel = computed(() => {
         <button type="button" class="btn retry-btn btn-sm" @click="probeNow">立即重试</button>
       </div>
 
-      <AskForm :running="running" :disabled="running || healthDown" @submit="onAsk" />
+      <AskForm
+        v-model:as-of-date="asOfDate"
+        :running="running"
+        :disabled="running || healthDown"
+        @submit="onAsk"
+      />
 
       <div v-if="errorMessage" class="banner error-banner">
         <b>出错了</b><span>{{ errorMessage }}</span>
@@ -132,6 +167,7 @@ const phaseLabel = computed(() => {
       <div class="question-line rise">
         <span class="q-tag">问</span>
         <h2 class="q-text">{{ state.question }}</h2>
+        <span v-if="state.asOfDate" class="pit-badge">时点基准：{{ state.asOfDate }}</span>
         <span class="phase-tag" :class="state.phase">
           {{ phaseLabel }}
         </span>
@@ -152,6 +188,7 @@ const phaseLabel = computed(() => {
       <div v-if="state.phase === 'refused'" class="refuse-banner rise">
         <div class="stamp">{{ reviewIncomplete ? '未完成' : '证据不足' }}</div>
         <div class="refuse-body">
+          <span v-if="state.failureClass" class="failure-badge">{{ failureClassLabel(state.failureClass) }}</span>
           <b>{{ state.refusalReason || '现有证据无法核实所问结论。' }}</b>
         </div>
       </div>
@@ -160,6 +197,36 @@ const phaseLabel = computed(() => {
 
       <div class="workspace-grid" :class="{ split: hasAudit }">
         <div class="primary-col">
+          <div v-if="showCoverageDisclosure && state.coverageDisclosure" class="coverage-bar rise">
+            <div class="coverage-head">
+              <div class="coverage-summary">
+                <strong>
+                  基于已核实 {{ state.coverageDisclosure.covered_companies }}/{{ state.coverageDisclosure.total_companies }} 家公司（覆盖率 {{ coveragePct }}%）
+                </strong>
+                <span class="coverage-context">
+                  {{ state.coverageDisclosure.industry }} · {{ state.coverageDisclosure.year }}年 · {{ state.coverageDisclosure.metric }}
+                  <template v-if="state.coverageDisclosure.scope"> · {{ state.coverageDisclosure.scope }}</template>
+                </span>
+                <span v-if="state.coverageDisclosure.has_ties" class="tie-badge">含并列结果</span>
+              </div>
+              <button
+                v-if="state.coverageDisclosure.missing_companies?.length"
+                type="button"
+                class="btn btn-sm coverage-toggle"
+                :aria-expanded="missingCompaniesExpanded"
+                @click="missingCompaniesExpanded = !missingCompaniesExpanded"
+              >
+                {{ missingCompaniesExpanded ? '收起缺失公司' : `缺失公司 (${state.coverageDisclosure.missing_companies.length})` }}
+              </button>
+            </div>
+            <p
+              v-if="missingCompaniesExpanded && state.coverageDisclosure.missing_companies?.length"
+              class="coverage-missing"
+            >
+              未覆盖公司：{{ state.coverageDisclosure.missing_companies.join('、') }}
+            </p>
+          </div>
+
           <AnswerCard
             v-if="state.streamed"
             :content="state.streamed"
@@ -176,7 +243,7 @@ const phaseLabel = computed(() => {
           />
         </div>
         <aside v-if="hasAudit" class="audit-col" aria-label="论断核验明细">
-          <VerdictsPanel :verdicts="state.verdicts" />
+          <VerdictsPanel :verdicts="state.verdicts" @select-citation="onSelectCitation" />
         </aside>
       </div>
     </template>
@@ -337,6 +404,18 @@ const phaseLabel = computed(() => {
   font-weight: 600;
 }
 .q-text { flex: 1; min-width: 12ch; overflow-wrap: anywhere; color: var(--ink); }
+.pit-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
 .phase-tag {
   display: inline-flex;
   align-items: center;
@@ -407,7 +486,81 @@ const phaseLabel = computed(() => {
   font-weight: 700;
   transform: rotate(-2deg);
 }
-.refuse-body { line-height: 1.6; }
+.refuse-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; line-height: 1.6; }
+.failure-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--red-border);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--red);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.degraded-banner {
+  border-color: var(--gold-border);
+  border-left-color: var(--gold);
+  background: var(--gold-soft);
+}
+.degraded-banner b { color: var(--gold); }
+.banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.degraded-btn {
+  border-color: var(--gold-border);
+  color: var(--gold);
+  background: var(--sheet);
+}
+.coverage-bar {
+  padding: 12px 16px;
+  border: 1px solid var(--gold-border);
+  border-left: 3px solid var(--gold);
+  border-radius: var(--radius-md);
+  background: var(--gold-soft);
+  display: grid;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+.coverage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.coverage-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.coverage-summary strong { color: var(--gold); }
+.coverage-context { color: var(--ink-dim); }
+.tie-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-ring);
+  background: var(--sheet);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.coverage-toggle {
+  border-color: var(--gold-border);
+  color: var(--gold);
+  background: var(--sheet);
+}
+.coverage-missing {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--gold-border);
+  color: var(--ink);
+  line-height: 1.55;
+}
 
 .workspace-grid, .primary-col, .audit-col { display: grid; min-width: 0; gap: 20px; }
 .primary-col:empty { display: none; }

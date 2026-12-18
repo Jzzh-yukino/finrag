@@ -38,4 +38,27 @@ describe('FinRAG App 外壳', () => {
     await w.find('.health').trigger('click')
     await vi.waitFor(() => expect(w.text()).toContain('后端不可达'))
   })
+
+  it('探测返回 degraded → 报头展示琥珀色「服务降级 · 本地限流」', async () => {
+    await router.push('/')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 'degraded',
+            dependencies: { postgres: { ok: true }, redis: { ok: false } },
+            rate_limiter_mode: 'local_fallback',
+          }),
+        }),
+      ),
+    )
+    const w = mount(App, { global: { plugins: [router] } })
+    await router.isReady()
+    await w.find('.health').trigger('click')
+    await vi.waitFor(() => expect(w.text()).toContain('服务降级 · 本地限流'))
+    expect(w.find('.health').classes()).toContain('degraded')
+  })
 })

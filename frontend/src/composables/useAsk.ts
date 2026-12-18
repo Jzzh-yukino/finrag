@@ -21,11 +21,12 @@ export function useAsk() {
   const running = ref(false)
   const errorMessage = ref('')
   const sessionId = ref(getSessionId())
+  const asOfDate = ref('')
   const offSession = onSessionChange((v) => { sessionId.value = v })
   onScopeDispose(offSession)
 
   // 健康：全局单例（报头状态灯与提问门控共用同一个探测实程）
-  const { state: healthState, isDown: healthDown, probeNow } = useHealth()
+  const { state: healthState, isDown: healthDown, isDegraded: healthDegraded, probeNow } = useHealth()
 
   function setSessionIdValue(v: string) {
     setSessionId(v)
@@ -82,10 +83,19 @@ export function useAsk() {
     return r
   }
 
-  function ask(question: string) {
-    state.value = askReducer(state.value, { type: 'start', question })
+  function ask(question: string, asOfDateOverride?: string) {
+    const effectiveAsOfDate = (asOfDateOverride ?? asOfDate.value).trim()
+    state.value = askReducer(state.value, {
+      type: 'start',
+      question,
+      asOfDate: effectiveAsOfDate || undefined,
+    })
     const r = newRound()
-    return run(askStream(question, sessionId.value, r.signal))
+    return run(
+      askStream(question, sessionId.value, r.signal, {
+        asOfDate: effectiveAsOfDate || undefined,
+      }),
+    )
   }
 
   function cancel() {
@@ -99,5 +109,19 @@ export function useAsk() {
     running.value = false
   }
 
-  return { state, running, errorMessage, sessionId, setSessionId: setSessionIdValue, healthState, healthDown, probeNow, ask, cancel, reset }
+  return {
+    state,
+    running,
+    errorMessage,
+    sessionId,
+    setSessionId: setSessionIdValue,
+    asOfDate,
+    healthState,
+    healthDown,
+    healthDegraded,
+    probeNow,
+    ask,
+    cancel,
+    reset,
+  }
 }
