@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     # ---- 分块 ----
     chunk_max_chars: int = 600     # 单块字符上限（中文约 300-400 字）
     chunk_overlap_chars: int = 60  # 相邻块重叠，缓解边界切断
+    scanned_render_dpi: int = Field(default=200, ge=72, le=600)
 
     # ---- 检索 ----
     retrieve_top_k: int = 8
@@ -75,6 +76,8 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
     llm_review_model: str = ""
+    llm_prompt_usd_per_million: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    llm_completion_usd_per_million: float = Field(default=0.0, ge=0, allow_inf_nan=False)
 
     # ---- Redis / API 安全（FR-8）----
     redis_url: str = "redis://localhost:6379/0"

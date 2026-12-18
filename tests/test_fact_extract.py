@@ -7,11 +7,15 @@ import os
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 os.environ["EMBEDDING_MODE"] = "mock"
 
 from app.rag.chunker import chunk_document
 from app.rag.corpus import build_corpus
 from app.rag.fact_extract import doc_from_report, extract_facts
+
+requires_db = pytest.mark.skipif(os.getenv("FINRAG_SKIP_DB") == "1", reason="需要 PostgreSQL 或 Redis")
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -92,6 +96,7 @@ def _run(body):
     return asyncio.run(wrapper())
 
 
+@requires_db
 def test_改坏表格单元格聚合结果跟着变():
     """数据必须来自文本：把赢家营收改大后，聚合结果跟着变，而不是旧 facts。"""
     from app.rag import store

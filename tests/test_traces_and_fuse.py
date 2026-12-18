@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from contextlib import nullcontext
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
 
 import asyncpg
 import httpx
@@ -139,6 +139,11 @@ def test_ask_routes_and_usage_without_trace_store(
     steps = {step["node"]: step["detail"] for step in sync["trace"]}
     assert steps == {e["node"]: e["detail"] for e in events if e["event"] == "node"}
     assert steps["understand_query"]["route"] == "retrieve"
+    if empty:
+        assert "review_answer" not in steps and "generate" not in steps and "pre_guard" not in steps
+        assert steps["retrieve"]["n"] == 0 and sync["failure_class"] == "evidence_gap"
+        assert sync["verdicts"] == [] and sync["refusal_reason"] == "retrieval_empty"
+        return
     review = steps["review_answer"]
     assert {
         "coverage",
@@ -148,9 +153,6 @@ def test_ask_routes_and_usage_without_trace_store(
         "issue_count",
         "review_incomplete",
     } <= review.keys()
-    if empty:
-        assert review["verdict_count"] == 0 and steps["retrieve"]["n"] == 0
-        return
     detail = steps["retrieve"]
     assert detail["strategy"] == "rrf" and detail["anchor"] == "示例公司"
     assert [detail[k] for k in ("n", "vector_hits", "keyword_hits", "both_hits")] == [3, 2, 2, 1]
@@ -235,6 +237,13 @@ def test_trace_filters_and_contract(client: TestClient, monkeypatch: pytest.Monk
         "avg_ms": 0.0,
         "p50_ms": 0.0,
         "p95_ms": 0.0,
+        "p99_ms": 0.0,
+        "re_retrieve_count": 0,
+        "re_retrieve_rate": 0.0,
+        "estimated_total_cost_usd": 0.0,
+        "estimated_avg_cost_usd": 0.0,
+        "by_failure_class": [],
+        "by_attribution": [],
         "total_prompt_tokens": 0,
         "total_completion_tokens": 0,
         "total_tokens": 0,
@@ -428,90 +437,98 @@ async def test_flush_cancels_unfinished_write(monkeypatch: pytest.MonkeyPatch) -
 
 @pytest.mark.skipif(os.getenv("FINRAG_SKIP_DB") == "1", reason="需要 PostgreSQL")
 async def test_trace_postgres(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 使用本测试独占的临时库，绝不清空开发库里的请求。
-    name = "finrag_trace_test_" + uuid4().hex
-    dsn = get_settings().pg_dsn
-    admin = await asyncpg.connect(dsn, database="postgres")
+    # 在显式指定的数据库内执行隔离事务。回滚恢复原表、数据与序列。
+    conn = await asyncpg.connect(get_settings().pg_dsn)
+    transaction = conn.transaction(isolation="repeatable_read")
+    await transaction.start()
     try:
-        await admin.execute(f"CREATE DATABASE {name}")
-        try:
-            async with asyncpg.create_pool(dsn, database=name, min_size=1) as pool:
-                monkeypatch.setattr(store, "_pool", pool)
-                await pool.execute("CREATE SCHEMA rag")
-                await pool.execute(store.QUERY_TRACES_SQL)
-                await pool.execute(store.QUERY_TRACES_SQL)
-                assert (await traces.get_traces_summary())["p95_ms"] == 0.0
-                for i, status in enumerate(("done", "insufficient", "failed", "timeout"), 1):
-                    await _record(i, status)
-                data = await traces.get_traces_summary(0)
-                assert data == {
-                    "window_hours": 0,
-                    "total_requests": 4,
-                    "done_count": 1,
-                    "refused_count": 1,
-                    "error_count": 2,
-                    "refusal_rate": 0.25,
-                    "review_revised_count": 1,
-                    "review_revised_rate": 0.25,
-                    "avg_ms": 25.0,
-                    "p50_ms": 25.0,
-                    "p95_ms": 38.5,
-                    "total_prompt_tokens": 8,
-                    "total_completion_tokens": 4,
-                    "total_tokens": 12,
-                    "by_route": [
-                        {"route": "retrieve", "count": 3, "avg_ms": 30.0, "p95_ms": 39.0},
-                        {"route": "disclosure", "count": 1, "avg_ms": 10.0, "p95_ms": 10.0},
-                    ],
-                    "refusal_reasons": [{"reason": "retrieval_empty", "count": 1}],
-                }
-                page = await traces.list_query_traces(1, 1, "retrieve")
-                assert page["total"] == 3 and page["items"][0]["request_id"] == "3"
-                item = (await traces.list_query_traces(status="done"))["items"][0]
-                assert item["answer_preview"] == "" and item["citation_count"] == 1
-                assert item["context_truncated"] and item["node_spans"][1]["detail"]["revised"]
-                assert datetime.fromisoformat(item["created_at"]).tzinfo
-                monkeypatch.setattr(get_settings(), "api_keys", "test-key")
-                monkeypatch.setattr(api, "token_bucket", AsyncMock(return_value=True))
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=api.app),
-                    base_url="http://test",
-                    headers={"X-API-Key": "test-key"},
-                ) as client:
-                    summary = await client.get("/api/traces/summary?window_hours=0")
-                    assert summary.json() == data
-                    listing = await client.get("/api/traces?route=disclosure&status=done")
-                    assert listing.json() == {"total": 1, "items": [item]}
-                await pool.execute(
-                    "UPDATE rag.query_traces SET created_at=now()-interval '2 days' WHERE id=1"
-                )
-                assert (await traces.get_traces_summary(24))["total_requests"] == 3
-                await pool.execute(
-                    """
-                    INSERT INTO rag.query_traces(request_id, question, status, refusal_reason)
-                    VALUES ('5','测试','done',''),('6','测试','done',''),
-                           ('7','测试','insufficient','retrieval_empty')
-                    """
-                )
-                traces.schedule_query_trace(
-                    request_id="8",
-                    session_id="s",
-                    endpoint="/ask/sync",
-                    question="测试财报",
-                    final={"status": "insufficient", "retrieved": [], "answer": "敏感正文"},
-                    route="disclosure",
-                    total_ms=1,
-                    usage=llm.get_usage(),
-                )
-                await traces.flush_query_traces()
-                assert await pool.fetchval(
-                    "SELECT answer_preview FROM rag.query_traces WHERE request_id='8'"
-                ) == ""
-                assert (await traces.get_traces_summary(0))["refusal_reasons"] == [
-                    {"reason": "retrieval_empty", "count": 2},
-                    {"reason": "", "count": 1},
-                ]
-        finally:
-            await admin.execute(f"DROP DATABASE {name}")
+        pool = SimpleNamespace(
+            execute=conn.execute, fetch=conn.fetch, fetchval=conn.fetchval,
+            acquire=lambda: nullcontext(conn),
+        )
+        monkeypatch.setattr(store, "_pool", pool)
+        await conn.execute("CREATE SCHEMA IF NOT EXISTS rag")
+        await pool.execute(store.QUERY_TRACES_SQL)
+        await pool.execute(store.QUERY_TRACES_SQL)
+        await conn.execute("TRUNCATE rag.query_traces RESTART IDENTITY")
+        assert (await traces.get_traces_summary())["p95_ms"] == 0.0
+        for i, status in enumerate(("done", "insufficient", "failed", "timeout"), 1):
+            await _record(i, status)
+        data = await traces.get_traces_summary(0)
+        assert data == {
+            "window_hours": 0,
+            "total_requests": 4,
+            "done_count": 1,
+            "refused_count": 1,
+            "error_count": 2,
+            "refusal_rate": 0.25,
+            "review_revised_count": 1,
+            "review_revised_rate": 0.25,
+            "avg_ms": 25.0,
+            "p50_ms": 25.0,
+            "p95_ms": 38.5,
+            "p99_ms": 39.7,
+            "re_retrieve_count": 0,
+            "re_retrieve_rate": 0.0,
+            "estimated_total_cost_usd": 0.0,
+            "estimated_avg_cost_usd": 0.0,
+            "by_failure_class": [],
+            "by_attribution": [{"attribution": "recall_error", "count": 1}],
+            "total_prompt_tokens": 8,
+            "total_completion_tokens": 4,
+            "total_tokens": 12,
+            "by_route": [
+                {"route": "retrieve", "count": 3, "avg_ms": 30.0, "p95_ms": 39.0},
+                {"route": "disclosure", "count": 1, "avg_ms": 10.0, "p95_ms": 10.0},
+            ],
+            "refusal_reasons": [{"reason": "retrieval_empty", "count": 1}],
+        }
+        page = await traces.list_query_traces(1, 1, "retrieve")
+        assert page["total"] == 3 and page["items"][0]["request_id"] == "3"
+        item = (await traces.list_query_traces(status="done"))["items"][0]
+        assert item["answer_preview"] == "" and item["citation_count"] == 1
+        assert item["context_truncated"] and item["node_spans"][1]["detail"]["revised"]
+        assert datetime.fromisoformat(item["created_at"]).tzinfo
+        monkeypatch.setattr(get_settings(), "api_keys", "test-key")
+        monkeypatch.setattr(api, "token_bucket", AsyncMock(return_value=True))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api.app),
+            base_url="http://test",
+            headers={"X-API-Key": "test-key"},
+        ) as client:
+            summary = await client.get("/api/traces/summary?window_hours=0")
+            assert summary.json() == data
+            listing = await client.get("/api/traces?route=disclosure&status=done")
+            assert listing.json() == {"total": 1, "items": [item]}
+        await pool.execute(
+            "UPDATE rag.query_traces SET created_at=now()-interval '2 days' WHERE id=1"
+        )
+        assert (await traces.get_traces_summary(24))["total_requests"] == 3
+        await pool.execute(
+            """
+            INSERT INTO rag.query_traces(request_id, question, status, refusal_reason)
+            VALUES ('5','测试','done',''),('6','测试','done',''),
+                   ('7','测试','insufficient','retrieval_empty')
+            """
+        )
+        traces.schedule_query_trace(
+            request_id="8",
+            session_id="s",
+            endpoint="/ask/sync",
+            question="测试财报",
+            final={"status": "insufficient", "retrieved": [], "answer": "敏感正文"},
+            route="disclosure",
+            total_ms=1,
+            usage=llm.get_usage(),
+        )
+        await traces.flush_query_traces()
+        assert await pool.fetchval(
+            "SELECT answer_preview FROM rag.query_traces WHERE request_id='8'"
+        ) == ""
+        assert (await traces.get_traces_summary(0))["refusal_reasons"] == [
+            {"reason": "retrieval_empty", "count": 2},
+            {"reason": "", "count": 1},
+        ]
     finally:
-        await admin.close()
+        await transaction.rollback()
+        await conn.close()

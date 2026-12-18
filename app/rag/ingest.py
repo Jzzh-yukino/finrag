@@ -14,21 +14,21 @@ from app.rag import store
 from app.rag.chunker import chunk_document
 from app.rag.corpus import Report, build_corpus
 from app.rag.embeddings import get_embedder
-from app.rag.fact_extract import doc_from_report, extract_facts
+from app.rag.fact_extract import IngestDoc, doc_from_report, extract_facts
 
 log = get_logger("ingest")
 
 
-async def ingest_doc(doc) -> int:
+async def ingest_doc(doc: IngestDoc) -> int:
     """单篇入库核心：只接收不含 facts 的 IngestDoc。"""
     chunks = chunk_document(doc.text, source=doc.source)
     if not chunks:
         log.warning("ingest.empty", extra={"context": {"source": doc.source}})
         return 0
     vectors = get_embedder().embed([c.text for c in chunks])
-    meta = {}
+    meta = {"report_year": doc.year}
     if doc.company_short:
-        meta = {"abbr": doc.abbr, "short": doc.company_short, "code": doc.code}
+        meta.update(abbr=doc.abbr, short=doc.company_short, code=doc.code, full=doc.company_full)
     await store.upsert_document(
         source=doc.source,
         title=doc.title,

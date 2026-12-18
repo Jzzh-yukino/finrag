@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 
 from app.rag.metric_lexicon import is_future_question, unsupported_terms_in
-from app.rag.sufficiency import check_sufficiency
 
 NORMAL_QUESTIONS = [
     "宁德润能2025年的营业收入是多少？",
@@ -67,16 +66,3 @@ def test_语料外指标被形态识别(question: str, metric: str) -> None:
 @pytest.mark.parametrize("question", FUTURE_QUESTIONS)
 def test_通用未来措辞被识别(question: str) -> None:
     assert is_future_question(question)
-
-
-def test_形态白名单守卫拒绝语料外指标() -> None:
-    chunks = [{"text": "宁德润能2025年营业收入518.75亿元，同比增长13.1%。"}]
-    assert check_sufficiency("宁德润能2025年的ROE是多少？", chunks) == "metric_not_in_evidence"
-    assert check_sufficiency("宁德润能2025年的营业收入是多少？", chunks) is None
-
-
-def test_未来措辞守卫拒绝且带年份时交给年份守卫() -> None:
-    chunks = [{"text": "宁德润能2025年营业收入518.75亿元。"}]
-    assert check_sufficiency("下一年度营业收入会怎样？", chunks) == "future_not_in_evidence"
-    # 带明确年份时由年份守卫判（2025 在证据里 -> 不因未来词拒）
-    assert check_sufficiency("预测宁德润能2025年的营业收入", chunks) is None

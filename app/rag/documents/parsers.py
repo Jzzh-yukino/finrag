@@ -304,6 +304,16 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                 cell = Cell(tag.get_text(" ", strip=True), {
                     "kind": "html", "table": ordinal, "row": r, "column": col,
                 })
+                if col == 1:
+                    style = ";".join([tag.get("style", ""), tr.get("style", ""),
+                                      *(e.get("style", "") for e in tag.find_all(style=True))])
+                    indent = re.search(r"(?:padding-left|margin-left|text-indent)\s*:\s*([\d.]+)", style, re.IGNORECASE)
+                    cell.indent = float(indent[1]) if indent and re.fullmatch(r"\d+(?:\.\d+)?", indent[1]) else (
+                        len(tag.text) - len(tag.text.lstrip("\xa0"))
+                    )
+                    cell.bold = bool(tag.find(["b", "strong"]) or re.search(
+                        r"font-weight\s*:\s*(?:bold|[6-9]00)", style, re.IGNORECASE,
+                    ))
                 for rr in range(r, r + _span(tag.get("rowspan"))):
                     for cc in range(col, col + _span(tag.get("colspan"))):
                         grid[(rr, cc)] = cell

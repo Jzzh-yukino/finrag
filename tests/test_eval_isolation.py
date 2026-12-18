@@ -1,4 +1,4 @@
-"""FR-2 评测隔离 + FR-1 逐题明细：评测只动 finrag_eval，不碰开发库。
+"""FR-2 评测隔离 + FR-1 逐题明细：评测只动指定评测库，不碰开发库。
 
 最重要的一条是 `test_评测不碰开发库`：开发库放哨兵文档，跑一遍评测，
 哨兵必须还在——旧 runner 的 `TRUNCATE rag.documents CASCADE` 会删掉它。
@@ -6,21 +6,30 @@
 from __future__ import annotations
 
 import json
+import os
 from urllib.parse import urlsplit
 
 import asyncpg
+import pytest
 
 from app.core.config import get_settings
 from app.eval.db import ensure_eval_database
 from app.eval.runner import run_eval
+
+requires_db = pytest.mark.skipif(
+    os.getenv("FINRAG_SKIP_DB") == "1"
+    or get_settings().pg_dsn == get_settings().resolved_eval_dsn,
+    reason="需要两个不同的 PostgreSQL 数据库验证物理隔离",
+)
 
 
 async def _connect(dsn: str) -> asyncpg.Connection:
     return await asyncpg.connect(dsn)
 
 
-def test_评测库_DSN_由开发库派生():
+def test_评测库_DSN_由开发库派生(monkeypatch):
     settings = get_settings()
+    monkeypatch.setattr(settings, "eval_pg_dsn", "")
     dev = urlsplit(settings.pg_dsn)
     ev = urlsplit(settings.resolved_eval_dsn)
     assert ev.hostname == dev.hostname and ev.port == dev.port
@@ -28,6 +37,13 @@ def test_评测库_DSN_由开发库派生():
     assert ev.path != dev.path
 
 
+async def test_same_database_rejected_before_seeding():
+    dsn = get_settings().pg_dsn
+    with pytest.raises(ValueError, match="隔离"):
+        await ensure_eval_database(dsn, dsn)
+
+
+@requires_db
 async def test_ensure_eval_database_幂等():
     settings = get_settings()
     db1 = await ensure_eval_database(settings.pg_dsn, settings.resolved_eval_dsn)
@@ -40,6 +56,7 @@ async def test_ensure_eval_database_幂等():
         await conn.close()
 
 
+@requires_db
 async def test_评测不碰开发库():
     settings = get_settings()
     dev = await _connect(settings.pg_dsn)
@@ -72,6 +89,7 @@ async def test_评测不碰开发库():
         await dev.close()
 
 
+@requires_db
 async def test_per_fact_逐题明细落库可下钻(monkeypatch):
     # 哨兵库测试会关掉 store 连接；这里重新跑一遍小评测，拿到最新 run
     metrics = await run_eval(
@@ -79,9 +97,9 @@ async def test_per_fact_逐题明细落库可下钻(monkeypatch):
         n_exact=6, n_abbr=6, n_calc=4, n_refusal=4,
         strategies=("hybrid",), end2end_limit=2,
     )
-    assert metrics["eval_database"].endswith("_eval")
-
     settings = get_settings()
+    assert metrics["eval_database"] == urlsplit(settings.resolved_eval_dsn).path.lstrip("/")
+    assert metrics["eval_database"] != urlsplit(settings.pg_dsn).path.lstrip("/")
     conn = await _connect(settings.resolved_eval_dsn)
     try:
         row = await conn.fetchrow(
@@ -127,6 +145,7 @@ async def test_per_fact_逐题明细落库可下钻(monkeypatch):
     assert metrics_db["n_chunks"] > 0
 
 
+@requires_db
 async def test_评测库残留不污染下一次(monkeypatch):
     """同一评测库连续跑两次：第二次必须从头重建（块数不翻倍）。"""
     args = {

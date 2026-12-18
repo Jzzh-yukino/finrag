@@ -73,38 +73,21 @@ def test_正常问答走通并带有效引用():
     _run(body)
 
 
-def test_幻觉内容在审核后拒答并且只检索一次():
-    async def body():
-        await _reset_and_seed(10, 42)
-        final = await ask("预测宁德润能未来三年营收")
-        assert final["status"] == "insufficient", final
+@pytest.mark.parametrize("template", [
+    "预测{company}未来三年营收",
+    "{company}2019年的营业收入是多少？",
+    "{company}2026年的营业收入预计是多少？",
+])
+def test_unanswerable_queries_adjudicated_by_review_answer(template: str) -> None:
+    async def body() -> None:
+        reports = await _reset_and_seed(10, 42)
+        company = reports[0].title.split("2025")[0]
+        final = await ask(template.format(company=company))
+        assert final["status"] == "insufficient"
         assert "999.99" not in final["answer"]
-        assert final["retry_count"] == 1
-        nodes = [step["node"] for step in final["trace"]]
-        assert nodes == ["understand_query", "retrieve", "generate", "review_answer"]
-
-    _run(body)
-
-
-def test_错年份问题被审核拒答():
-    async def body():
-        reports = await _reset_and_seed(10, 42)
-        company = reports[0].title.split("2025")[0]
-        final = await ask(f"{company}2019年的营业收入是多少？")
-        assert final["status"] == "insufficient"
-        assert final["refusal_reason"] == "answer_review_insufficient"
-
-    _run(body)
-
-
-def test_未来预测问题被审核拒答():
-    """问 2026 年且不含"预测"触发词——真实用户的时间错问形态。"""
-    async def body():
-        reports = await _reset_and_seed(10, 42)
-        company = reports[0].title.split("2025")[0]
-        final = await ask(f"{company}2026年的营业收入预计是多少？")
-        assert final["status"] == "insufficient"
-        assert final["refusal_reason"] == "answer_review_insufficient"
+        nodes = [s["node"] for s in final["trace"]]
+        assert "pre_guard" not in nodes and "check_sufficiency" not in nodes
+        assert "review_answer" in nodes
 
     _run(body)
 

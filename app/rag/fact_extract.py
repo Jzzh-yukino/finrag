@@ -13,18 +13,27 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
-# 正文里的六类指标：metric -> (正则, 单位)
-_BODY_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
-    ("营业收入", re.compile(r"实现营业收入\s*(-?\d[\d,]*(?:\.\d+)?)\s*亿元"), "亿元"),
-    ("同比增长", re.compile(r"同比增长\s*(-?\d+(?:\.\d+)?)\s*%"), "%"),
-    ("归母净利润", re.compile(r"归母净利润\s*(-?\d[\d,]*(?:\.\d+)?)\s*亿元"), "亿元"),
-    ("毛利率", re.compile(r"毛利率\s*(\d+(?:\.\d+)?)\s*%"), "%"),
-    ("研发费用率", re.compile(r"研发费用率\s*(\d+(?:\.\d+)?)\s*%"), "%"),
-    ("经营性现金流", re.compile(r"经营性现金流净额\s*(-?\d[\d,]*(?:\.\d+)?)\s*亿元"), "亿元"),
-)
-_TABLE_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([-\d,.]+)\s*(亿元)\s*\|\s*([\d.]+)\s*%\s*\|\s*$")
+from app.rag.corpus import Report
+
+_NUMBER = r"[-−－]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_AMOUNT = r"亿元|万元|元"
+_BODY_PATTERNS = {
+    label: re.compile(rf"{name}\s*(?:为|达)?\s*({_NUMBER})\s*({units})")
+    for label, name, units in (
+        ("营业收入", r"(?:实现)?营业收入", _AMOUNT),
+        ("同比增长", "同比增长", "%|％"),
+        ("归母净利润", "归母净利润", _AMOUNT),
+        ("毛利率", "毛利率", "%|％"),
+        ("研发费用率", "研发费用率", "%|％"),
+        ("经营性现金流", "经营性现金流净额", _AMOUNT),
+    )
+}
+_CLAUSE = re.compile(r"[。；;，！？\n]|,(?!\d{3}(?:\D|$))")
+_NON_ACTUAL = re.compile(r"预计|预期|预测|展望|目标|上年|去年|同期|上期|前年|(?:19|20)\d{2}\s*[EeFf]")
+_NORMALIZE = str.maketrans("−－％", "--%")
+_FACT_VALUE = re.compile(rf"({_NUMBER})\s*({_AMOUNT}|%|％)")
 
 
 @dataclass(frozen=True)
@@ -40,9 +49,10 @@ class IngestDoc:
     company_short: str | None = None
     abbr: str | None = None
     code: str | None = None
+    company_full: str | None = None
 
 
-def doc_from_report(report) -> IngestDoc:
+def doc_from_report(report: Report) -> IngestDoc:
     """从 Report 只取文本/元信息构建 DTO；不读 report.facts。"""
     company = getattr(report, "company", None)
     return IngestDoc(
@@ -55,83 +65,113 @@ def doc_from_report(report) -> IngestDoc:
         company_short=getattr(company, "short", None),
         abbr=getattr(company, "abbr", None),
         code=getattr(company, "code", None),
+        company_full=getattr(company, "full", None),
     )
 
 
-def _num(raw: str) -> float:
-    return float(raw.replace(",", ""))
+def _priority(clause: str, year: int | None) -> int:
+    years = {int(y) for y in re.findall(
+        r"(?<!\d)((?:19|20)\d{2})(?=\s*(?:年|[EeFf]|公司|实现|合并|营业收入|归母净利|毛利率))",
+        clause,
+    )}
+    if _NON_ACTUAL.search(clause) or (year is not None and years - {year}):
+        return -1
+    return int(bool(years or re.search(r"本年|本期|报告期", clause)))
 
 
-def supports_body_fact(text: str, metric: str, answer: str) -> bool:
-    for label, pattern, unit in _BODY_PATTERNS:
-        if label != metric or not answer.endswith(unit):
+def _amount(raw: str) -> Decimal:
+    return Decimal(raw.translate(_NORMALIZE).replace(",", ""))
+
+
+def _body_matches(text: str, metric: str, year: int | None) -> list[tuple[int, re.Match[str]]]:
+    pattern = _BODY_PATTERNS.get(metric)
+    if not pattern:
+        return []
+    candidates = []
+    for clause in _CLAUSE.split(text):
+        if "|" in clause:
             continue
-        try:
-            expected = Decimal(answer.removesuffix(unit).replace(",", ""))
-        except InvalidOperation:
-            return False
-        return any(Decimal(match[1].replace(",", "")) == expected for match in pattern.finditer(text))
-    return False
+        priority = _priority(clause, year)
+        if priority >= 0:
+            candidates.extend((priority, match) for match in pattern.finditer(clause))
+    return candidates
 
 
-def _chunk_index_for(chunks: list, needle: str) -> int:
-    for chunk in chunks:
-        if needle in chunk.text:
-            return int(chunk.chunk_index)
-    return 0
+def _selected_match(text: str, metric: str, year: int | None) -> re.Match[str] | None:
+    candidates = _body_matches(text, metric, year)
+    best = max((priority for priority, _ in candidates), default=-1)
+    matches = [m for priority, m in candidates if priority == best]
+    values = {(_amount(m[1]), m[2].translate(_NORMALIZE)) for m in matches}
+    return matches[0] if len(values) == 1 else None
+
+
+def supports_body_fact(text: str, metric: str, answer: str, year: int | None = None) -> bool:
+    expected = _FACT_VALUE.fullmatch(answer)
+    match = _selected_match(text, metric, year)
+    return bool(expected and match and _amount(match[1]) == _amount(expected[1])
+                and match[2].translate(_NORMALIZE) == expected[2].translate(_NORMALIZE))
+
+
+def _fact(doc: IngestDoc, chunks: list, metric: str, segment: str | None,
+          raw: str, unit: str, needle: str) -> dict:
+    unit = unit.translate(_NORMALIZE)
+    number = _amount(raw)
+    key = f"segment-{segment}" if segment else metric
+    return {
+        "fact_id": f"{doc.source}-{key}", "year": doc.year, "metric": metric,
+        "segment": segment, "value": float(number), "unit": unit,
+        "answer": raw.translate(_NORMALIZE) + unit,
+        "chunk_index": next((int(c.chunk_index) for c in chunks if needle in c.text), 0),
+    }
 
 
 def _body_facts(doc: IngestDoc, chunks: list) -> list[dict]:
-    rows: list[dict] = []
-    for metric, pattern, unit in _BODY_PATTERNS:
-        match = pattern.search(doc.text)
+    rows = []
+    for metric in _BODY_PATTERNS:
+        match = _selected_match(doc.text, metric, doc.year)
         if not match:
             continue
-        raw = match.group(1)
-        answer = f"{raw}{unit}"
-        rows.append({
-            "fact_id": f"{doc.source}-{metric}",
-            "year": doc.year,
-            "metric": metric,
-            "segment": None,
-            "value": _num(raw),
-            "unit": unit,
-            "answer": answer,
-            "chunk_index": _chunk_index_for(chunks, match.group(0)),
-        })
+        rows.append(_fact(doc, chunks, metric, None, match[1], match[2], match[0]))
     return rows
 
 
 def _segment_facts(doc: IngestDoc, chunks: list) -> list[dict]:
-    """只解析「分业务收入」小节里的 Markdown 表格（表头含“业务板块/收入”）。"""
-    heading = re.search(r"#{2,4}\s*[^\n]*分业务收入[^\n]*\n", doc.text)
-    if not heading:
-        return []
-    tail = doc.text[heading.end():]
-    next_heading = re.search(r"\n#{2,4}\s", tail)
-    block = tail[: next_heading.start()] if next_heading else tail
-    rows: list[dict] = []
-    for line in block.splitlines():
-        m = _TABLE_ROW.match(line.strip())
-        if not m:
+    """按表头绑定业务名和当期收入，排除占比、增速及预测列。"""
+    active = False
+    layout = None
+    rows: dict[str, dict] = {}
+    conflicts = set()
+    for line in doc.text.splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            active = "分业务收入" in line and _priority(line, doc.year) >= 0
+            layout = None
+        if not active or not line.startswith("|"):
             continue
-        segment = m.group(1).strip()
-        if segment in ("业务板块", "业务", "---"):
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        labels = [i for i, c in enumerate(cells) if c in {"业务板块", "业务", "板块", "项目", "业务名称"}]
+        if labels:
+            columns = [(i, _priority(c, doc.year)) for i, c in enumerate(cells)
+                       if "收入" in c and not re.search("比|率|增速|增长", c)]
+            best = max((rank for _, rank in columns), default=-1)
+            indices = [i for i, rank in columns if rank == best and rank >= 0]
+            layout = None
+            if len(labels) == len(indices) == 1:
+                unit = re.search(_AMOUNT, cells[indices[0]])
+                layout = (labels[0], indices[0], unit[0] if unit else None, len(cells))
             continue
-        raw_value = m.group(2)
-        value = _num(raw_value)
-        answer = f"{raw_value}亿元"
-        rows.append({
-            "fact_id": f"{doc.source}-segment-{segment}",
-            "year": doc.year,
-            "metric": "分业务收入",
-            "segment": segment,
-            "value": value,
-            "unit": "亿元",
-            "answer": answer,
-            "chunk_index": _chunk_index_for(chunks, line.strip()),
-        })
-    return rows
+        if not layout or len(cells) != layout[3]:
+            continue
+        label, index, unit, _ = layout
+        segment = cells[label]
+        cell = re.fullmatch(rf"({_NUMBER})\s*({_AMOUNT})?", cells[index])
+        if not segment or not cell or not (cell[2] or unit) or (cell[2] and unit and cell[2] != unit):
+            continue
+        row = _fact(doc, chunks, "分业务收入", segment, cell[1], cell[2] or unit, line)
+        if segment in rows and rows[segment]["answer"] != row["answer"]:
+            conflicts.add(segment)
+        rows[segment] = row
+    return [row for segment, row in rows.items() if segment not in conflicts]
 
 
 def extract_facts(doc: IngestDoc, chunks: list) -> list[dict]:

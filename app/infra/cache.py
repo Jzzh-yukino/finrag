@@ -9,9 +9,10 @@ GetTokens→扣减→写回 不可分割。
 """
 from __future__ import annotations
 
-import json
+import asyncio
 import time
-from typing import Any
+from collections import OrderedDict
+from threading import Lock
 
 import redis.asyncio as aioredis
 
@@ -60,40 +61,34 @@ return 1
 """
 
 
+_local: OrderedDict[str, tuple[float, float]] = OrderedDict()
+_lock = Lock()
+
+
+def _take_local(key: str, capacity: int, refill_per_min: int) -> bool:
+    # A bounded process-local bucket per authenticated key. Monotonic time tolerates clock changes.
+    with _lock:
+        now = time.monotonic()
+        tokens, previous = _local.pop(key, (capacity, now))
+        tokens = min(capacity, tokens + (now - previous) * refill_per_min / 60)
+        allowed = tokens >= 1
+        _local[key] = tokens - int(allowed), now
+        if len(_local) > 10000:
+            _local.popitem(last=False)
+        return allowed
+
+
 async def token_bucket(key: str, capacity: int, refill_per_min: int) -> bool:
-    """令牌桶：True 放行 / False 拒绝。Redis 故障时 **fail-open**（放行）。
-
-    限流器挂掉就拒掉所有请求，比不限流更糟；可见性由日志与 /health 的
-    redis 字段保证。与 DataCrew 同一取舍。
-    """
+    """Use the atomic Redis bucket or enforce the same budget within this process."""
     try:
-        ok = await get_redis().eval(
-            _TOKEN_BUCKET_LUA, 1, "finrag:rl:" + key, time.time(), capacity, refill_per_min
-        )
-        return bool(ok)
-    except Exception as e:  # noqa: BLE001 - 降级路径必须吞掉所有 Redis 异常
-        log.warning("ratelimit.degraded_open", extra={"context": {"reason": str(e)[:100]}})
-        return True
-
-
-async def cache_get(key: str) -> Any | None:
-    try:
-        raw = await get_redis().get("finrag:cache:" + key)
-        return json.loads(raw) if raw else None
-    except Exception as e:  # noqa: BLE001
-        log.warning("cache.get_degraded", extra={"context": {"reason": str(e)[:100]}})
-        return None
-
-
-async def cache_set(key: str, value: Any, ttl_s: int = 600) -> None:
-    try:
-        await get_redis().set(
-            "finrag:cache:" + key,
-            json.dumps(value, ensure_ascii=False, default=str),
-            ex=ttl_s,
-        )
-    except Exception as e:  # noqa: BLE001
-        log.warning("cache.set_degraded", extra={"context": {"reason": str(e)[:100]}})
+        async with asyncio.timeout(0.5):
+            ok = await get_redis().eval(
+                _TOKEN_BUCKET_LUA, 1, "finrag:rl:" + key, time.time(), capacity, refill_per_min
+            )
+            return bool(ok)
+    except Exception:  # noqa: BLE001
+        log.warning("ratelimit.local_fallback")
+        return _take_local(key, capacity, refill_per_min)
 
 
 async def healthcheck() -> bool:

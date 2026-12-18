@@ -43,8 +43,7 @@ from app.rag.corpus import build_benchmark, build_corpus
 from app.rag.ingest import embed_query_async, ingest_report
 from app.rag.llm import get_usage, reset_usage_scope, start_usage_scope
 from app.rag.retrieve import detect_anchor, fuse, keyword_weights, rrf_fuse
-from app.rag.sufficiency import check_sufficiency
-from app.rag.verify import _parse_numbers, _same_number, verify_answer
+from app.rag.verify import _parse_numbers_ex, _same_number, verify_answer
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -88,12 +87,12 @@ def answer_matches(expected: str | None, got: str) -> bool:
     """答案判定：有数字按边界/单位比较；无数字（如公司名）按包含匹配。"""
     if not expected:
         return False
-    expected_numbers = _parse_numbers(expected)
+    expected_numbers = _parse_numbers_ex(expected)
     if expected_numbers:
-        got_numbers = _parse_numbers(got)
+        got_numbers = _parse_numbers_ex(got)
         return all(
-            any(_same_number(value, kind, gv, gk) for _gr, gv, gk in got_numbers)
-            for _raw, value, kind in expected_numbers
+            any(_same_number(expected_q, actual_q) for actual_q in got_numbers)
+            for expected_q in expected_numbers
         )
     return expected.strip() in got
 
@@ -206,28 +205,6 @@ def _rate(num: int, den: int) -> float:
     return round(num / den, 4) if den else 0.0
 
 
-async def _oracle_chunks(source: str | None, cache: dict[str, list[dict]]) -> list[dict]:
-    """期望源的全文块（守卫误拒率的判据）。
-
-    守卫误拒率要回答的是"证据充分时会不会被误拒"，不是"检索没捞到时会不会
-    拒答"——后者是检索指标。用 gold source 的全部块做 oracle，才能把守卫
-    本身的严格度与检索质量解耦。
-    """
-    if not source:
-        return []
-    if source in cache:
-        return cache[source]
-    pool = store.get_pool()
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT source, section_path, chunk_index, kind, text"
-            " FROM rag.chunks WHERE source = $1 ORDER BY chunk_index",
-            source,
-        )
-    cache[source] = [dict(r) for r in rows]
-    return cache[source]
-
-
 async def run_eval(
     n_companies: int = 200,
     years: tuple[int, ...] = (2021, 2022, 2023, 2024, 2025),
@@ -301,7 +278,6 @@ async def run_eval(
     }
     faith = {"supported": 0, "total": 0}
     revised = review_unavailable = 0
-    oracle_cache: dict[str, list[dict]] = {}
     latencies: list[float] = []
     strategy_times: dict[str, list[float]] = {st: [] for st in strategies}
     rerank_fallbacks = 0
@@ -355,7 +331,8 @@ async def run_eval(
                     "rank": rank, "source_hit": hit, "evidence_hit": ev,
                     "top_sources": [r["source"] for r in rows[:5]],
                 }
-            reason = check_sufficiency(q.question, await _oracle_chunks(q.source, oracle_cache))
+            # 生成前启发式守卫已移除，统一由 review_answer 裁判；保留键以兼容评测报表格式。
+            reason: str | None = None
             guard[q.category]["n"] += 1
             guard[q.category]["refused"] += int(bool(reason))
             record["guard_refusal_reason"] = reason

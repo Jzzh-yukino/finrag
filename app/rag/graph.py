@@ -8,22 +8,26 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 from typing_extensions import TypedDict
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.rag import store
 from app.rag.aggregate import (
     AggregateSpec,
     answer_aggregate,
     detect_aggregate,
-    industry_words,
 )
-from app.rag.answer_review import finalize_answer
+from app.rag.answer_review import DraftReview, MissingSlot, finalize_answer
+from app.rag.as_of import split_cutoff
 from app.rag.llm import get_llm
-from app.rag.retrieve import fusion_strategy, hybrid_search
+from app.rag.retrieve import fusion_strategy, hybrid_search, mentioned, query_years
+from app.rag.verdicts import structured_verdicts
 
 log = get_logger("graph")
 
@@ -31,15 +35,24 @@ log = get_logger("graph")
 class RAGState(TypedDict, total=False):
     question: str
     document_id: str | None
+    as_of_date: str | None
     disclosure_documents: list[dict]
+    narrative: bool
     evidence_gap: str
     session_id: str
     industry: str | None
+    industries: list[str]
+    coverage_disclosure: dict | None
     aggregate: dict | None     # 行业极值查询的解析结果（FR-10）；None 走普通 RAG
     retrieved: list[dict]
     draft: str
     answer: str
     verdicts: list[dict]
+    failure_class: str | None
+    pending_review: DraftReview | None
+    partial_result: dict | None
+    re_retrieve_count: int
+    new_evidence_count: int
     status: str                 # running | insufficient | done | failed
     refusal_reason: str
     retry_count: int
@@ -75,26 +88,36 @@ def _step(node: str, started: float, **detail: Any) -> dict:
 async def understand_query(state: RAGState) -> dict:
     """查询理解：识别行业过滤条件 + 抽取关键实体词 + 聚合意图。"""
     started = time.perf_counter()
-    q = state["question"]
-    industry = next((w for w in industry_words() if w in q), None)
+    q, cutoff = split_cutoff(state["question"], state.get("as_of_date"))
+    vocabulary = await store.industry_names()
+    industries = mentioned(q, vocabulary)
+    industry = industries[0] if len(industries) == 1 else None
     entities = [t for t in re.findall(r"[一-龥A-Za-z0-9]{2,}", q)][:6]
-    spec = detect_aggregate(q)
+    spec = detect_aggregate(q, vocabulary)
     from app.rag.documents.catalog import select_documents
 
-    documents = await select_documents(q, state.get("document_id"))
+    cutoff_options = {"as_of_date": date.fromisoformat(cutoff)} if cutoff else {}
+    documents = await select_documents(q, state.get("document_id"), **cutoff_options)
+    issuers = tuple(dict.fromkeys(d["company"] for d in documents if d["company"]))
+    if len(issuers) > 1 and re.search(r"对比|比较|分别|更高|更低", q):
+        spec = detect_aggregate(q, vocabulary, companies=issuers)
+    narrative = bool(documents and not spec and re.search(
+        r"风险提示|主要风险|经营策略|业务模式|竞争优势", q,
+    ))
     route = route_after_understand({
         "document_id": state.get("document_id"),
         "aggregate": spec.__dict__ if spec else None,
-        "disclosure_documents": documents,
+        "disclosure_documents": documents, "narrative": narrative,
     })
     log.info(
         "graph.understand",
         extra={"context": {"industry": industry, "aggregate": bool(spec)}},
     )
     return {
-        "industry": industry,
+        "question": q, "as_of_date": cutoff,
+        "industry": industry, "industries": industries,
         "aggregate": spec.__dict__ if spec else None,
-        "disclosure_documents": documents,
+        "disclosure_documents": documents, "narrative": narrative,
         "trace": [_step("understand_query", started, industry=industry,
                         entities=entities, aggregate=bool(spec), route=route)],
     }
@@ -108,30 +131,36 @@ async def aggregate_node(state: RAGState) -> dict:
     """
     started = time.perf_counter()
     raw = state.get("aggregate") or {}
-    spec = AggregateSpec(
-        industry=raw["industry"], year=raw["year"], metric=raw["metric"]
-    )
-    result = await answer_aggregate(spec)
-    if result is None:
-        return {
-            "verdicts": [],
-            "status": "insufficient",
-            "refusal_reason": "aggregate_empty",
-            "trace": [_step("aggregate", started, found=False)],
-        }
+    spec = AggregateSpec(**raw)
+    cutoff = state.get("as_of_date")
+    options = {"as_of_date": date.fromisoformat(cutoff)} if cutoff else {}
+    result = await answer_aggregate(spec, **options)
+    accepted = bool(result and not result.get("refusal_reason"))
+    outcome = {
+        **(result or {}), "status": "done" if accepted else "insufficient",
+        "refusal_reason": (result or {}).get("refusal_reason", "" if accepted else "aggregate_empty"),
+        "answer": (result or {}).get("answer", ""),
+    }
+    detail = {"company": result["company"], "value": result["value"]} if accepted and result else {}
+    evidence = structured_verdicts(outcome, state["question"])
+    for key in ("company", "value", "winner_claims"):
+        outcome.pop(key, None)
     return {
-        "status": "done",
-        "answer": result["answer"],
-        "retrieved": result["retrieved"],
-        "trace": [_step("aggregate", started, found=True,
-                        company=result["company"], value=result["value"])],
+        **outcome, **evidence,
+        "trace": [_step("aggregate", started, found=accepted, **detail)],
     }
 
 
 async def retrieve(state: RAGState) -> dict:
     """混合检索：向量 + 关键词并集，融合重排，挂引用编号。"""
     started = time.perf_counter()
-    rows = await hybrid_search(state["question"], industry=state.get("industry"))
+    cutoff = state.get("as_of_date")
+    options = {"as_of_date": date.fromisoformat(cutoff)} if cutoff else {}
+    detail: dict = {}
+    rows = await hybrid_search(
+        state["question"], industry=state.get("industry"), industries=state.get("industries"),
+        document_id=state.get("document_id"), detail=detail, **options,
+    )
     first = rows[0] if rows else {}
     items = [{
         "citation_id": row["citation_id"],
@@ -141,8 +170,8 @@ async def retrieve(state: RAGState) -> dict:
         "via": list(row.get("via", [])),
         "anchor_hit": bool(row.get("anchor_hit")),
     } for row in rows]
-    return {
-        "retrieved": rows,
+    out: dict = {
+        "retrieved": rows, "re_retrieve_count": 0, "new_evidence_count": 0,
         "trace": [_step(
             "retrieve", started, n=len(rows),
             strategy=first.get("retrieval_strategy", fusion_strategy()),
@@ -150,22 +179,92 @@ async def retrieve(state: RAGState) -> dict:
             vector_hits=sum("vector" in item["via"] for item in items),
             keyword_hits=sum("keyword" in item["via"] for item in items),
             both_hits=sum({"vector", "keyword"}.issubset(item["via"]) for item in items),
-            items=items,
+            items=items, **detail,
         )],
     }
+    if not rows:
+        out.update(
+            status="insufficient",
+            refusal_reason="retrieval_empty",
+            failure_class="evidence_gap",
+            answer="",
+            verdicts=[],
+        )
+    return out
 
 
-def route_after_retrieve(state: RAGState) -> Literal["generate", "review_answer"]:
-    return "generate" if state.get("retrieved") else "review_answer"
+def _filters(state: RAGState) -> dict:
+    for step in state.get("trace", []):
+        if step["node"] == "retrieve":
+            return step["detail"].get("filters_applied") or {}
+    return {}
+
+
+def _chunk_key(chunk: dict) -> tuple:
+    identity = chunk.get("chunk_index")
+    if identity is None:
+        identity = chunk.get("fact_id") or chunk.get("chunk_id") or chunk["text"].strip()
+    return chunk.get("document_id") or chunk["source"], identity
+
+
+async def re_retrieve(state: RAGState) -> dict:
+    """One additional constrained search. A citation renumbering is not new evidence."""
+    started = time.perf_counter()
+    pending = state["pending_review"]
+    assert pending is not None and not state.get("re_retrieve_count")
+    slot = pending.missing_slot or MissingSlot()
+    filters = _filters(state)
+    companies = filters.get("companies") or []
+    years = filters.get("years") or query_years(state["question"])
+    requested = slot.company
+    if companies and requested and requested.casefold() not in {c.casefold() for c in companies}:
+        requested = None
+    company = requested or " ".join(companies)
+    period = f"{slot.year}年" if slot.year else " ".join(f"{year}年" for year in years)
+    cues = [company, period, slot.scope, slot.metric, "原因 归因 驱动因素" if slot.need_cause else ""]
+    if not slot.metric or not company:
+        cues.append(state["question"])
+    target = " ".join(cue for cue in cues if cue)
+    cutoff = state.get("as_of_date")
+    detail = {
+        "filters_applied": {"companies": [requested] if requested else companies,
+                            "years": [slot.year] if slot.year else years,
+                            "industries": state.get("industries", []), "as_of_date": cutoff},
+        "fallback_level": "none", "per_entity_counts": {},
+    }
+    rows = await hybrid_search(
+        target, document_id=state.get("document_id"), industries=state.get("industries"),
+        as_of_date=date.fromisoformat(cutoff) if cutoff else None, detail=detail,
+    )
+    chunks = state["retrieved"]
+    seen = {_chunk_key(c) for c in chunks}
+    additions = []
+    next_id = max(int(c["citation_id"][1:]) for c in chunks) + 1
+    for row in rows:
+        key = _chunk_key(row)
+        if key not in seen and row["text"].strip():
+            seen.add(key)
+            additions.append({**row, "citation_id": f"c{next_id + len(additions)}"})
+    result = {
+        "trace": [_step("re_retrieve", started, new_evidence_count=len(additions), **detail)],
+        "re_retrieve_count": 1, "new_evidence_count": len(additions), "partial_result": None,
+    }
+    if additions:
+        # Put new evidence first so the generation context budget cannot discard all of it.
+        return {**result, "retrieved": [*additions, *chunks]}
+    return {
+        **(state.get("partial_result") or {}), **result, "pending_review": None,
+        "evidence_gap": "补检未发现新的可核验证据，所问结论仍无法核实。",
+    }
 
 
 def route_after_understand(state: RAGState) -> Literal["aggregate", "retrieve", "disclosure"]:
     """行业极值走聚合节点；其余走普通检索。"""
     if state.get("document_id"):
-        return "disclosure"
+        return "retrieve" if state.get("narrative") else "disclosure"
     if state.get("aggregate"):
         return "aggregate"
-    return "disclosure" if state.get("disclosure_documents") else "retrieve"
+    return "disclosure" if state.get("disclosure_documents") and not state.get("narrative") else "retrieve"
 
 
 async def disclosure(state: RAGState) -> dict:
@@ -173,8 +272,10 @@ async def disclosure(state: RAGState) -> dict:
     from app.rag.documents.query import answer_disclosure
 
     started = time.perf_counter()
-    result = await answer_disclosure(state["question"], state.get("disclosure_documents", []))
-    return {**result, "trace": [*result.get("trace", []), _step(
+    options = {"as_of_date": state["as_of_date"]} if state.get("as_of_date") else {}
+    result = await answer_disclosure(state["question"], state.get("disclosure_documents", []), **options)
+    return {**result, **structured_verdicts(result, state["question"]),
+            "trace": [*result.get("trace", []), _step(
         "disclosure", started, accepted=result["status"] == "done",
         gap=result["evidence_gap"],
     )]}
@@ -197,9 +298,16 @@ async def generate(state: RAGState) -> dict:
 async def review_answer(state: RAGState) -> dict:
     chunks = state.get("retrieved") or []
     question = state["question"]
-    return await finalize_answer(
+    result = await finalize_answer(
         question, state.get("draft", ""), chunks, _build_prompt(question, chunks),
+        previous=state.get("pending_review"), allow_retrieve=not state.get("re_retrieve_count"),
+        new_evidence_count=state.get("new_evidence_count", 0),
     )
+    if pending := result.pop("pending_review", None):
+        trace = result.pop("trace")
+        trace[0]["detail"].update(status="running", re_retrieved=True)
+        return {"pending_review": pending, "partial_result": result, "trace": trace}
+    return {**result, "pending_review": None}
 
 
 def _build_prompt(question: str, chunks: list[dict]) -> str:
@@ -245,13 +353,14 @@ def _build_prompt_with_stats(
     }
 
 
-def build_rag_graph():
+def build_rag_graph() -> CompiledStateGraph:
     """组装问答状态机。"""
     builder = StateGraph(RAGState)
     builder.add_node("understand_query", understand_query)
     builder.add_node("aggregate", aggregate_node)
     builder.add_node("disclosure", disclosure)
     builder.add_node("retrieve", retrieve)
+    builder.add_node("re_retrieve", re_retrieve)
     builder.add_node("generate", generate)
     builder.add_node("review_answer", review_answer)
 
@@ -261,9 +370,19 @@ def build_rag_graph():
     )
     builder.add_edge("disclosure", END)
     builder.add_edge("aggregate", END)
-    builder.add_conditional_edges("retrieve", route_after_retrieve, ["generate", "review_answer"])
+    builder.add_conditional_edges(
+        "retrieve", lambda s: END if s.get("status") == "insufficient" else "generate",
+        [END, "generate"],
+    )
     builder.add_edge("generate", "review_answer")
-    builder.add_edge("review_answer", END)
+    builder.add_conditional_edges(
+        "review_answer", lambda s: "re_retrieve" if s.get("pending_review") else END,
+        ["re_retrieve", END],
+    )
+    builder.add_conditional_edges(
+        "re_retrieve", lambda s: "generate" if s.get("new_evidence_count") else END,
+        ["generate", END],
+    )
     return builder.compile()
 
 
@@ -282,13 +401,15 @@ def get_rag_graph():
     return _graph
 
 
-async def ask(question: str, session_id: str = "default", document_id: str | None = None) -> dict:
+async def ask(question: str, session_id: str = "default", document_id: str | None = None,
+              as_of_date: str | None = None) -> dict:
     """问一次：驱动状态机跑到底，返回最终状态（含拒答）。"""
     graph = get_rag_graph()
     final = await graph.ainvoke(
         {
             "question": question,
             "document_id": document_id,
+            "as_of_date": as_of_date,
             "session_id": session_id,
             "status": "running",
             "retry_count": 0,

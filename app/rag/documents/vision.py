@@ -128,6 +128,14 @@ def layout(
     rows = []
     notes = None
     for line in line_groups(cells):
+        if not anchors:
+            # PDF text extraction may split the currency from the scale into 2–3 words.
+            for start in range(len(line)):
+                for width in (3, 2):
+                    group = line[start:start + width]
+                    if len(group) == width and currency_legend(" ".join(c.text for c in group)):
+                        line = [*line[:start], _join(group), *line[start + width:]]
+                        break
         if not anchors and (legends := [c for c in line if currency_legend(c.text)]):
             rest = [c for c in line if c not in legends]
             if rest:
@@ -135,7 +143,10 @@ def layout(
             rows.extend([c] for c in legends)
             continue
         years = [i for i, c in enumerate(line) if YEAR.fullmatch(c.text.strip("年度 "))]
-        if years and years[0] > 0 and years == list(range(years[0], len(line))):
+        if years and years[0] > 0 and years == list(range(years[0], years[-1] + 1)) and all(
+            re.fullmatch(r"(?:同比|环比|增减|变动|占比|增长|比例|变化|率|%|％|[（）()\s])+", c.text)
+            for c in line[years[-1] + 1:]
+        ):
             leading = line[:years[0]]
             notes = next((c for c in leading if _NOTE_COLUMN.fullmatch(c.text.strip())), None)
             labels = [c for c in leading if c is not notes]

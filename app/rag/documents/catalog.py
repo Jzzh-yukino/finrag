@@ -14,9 +14,13 @@ from asyncpg import Connection, Record
 from app.core.logging import get_logger
 from app.rag import store
 from app.rag.documents.parsers import EXTENSIONS, NATIVE_EXTENSIONS, parse
-from app.rag.documents.tables import Cell, extract_values, number_of
+from app.rag.documents.protocol import DocumentParser, LocalDocumentParser
+from app.rag.documents.tables import extract_values, number_of
+from app.rag.documents.unified import sync_disclosure
+from app.rag.units import MONEY_CODES
 
-PARSER_VERSION = 6
+PARSER_VERSION = 7
+parser: DocumentParser = LocalDocumentParser()
 _VALUE_PARSER_VERSION = 1
 _HTML_PERIOD_PARSER_VERSION = 5
 log = get_logger("disclosure.catalog")
@@ -141,10 +145,11 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
         preserved.pop("external_vision", None)
         metadata = {**preserved, **metadata}
     _validate_metadata(metadata)
-    passages: list[Cell] = []
-    tables = await asyncio.to_thread(parse, path, data,
-                                     external=metadata.get("external_vision") is True,
-                                     passages=passages)
+    parsed = await asyncio.to_thread(parser.parse, data, filename, dict(metadata))
+    tables, passages = parsed.tables, parsed.passages
+    if parsed.metadata_hints:
+        metadata = {**parsed.metadata_hints, **metadata}
+        _validate_metadata(metadata)
     company = metadata.get("company", "")
     if not company:
         # 仅识别文件名中连续且带“公司”后缀的主体。其他主体可通过清单明确提供。
@@ -153,6 +158,8 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
             r"|([^\W\d_]{2,40}?)(?=20\d{2}|19\d{2}|年度报告|年报|财务报表)", path.stem,
         )
         company = next((value for value in match.groups() if value), "") if match else ""
+    if not metadata.get("document_type") and re.search(r"更正|修订|correction", filename, re.IGNORECASE):
+        metadata["document_type"] = "correction"
     values = extract_values(tables, metadata)
     unresolved = []
     async with pool.acquire() as conn, conn.transaction():
@@ -174,18 +181,20 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
                 doc_id, json.dumps(metadata, ensure_ascii=False), company, PARSER_VERSION, revision,
             )
             await conn.execute("DELETE FROM rag.disclosure_passages WHERE document_id=$1", doc_id)
-        await conn.executemany(
-            "INSERT INTO rag.disclosure_values (document_id, ordinal, year, metric, payload) "
-            "VALUES ($1,$2,$3,$4,$5)",
-            [(doc_id, i, v["year"], v["metric"], json.dumps(v, ensure_ascii=False))
-             for i, v in enumerate(values, start=1)],
+        await conn.copy_records_to_table(
+            "disclosure_values", schema_name="rag",
+            columns=("document_id", "ordinal", "year", "metric", "payload"),
+            records=[(doc_id, i, v["year"], v["metric"], json.dumps(v, ensure_ascii=False))
+                     for i, v in enumerate(values, start=1)],
         )
-        await conn.executemany(
-            "INSERT INTO rag.disclosure_passages (document_id, ordinal, text, location) "
-            "VALUES ($1,$2,$3,$4)",
-            [(doc_id, i, p.text, json.dumps(p.location)) for i, p in enumerate(passages, 1)
-             if p.text.strip() and not p.uncertain],
+        await conn.copy_records_to_table(
+            "disclosure_passages", schema_name="rag",
+            columns=("document_id", "ordinal", "text", "location"),
+            records=[(doc_id, i, p.text, json.dumps(p.location)) for i, p in enumerate(passages, 1)
+                     if p.text.strip() and not p.uncertain],
         )
+        await sync_disclosure(conn, doc_id)
+    store.invalidate_company_cache()
     return {
         "id": doc_id, "status": "imported" if inserted else "reparsed",
         "tables": len(tables), "values": len(values), "parser_version": PARSER_VERSION,
@@ -290,7 +299,9 @@ async def apply_corrections(items: list[dict]) -> list[dict]:
                 "UPDATE rag.disclosure_values SET payload=$3 WHERE document_id=$1 AND ordinal=$2",
                 doc_id, ordinal, json.dumps(after, ensure_ascii=False),
             )
+            await sync_disclosure(conn, doc_id)
             results.append({**result, "status": "corrected"})
+        store.invalidate_company_cache()
     return results
 
 
@@ -328,7 +339,7 @@ async def _correction_target(
     return matches[0] if len(matches) == 1 else None
 
 
-async def _record(conn, doc_id: str, change: dict) -> None:
+async def _record(conn: Connection, doc_id: str, change: dict) -> None:
     await conn.execute(
         "INSERT INTO rag.disclosure_history (document_id, change) VALUES ($1,$2)",
         doc_id, json.dumps(change, ensure_ascii=False),
@@ -344,9 +355,18 @@ async def revision_history(doc_id: str) -> list[dict]:
 
 
 def _validate_metadata(metadata: dict) -> None:
-    for key in ("company", "publisher", "report_date", "scope", "fiscal_year_end"):
+    for key in ("company", "publisher", "report_date", "scope", "fiscal_year_end", "industry",
+                "company_id", "document_type", "supersedes_document_id", "filing_date", "currency"):
         if key in metadata and not isinstance(metadata[key], str):
             raise TypeError(f"{key} 必须是文本")
+    if "report_year" in metadata and (
+        type(metadata["report_year"]) is not int or not 1900 <= metadata["report_year"] <= 2099
+    ):
+        raise ValueError("report_year 必须是四位年份")
+    if metadata.get("currency") and metadata["currency"] not in MONEY_CODES:
+        raise ValueError("不支持的披露币种")
+    if metadata.get("filing_date"):
+        date.fromisoformat(metadata["filing_date"])
     if metadata.get("report_date"):
         date.fromisoformat(metadata["report_date"])
     if metadata.get("fiscal_year_end"):
@@ -361,10 +381,10 @@ def _validate_metadata(metadata: dict) -> None:
         or not isinstance(info, dict)
         or set(info) - {"scope", "currency"}
         or info.get("scope", "") not in ("", "合并", "母公司")
-        or info.get("currency", "") not in ("", "USD")
+        or info.get("currency", "") not in ("", *MONEY_CODES)
         for index, info in html_tables.items()
     ):
-        raise ValueError("html_tables 按表序号配置，scope 为合并或母公司，currency 支持 USD")
+        raise ValueError("html_tables 按表序号配置，scope 为合并或母公司，currency 支持 CNY/USD/HKD/EUR/JPY/GBP")
     sheets = metadata.get("excel_sheets", {})
     if not isinstance(sheets, dict) or any(
         not name or not isinstance(info, dict) or set(info) != {"scope"}
@@ -382,35 +402,41 @@ def _validate_metadata(metadata: dict) -> None:
         raise TypeError("additive_groups 必须是互斥指标组的数组")
 
 
-async def select_documents(question: str, document_id: str | None) -> list[dict]:
+async def select_documents(
+    question: str, document_id: str | None, *, as_of_date: date | None = None,
+) -> list[dict]:
     pool = store.get_pool()
     if document_id:
         rows = await pool.fetch(
             """
             SELECT id, filename, company, metadata FROM rag.disclosure_documents AS selected
-            WHERE id=$1 AND NOT EXISTS (
+            WHERE id=$1 AND ($3::date IS NULL OR
+                COALESCE(NULLIF(metadata->>'filing_date',''),NULLIF(metadata->>'report_date',''))::date <= $3)
+            AND NOT EXISTS (
                 SELECT 1 FROM rag.disclosure_documents AS other
-                WHERE other.company <> '' AND other.company <> selected.company
-                AND NOT (selected.company <> '' AND strpos(selected.company, other.company) > 0)
-                AND strpos($2, other.company) > 0
+                WHERE other.company <> '' AND lower(other.company) <> lower(selected.company)
+                AND NOT (selected.company <> '' AND strpos(lower(selected.company), lower(other.company)) > 0)
+                AND strpos(lower($2), lower(other.company)) > 0
             )
-            """, document_id, question,
+            """, document_id, question, as_of_date,
         )
     else:
         rows = await pool.fetch(
             """
             SELECT id, filename, company, metadata FROM rag.disclosure_documents
-            WHERE (company <> '' AND strpos($1, company) > 0)
-               OR strpos($1, filename) > 0
+            WHERE ($2::date IS NULL OR
+                COALESCE(NULLIF(metadata->>'filing_date',''),NULLIF(metadata->>'report_date',''))::date <= $2)
+            AND ((company <> '' AND strpos(lower($1), lower(company)) > 0)
+               OR strpos(lower($1), lower(filename)) > 0
                OR EXISTS (
                   SELECT 1 FROM jsonb_array_elements_text(
                       COALESCE(metadata->'aliases','[]'::jsonb)
-                  ) AS name WHERE name <> '' AND strpos($1, name) > 0
-               )
+                  ) AS name WHERE name <> '' AND strpos(lower($1), lower(name)) > 0
+               ))
             ORDER BY filename, id
-            """, question,
+            """, question, as_of_date,
         )
-        explicit = [r for r in rows if r["filename"] in question]
+        explicit = [r for r in rows if r["filename"].casefold() in question.casefold()]
         rows = explicit or rows
     return [{**r, "metadata": json.loads(r["metadata"])} for r in rows]
 

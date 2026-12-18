@@ -320,6 +320,12 @@ def test_sse_and_sync_publish_verified_difference_with_matching_final_status(mon
     monkeypatch.setattr(catalog, "select_documents", select_documents)
     monkeypatch.setattr(graph, "hybrid_search", search)
     monkeypatch.setattr(get_llm(), "generate", model)
+    from unittest.mock import AsyncMock, Mock
+
+    from app.api import main as api
+
+    monkeypatch.setattr(api, "token_bucket", AsyncMock(return_value=True))
+    monkeypatch.setattr(api, "schedule_query_trace", Mock())
     # Replace external store calls and omit the application's startup hooks.
     request = {"question": "该公司的单月营业收入是多少？" if refusal else "两期营业收入差额是多少？"}
     client = TestClient(app, headers={"X-API-Key": "dev-key-001"})

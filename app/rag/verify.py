@@ -24,37 +24,45 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from itertools import combinations, product
-from math import isclose
+from decimal import ROUND_HALF_UP, Decimal, DecimalException
+from itertools import combinations
 
 from app.rag.metric_lexicon import METRIC_GROUPS
+from app.rag.units import CURRENCIES, FACT_UNITS, SCALES
 
-# 数字 + 可选单位。支持显式正负号、千分位（中英文逗号）、科学计数法。
-# 前后都排除数字/小数点：5 不能命中 56.4，20 不能命中 2025。
-_NUM = re.compile(
-    r"(?<![\d.])"
-    r"(?P<sign>[+\-\u2212\uFF0D负正]?)"
-    r"(?P<num>(?:\d{1,3}(?:[,\uFF0C]\d{3})+|\d+)"
-    r"(?:\.\d+)?(?:[eE][+-]?\d+)?)"
-    r"(?:\s*(?P<unit>百万美元|美元/股|美元|亿元|亿|万元|万|元|%))?"
-    r"(?![\d.])"
+_CURRENCY_PREFIX = {
+    "US$": "USD", "USD": "USD", "$": "USD", "HK$": "HKD", "HKD": "HKD",
+    "EUR": "EUR", "€": "EUR", "¥": "CNY", "￥": "CNY", "RMB": "CNY", "CNY": "CNY",
+    "JPY": "JPY", "GBP": "GBP",
+}
+_ENGLISH_SCALE = {"billion": 10**9, "million": 10**6, "thousand": 10**3}
+_PREFIX = "|".join(map(re.escape, _CURRENCY_PREFIX))
+_SPACED_UNIT = r"(?:百万|亿|万|千)[ \t]+(?:" + "|".join(CURRENCIES) + ")"
+_UNIT = (
+    _SPACED_UNIT + "|" + "|".join(map(re.escape, sorted([*FACT_UNITS, *(u + "/股" for u in CURRENCIES)],
+                                  key=len, reverse=True)))
+    + r"|(?:亿|万)(?!(?:美元|港元|欧元|日元|英镑|美金|港币))"
+    + r"|(?:billion|million|thousand)(?:\s*(?:USD|HKD|EUR|CNY|JPY|GBP))?"
+    + r"|USD|HKD|EUR|CNY|JPY|GBP"
 )
+_DIGITS = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_NUM = re.compile(
+    rf"(?<![\d.])(?P<sign>[+\-−负正]?)(?:(?P<prefix>{_PREFIX})[ \t]*(?P<inner>[+\-−]?))?"
+    rf"(?P<num>{_DIGITS}(?:[eE][+-]?\d+)?)"
+    r"(?:\s*[×xX*]\s*10\s*(?:\^|\*\*)?\s*(?P<exp>[+-]?\d+))?"
+    rf"(?:[ \t]*(?P<unit>{_UNIT}))?(?!\d|\.\d)", re.IGNORECASE,
+)
+_ACCOUNTING = re.compile(
+    rf"(?<!\w)\([ \t]*((?:(?:{_PREFIX})[ \t]*)?{_DIGITS})[ \t]*\)", re.IGNORECASE,
+)
+_DECLARED_UNIT = re.compile(rf"单位\s*[:：]\s*({_UNIT})", re.IGNORECASE)
+_NEGATIVE = re.compile(r"亏损|净亏|净流出|下降|下滑|减少|跌|缩减|赤字")
+_POSITIVE = re.compile(r"盈利|增长(?!率)|上升|增加|净流入")
 
 # 全角数字/符号 → 半角，1 字符对 1 字符，保证 raw/span 不变。
 _FULLWIDTH_TRANS = str.maketrans(
     "０１２３４５６７８９．，％＋－ｅＥ　",
     "0123456789.,%+-eE ",
-)
-
-# 1.25×10^9 / 1.25x10^9 / 1.25*10**9；必须在 _NUM 之前匹配，避免拆成 1.25、10、9。
-_SCI_NUM = re.compile(
-    r"(?<![\d.])"
-    r"(?P<sign>[+\-\u2212\uFF0D负正]?)"
-    r"(?P<mantissa>\d{1,3}(?:[,\uFF0C]\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"\s*[×xX*]\s*10\s*(?:\^|\*\*)?\s*"
-    r"(?P<exp>[+-]?\d+)"
-    r"(?:\s*(?P<unit>亿元|亿|万元|万|元|%))?"
-    r"(?![\d.])"
 )
 
 # 中文数字（含财务大写）。只有带量级/单位/“百分之”的才当数字，
@@ -75,22 +83,21 @@ _CN_NUM = re.compile(
     r"(?P<num>[零〇一二三四五六七八九十百千万亿两"
     r"壹贰叁肆伍陆柒捌玖拾佰仟萬億]+"
     r"(?:点[零〇一二三四五六七八九]+)?)"
-    r"(?:\s*(?P<unit>亿元|亿|万元|万|元|%))?"
+    rf"(?:\s*(?P<unit>{_UNIT}))?"
 )
 
 # 无引用论断的哨兵：刻意不用中文状态词——改写查询按词形过滤 missing
 # 列表，中文状态词会被当证据词拼回问题，污染下一轮检索
 NO_CITATION = "<no-citation>"
 
-# 金额单位换算到"元"；% 单独成类（不能和金额混）
-_UNIT_FACTOR = {
-    "亿": 1e8,
-    "亿元": 1e8,
-    "万": 1e4,
-    "万元": 1e4,
-    "元": 1.0,
-}
-_USD_FACTOR = {"百万美元": 1.0, "美元": 1e-6}
+@dataclass(frozen=True)
+class Quantity:
+    raw: str
+    value: Decimal
+    currency: str
+    dimension: str
+    signed: bool
+    polarity: int
 
 
 @dataclass
@@ -116,8 +123,8 @@ _CITATION_RE = re.compile(r"\[(c\d+)\]")
 _TRAILING_CITATIONS_RE = re.compile(r"(?:\[c\d+\][ \t]*)+(?:[。!?！？][ \t]*)?$")
 
 
-def _parse_chinese_number(text: str) -> float:
-    """把中文数字（含财务大写）转成 float；支持“点”小数与口语省略。
+def _parse_chinese_number(text: str) -> Decimal:
+    """把中文数字（含财务大写）转成 Decimal；支持“点”小数与口语省略。
 
     口语规则：最后一个量级单位后只跟一个数字、且该单位后没有“零”时，
     尾数落在下一级（一万二=12000，一百二=120）；有“零”则严格解析
@@ -147,14 +154,11 @@ def _parse_chinese_number(text: str) -> float:
             last_unit = unit
             zero_after_unit = False
     if number and last_unit >= 10 and not zero_after_unit:
-        value = float(total + section + number * (last_unit // 10))
+        value = Decimal(total + section + number * (last_unit // 10))
     else:
-        value = float(total + section + number)
+        value = Decimal(total + section + number)
     if decimal:
-        fraction = 0.0
-        for i, ch in enumerate(decimal, 1):
-            fraction += _CN_DIGITS.get(ch, 0) / (10 ** i)
-        value += fraction
+        value += Decimal("0." + "".join(str(_CN_DIGITS[ch]) for ch in decimal))
     return value
 
 
@@ -192,6 +196,38 @@ def _number_text(text: str, *, keep_years: bool = True) -> str:
     return _YEAR_RE.sub(" ", normalized)
 
 
+def _inherit_table_units(text: str) -> str:
+    """Expand only bare table cells with an explicit column unit or adjacent table legend."""
+    if "|" not in text:
+        return text
+    lines = text.split("\n")
+    units: list[str] = []
+    caption = ""
+    for i, line in enumerate(lines):
+        if not line.strip().startswith("|"):
+            units = []
+            if line.strip():
+                caption = line
+            continue
+        cells = line.strip().strip("|").split("|")
+        if not units:
+            legend = re.search(rf"[（(]({_UNIT})[）)]\s*[:：]?\s*$", caption)
+            for cell in cells:
+                column = re.search(rf"[（(]({_UNIT})[）)]", cell)
+                units.append(column[1] if column else
+                             legend[1] if legend and "金额" in cell else "")
+            caption = ""
+        elif len(cells) == len(units):
+            for j, unit in enumerate(units):
+                if unit:
+                    cells[j] = re.sub(
+                        rf"^(\s*[+\-−]?{_DIGITS})(?=\s*(?:\[c\d+\]\s*)*$)",
+                        lambda m, u=unit: m[1] + u, cells[j],
+                    )
+            lines[i] = "|" + "|".join(cells) + "|"
+    return "\n".join(lines)
+
+
 def split_claims(answer: str, *, cohesive: bool = False) -> list[tuple[str, str]]:
     """把答案拆成 (论断, 引用编号) 对。
 
@@ -213,7 +249,7 @@ def split_claims(answer: str, *, cohesive: bool = False) -> list[tuple[str, str]
         r"([。!?！？])\s*((?:\[c\d+\][ \t]*)+)"
         r"|([；;\n])[ \t]*((?:\[c\d+\][ \t]*)+)(?=[\n。!?！？]|$)",
         lambda m: (m.group(2) or m.group(4)).strip() + (m.group(1) or m.group(3)),
-        answer,
+        _inherit_table_units(answer),
     )
     suffix = _TRAILING_CITATIONS_RE.search(normalized) if cohesive else None
     inherited = _CITATION_RE.findall(suffix[0]) if suffix else []
@@ -233,24 +269,6 @@ def split_claims(answer: str, *, cohesive: bool = False) -> list[tuple[str, str]
             continue
         claims.append((sentence, citation_id))
     return claims
-
-
-def _source_company(chunk: dict) -> str | None:
-    source = chunk.get("source") or ""
-    parts = source.split("-")
-    return parts[2] if len(parts) >= 3 else None
-
-
-def _source_year(chunk: dict) -> str | None:
-    """source 形如 `{industry}-{idx}-{company}-{year}`，取末尾年份。"""
-    parts = (chunk.get("source") or "").split("-")
-    tail = parts[-1] if parts else ""
-    return tail if len(tail) == 4 and tail.isdigit() else None
-
-
-def _claim_year(claim: str) -> str | None:
-    match = re.search(r"(20\d{2})\s*年", claim)
-    return match.group(1) if match else None
 
 
 # 拒答话术：模型“说不知道”时，把它当成 insufficient 终态（Q3）。
@@ -317,94 +335,6 @@ def _metric_terms_in(claim: str) -> list[str]:
     return [s for group in METRIC_GROUPS.values() for s in group if s in claim]
 
 
-def repair_citations(
-    answer: str,
-    chunks: list[dict],
-    entities: set[str] | None = None,
-    question: str = "",
-) -> str:
-    """把"引用错块"的论断自动改引到真正含该数字的块（FR-10 / RW-5 / Q3）。
-
-    候选块约束：
-    1. 属于论断/答案里提到的公司；论断是裸数字（"670.91亿元[c1]"）时，
-       用**问题里的公司**兜底；
-    2. 含论断里的指标词；裸数字时用**问题里的指标**兜底；
-    3. 与论断同年/同源（Q4）：论断含年份用论断年份；否则用问题年份；
-       两者都没有时只允许改引到被引块同一篇 source。
-    这样既不让"数字碰巧相同但公司/年份不同"的块自证，也能把 Q3 的
-    "答案正确但引用落点错"的裸数字改到问题对应的块。
-    找不到就原样返回，绝不为了过校验放宽数字匹配。
-    """
-    if not answer or not chunks:
-        return answer
-    original_answer = answer
-    # 与 split_claims 同一套引用归属：先把句末 [cN] 挪回句首，
-    # 否则按句切分会把引用切到下一段，修复时拿不到“原引用/原 source”。
-    answer = re.sub(
-        r"([。；;!?！？])\s*((?:\[c\d+\]\s*)+)",
-        lambda m: m.group(2).strip() + m.group(1),
-        answer,
-    )
-    entities = entities or set()
-    question = question or ""
-    question_years = set(re.findall(r"(?:19|20)\d{2}", question))
-    question_metrics = _metric_terms_in(question)
-    chunk_companies = {
-        company for c in chunks
-        if (company := _source_company(c)) is not None
-    }
-    question_entities = {company for company in chunk_companies if company in question}
-    allowed_entities = entities or question_entities
-    by_id = {c.get("citation_id"): c for c in chunks if c.get("citation_id")}
-    parts = re.split(r"(?<=[。；;\n])", answer)
-    repaired: list[str] = []
-    repaired_flag = False
-    for segment in parts:
-        claims = split_claims(segment)
-        if len(claims) != 1:
-            repaired.append(segment)
-            continue
-        claim, citation_id = claims[0]
-        cited = set(citation_id.split("+")) if citation_id else set()
-        evidence = " ".join(by_id[c]["text"] for c in cited if c in by_id)
-        if evidence and not _missing_evidence(claim, evidence):
-            repaired.append(segment)
-            continue
-        claim_year = _claim_year(claim)
-        target_year = claim_year or (
-            next(iter(question_years)) if len(question_years) == 1 else None
-        )
-        cited_sources = {
-            by_id[c].get("source") for c in cited if c in by_id
-        }
-        metric_terms = _metric_terms_in(claim) or question_metrics
-        candidate = next(
-            (
-                c for c in chunks
-                if c.get("citation_id") not in cited
-                and (not allowed_entities or _source_company(c) in allowed_entities)
-                and (not metric_terms or any(t in c["text"] for t in metric_terms))
-                and (
-                    _source_year(c) == target_year
-                    if target_year
-                    else (
-                        _source_year(c) in question_years
-                        if question_years
-                        else c.get("source") in cited_sources
-                    )
-                )
-                and not _missing_evidence(claim, c["text"])
-            ),
-            None,
-        )
-        if candidate is None:
-            repaired.append(segment)
-            continue
-        repaired.append(f"[{candidate['citation_id']}]" + segment.lstrip())
-        repaired_flag = True
-    return "".join(repaired) if repaired_flag else original_answer
-
-
 def verify_answer(
     answer: str, chunks: list[dict], *, cohesive: bool = False, context: str = "",
 ) -> tuple[bool, float, list[ClaimVerdict]]:
@@ -429,7 +359,7 @@ def verify_answer(
     if any(_CHANGE_RE.search(claim) for claim, _ in claims):
         for claim, citation_id in [*claims, *split_claims(context)]:
             evidence = cited_evidence(citation_id)
-            if evidence:
+            if evidence and not _missing_evidence(claim, evidence):
                 operands.extend(_cited_operands(claim, evidence))
 
     for claim, citation_id in claims:
@@ -448,133 +378,147 @@ def verify_answer(
     return passed, ratio, verdicts
 
 
-def _apply_unit(value: float, unit: str | None) -> tuple[float, str]:
-    if unit in _UNIT_FACTOR:
-        return value * _UNIT_FACTOR[unit], "money"
-    if unit in _USD_FACTOR:
-        return value * _USD_FACTOR[unit], "usd"
-    return value, {"%": "percent", "美元/股": "usd/share"}.get(unit, "bare")
+def _unit_info(unit: str, prefix: str = "") -> tuple[str, str, int]:
+    currency = _CURRENCY_PREFIX.get(prefix.upper(), "UNSPECIFIED")
+    if unit in {"%", "％", "倍"}:
+        return currency, "multiple" if unit == "倍" else "percent", 1
+    dimension = "per_share" if unit.endswith("/股") else "money"
+    unit = re.sub(r"[ \t]+", "", unit.removesuffix("/股"))
+    if unit in FACT_UNITS:
+        code, factor = FACT_UNITS[unit]
+    elif unit in {"亿", "万"}:
+        code, factor = currency, SCALES[unit]
+    elif unit:
+        english = re.fullmatch(r"(billion|million|thousand)?\s*([A-Z]{3})?", unit, re.IGNORECASE)
+        if not english:
+            return "INVALID", "invalid", 1
+        code = (english[2] or currency).upper()
+        factor = _ENGLISH_SCALE.get((english[1] or "").lower(), 1)
+    else:
+        return (currency, "money" if prefix else "bare", 1)
+    if prefix and currency != code:
+        return "INVALID", "invalid", 1
+    return code, dimension, factor
 
 
-def _parse_numbers_ex(text: str) -> list[tuple[str, float, str, bool]]:
-    """[(原始写法, 归一后的数值, 类别, 是否显式带符号)]。
+def _polarity(sign: str, context: str) -> int:
+    # A change *to* an amount describes the level, not a negative amount.
+    if re.search(r"(?:至|到)\s*$", context):
+        context = ""
+    negative, positive = _NEGATIVE.search(context), _POSITIVE.search(context)
+    if sign in {"-", "−", "负"}:
+        return 0 if "盈利" in context or "净流入" in context else -1
+    if negative:
+        return 0 if positive or sign else -1
+    return 1
 
-    支持：全角数字、正负号、千分位、e 计数法、×10^ 计数法、中文数字/财务大写。
-    raw 从原文切片，归一化不改变 1:1 字符位置。
-    """
+
+def _parse_numbers_ex(text: str) -> list[Quantity]:
+    """Normalize scales to base units. Preserve source slices even for accounting signs."""
     normalized = text.translate(_FULLWIDTH_TRANS)
-    candidates: list[tuple[int, int, str, float, str, bool]] = []
-
-    for m in _SCI_NUM.finditer(normalized):
-        sign_raw = m.group("sign") or ""
-        mantissa = m.group("mantissa").replace(",", "").replace("，", "")
+    # Only a complete parenthesized number gets an accounting sign, never a formula.
+    normalized = _ACCOUNTING.sub(lambda m: "-" + m[1].ljust(len(m[0]) - 1), normalized)
+    matches = [*_NUM.finditer(normalized),
+               *(m for m in _CN_NUM.finditer(normalized) if _is_chinese_number_candidate(m))]
+    out = []
+    end = 0
+    for m in sorted(matches, key=lambda hit: (hit.start(), -hit.end())):
+        if m.start() < end:
+            continue
+        chinese = m.re is _CN_NUM
+        sign = m["sign"] or ("" if chinese else m["inner"]) or ""
+        unit = "%" if chinese and m["prefix"] else m["unit"] or ""
+        prefix = "" if chinese else (m["prefix"] or "")
+        is_year = bool(re.match(r"\s*年", normalized[m.end():]))
+        if not unit and not prefix and not is_year:
+            left = re.split(r"[。！？；;\n]", normalized[:m.start()])[-1]
+            right = re.split(r"[。！？；;\n]", normalized[m.end():], maxsplit=1)[0]
+            declared = set(_DECLARED_UNIT.findall(left + " " + right))
+            if len(declared) == 1:
+                unit = declared.pop()
+        currency, dimension, factor = _unit_info(unit, prefix)
         try:
-            value = float(mantissa) * (10 ** int(m.group("exp")))
-        except (ValueError, OverflowError):
+            value = (_parse_chinese_number(m["num"]) if chinese
+                     else Decimal(m["num"].replace(",", "")))
+            if not chinese and m["exp"]:
+                value = value.scaleb(int(m["exp"]))
+            value *= factor
+        except (ValueError, DecimalException, OverflowError):
+            out.append(Quantity(m[0], Decimal(0), "INVALID", "invalid", True, 0))
             continue
-        if sign_raw in {"-", "\u2212", "\uFF0D", "负"}:
+        context = re.split(r"[，,。！？；;|\n]", normalized[end:m.start()])[-1][-12:]
+        polarity = 1 if is_year else _polarity(sign, context)
+        if polarity < 0:
             value = -value
-        value, kind = _apply_unit(value, m.group("unit"))
-        candidates.append(
-            (m.start(), m.end(), text[m.start():m.end()], value, kind, bool(sign_raw))
-        )
-
-    for m in _NUM.finditer(normalized):
-        sign_raw = m.group("sign") or ""
-        num_raw = m.group("num")
-        unit = m.group("unit")
-        try:
-            value = float(num_raw.replace(",", "").replace("，", ""))
-        except ValueError:
-            continue
-        if sign_raw in {"-", "\u2212", "\uFF0D", "负"}:
-            value = -value
-        value, kind = _apply_unit(value, unit)
-        candidates.append(
-            (m.start(), m.end(), text[m.start():m.end()], value, kind, bool(sign_raw))
-        )
-
-    for m in _CN_NUM.finditer(normalized):
-        if not _is_chinese_number_candidate(m):
-            continue
-        num_raw = m.group("num")
-        unit = m.group("unit")
-        try:
-            value = _parse_chinese_number(num_raw)
-        except (KeyError, ValueError):
-            continue
-        sign_raw = m.group("sign") or ""
-        if sign_raw == "负":
-            value = -value
-        value, kind = _apply_unit(value, "%" if m.group("prefix") else unit)
-        candidates.append(
-            (m.start(), m.end(), text[m.start():m.end()], value, kind, bool(sign_raw))
-        )
-
-    candidates.sort(key=lambda item: (item[0], -(item[1] - item[0])))
-    out: list[tuple[str, float, str, bool]] = []
-    last_end = -1
-    for start, end, raw, value, kind, signed in candidates:
-        if start < last_end:
-            continue
-        out.append((raw, value, kind, signed))
-        last_end = end
+        end = m.end()
+        if text[m.start()] == "(":
+            closing = re.search(r"\)", text[m.start():])
+            if closing:
+                end = max(end, m.start() + closing.end())
+        out.append(Quantity(text[m.start():end], value, currency, dimension, bool(sign), polarity))
     return out
 
 
 def _parse_numbers(text: str) -> list[tuple[str, float, str]]:
-    """[(原始写法, 归一后的数值, 类别)]，类别 = percent / money / bare。"""
-    return [(raw, value, kind) for raw, value, kind, _signed in _parse_numbers_ex(text)]
+    """Legacy tuple API. The old USD unit was one million dollars."""
+    items = []
+    for q in _parse_numbers_ex(text):
+        kind, value = q.dimension, q.value
+        if kind == "money" and q.currency not in {"CNY", "UNSPECIFIED"}:
+            kind = q.currency.lower()
+            if kind == "usd":
+                value /= 10**6
+        elif kind == "per_share":
+            kind = q.currency.lower() + "/share"
+        items.append((q.raw, float(value), kind))
+    return items
 
 
-def _same_number(
-    value: float, kind: str, other_value: float, other_kind: str
-) -> bool:
-    # 数值本身按绝对值比较：金融文本常把“下降 12.5%”写成 12.5%，
-    # 显式正负号冲突由 _missing_evidence 在 claim/evidence 两侧都带符号时判定。
-    value = abs(value)
-    other_value = abs(other_value)
-    # 百分比只和百分比比：5% 不能拿 5（元/亿元）顶替
-    if kind == "percent" or other_kind == "percent":
-        return kind == other_kind and abs(value - other_value) <= 1e-9
-    if kind != other_kind and "bare" not in {kind, other_kind}:
-        return False
-    # 金额与裸数字可比：LLM 常把"378.43亿元"写成"378.43"（单位在句子里）
-    # 单位写法不同则先归一（0.5亿元 == 5000万元）
-    return abs(value - other_value) <= max(1e-9, abs(value) * 1e-9)
+def _compatible(a: Quantity, b: Quantity) -> bool:
+    return (a.dimension == b.dimension and a.dimension != "invalid"
+            and (a.currency == b.currency or {a.currency, b.currency} <= {"CNY", "UNSPECIFIED"}))
 
 
-_AMOUNT = (
-    r"[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-    r"(?:[ \t]*(?:百万美元|美元/股|美元|亿元|万元|亿|万|元|%))?"
+def _same_number(a: Quantity, b: Quantity) -> bool:
+    return bool(a.polarity and a.polarity == b.polarity
+                and _compatible(a, b) and a.value == b.value)
+
+
+_AMOUNT = rf"[+\-−]?(?:{_PREFIX})?{_DIGITS}(?:[ \t]*(?:{_UNIT}))?"
+_BINARY = rf"(?P<a>{_AMOUNT})\s*(?P<op>[-−–+＋÷/])\s*(?P<b>{_AMOUNT})"
+_GROWTH_RE = re.compile(
+    rf"[（(]\s*(?P<a>{_AMOUNT})\s*[-−–]\s*(?P<b>{_AMOUNT})\s*[）)]"
+    rf"\s*[÷/]\s*(?P<base>{_AMOUNT})(?:\s*[×*]\s*100%)?\s*=\s*(?P<result>{_AMOUNT})"
 )
-_SUBTRACTION = rf"(?P<a>{_AMOUNT})\s*[-−–]\s*(?P<b>{_AMOUNT})"
-_EQUATION_RE = re.compile(rf"(?<![\d.]){_SUBTRACTION}\s*=\s*(?P<result>{_AMOUNT})")
+_EQUATION_RE = re.compile(rf"(?<![\d.]){_BINARY}\s*=\s*(?P<result>{_AMOUNT})")
 _PAREN_DIFFERENCE_RE = re.compile(
-    rf"(?<![\d.])(?P<result>{_AMOUNT})\s*[（(]\s*{_SUBTRACTION}\s*[）)]"
+    rf"(?<![\d.])(?P<result>{_AMOUNT})\s*[（(]\s*{_BINARY}\s*[）)]"
 )
 _CHANGE_RE = re.compile(
     r"差额|相差|差异|差值|净增加|净减少|增加|减少|增多|多出|少于|多了|少了"
-    r"|高出|低于|增长|下降|变动|净增|净减|净变化|变化"
+    r"|高出|低于|增长率?|下降率?|变动|净增|净减|净变化|变化|合计|之和|总计|占比|比例"
 )
 _CHANGE_RESULT_RE = re.compile(
     rf"(?:{_CHANGE_RE.pattern})(?:了|的?金额)?(?:为|是|约|达|[:：]|\s)*"
     rf"(?P<result>{_AMOUNT})(?![\d.]|,\d|\s*年)"
 )
 _LEADING_DIFFERENCE_RE = re.compile(rf"(?<![\d.,])(?P<result>{_AMOUNT})\s*(?:的)?(?:差额|差值|差异)")
-_Number = tuple[str, float, str, bool]
 
 
-def _operand_matches(number: _Number, evidence: list[_Number]) -> list[_Number]:
-    _, value, kind, _ = number
-    return [
-        item for item in evidence
-        if (kind == "bare" or kind == item[2])
-        and isclose(value, item[1], rel_tol=1e-9, abs_tol=1e-9)
-    ]
+def _inherit_formula_unit(n: Quantity, result: Quantity) -> Quantity:
+    if n.dimension == "bare" and result.dimension == "money":
+        token = _NUM.fullmatch(result.raw)
+        if token:
+            _, _, factor = _unit_info(token["unit"] or "", token["prefix"] or "")
+            return Quantity(n.raw, n.value * factor, result.currency, "money", n.signed, n.polarity)
+    return n
 
 
-def _cited_operands(claim: str, evidence: str) -> list[_Number]:
+def _operand_matches(number: Quantity, evidence: list[Quantity]) -> list[Quantity]:
+    return [item for item in evidence if _same_number(number, item)]
+
+
+def _cited_operands(claim: str, evidence: str) -> list[Quantity]:
     claim = _number_text(claim, keep_years=False)
     claim = _EQUATION_RE.sub(r"\g<a>；\g<b>", claim)
     claim = _PAREN_DIFFERENCE_RE.sub(r"\g<a>；\g<b>", claim)
@@ -583,48 +527,98 @@ def _cited_operands(claim: str, evidence: str) -> list[_Number]:
     return [n for n in _parse_numbers_ex(claim) if _operand_matches(n, available)]
 
 
-def _difference_matches(result: _Number, a: _Number, b: _Number, *, magnitude: bool) -> bool:
-    _, value, kind, signed = result
-    if a[2] != b[2] or kind not in {"bare", a[2]}:
+def _difference_matches(result: Quantity, a: Quantity, b: Quantity, *, magnitude: bool) -> bool:
+    if not _compatible(a, b) or not _compatible(a, result):
         return False
-    delta = a[1] - b[1]
-    return isclose(abs(delta) if magnitude and not signed else delta, value,
-                   rel_tol=1e-9, abs_tol=1e-9)
+    delta = a.value - b.value
+    return (abs(delta) == abs(result.value) if magnitude and not result.signed
+            else delta == result.value)
 
 
-def _difference_claim(
-    claim: str, evidence: str, context: list[_Number],
+def _percent_matches(result: Quantity, a: Quantity, b: Quantity, *, growth: bool) -> bool:
+    if (not _compatible(a, b) or b.value <= 0 or result.dimension != "percent"
+            or a.dimension != "money" or not result.polarity):
+        return False
+    exact = (a.value - b.value if growth else a.value) * 100 / b.value
+    precision = Decimal(1).scaleb(min(0, result.value.as_tuple().exponent))
+    try:
+        return exact.quantize(precision, rounding=ROUND_HALF_UP) == result.value
+    except DecimalException:
+        return False
+
+
+def _sum_matches(result: Quantity, a: Quantity, b: Quantity) -> bool:
+    return (a.dimension == "money" and _compatible(a, b) and _compatible(a, result)
+            and a.value + b.value == result.value)
+
+
+def _money_scale(number: Quantity) -> int | None:
+    token = _NUM.fullmatch(number.raw.translate(_FULLWIDTH_TRANS))
+    if number.dimension == "money" and token and (token["unit"] or token["prefix"]):
+        return _unit_info(token["unit"] or "", token["prefix"] or "")[2]
+    return None
+
+
+def _formula_pairs(
+    a: Quantity, b: Quantity, evidence: list[Quantity], *, percent: bool,
+) -> list[tuple[Quantity, Quantity]]:
+    if percent and a.dimension == b.dimension == "bare":
+        # A percentage supplies no monetary scale. Infer it only from a pair in the citations.
+        amounts = [(item, scale) for item in evidence if (scale := _money_scale(item))]
+        return [
+            (x, y) for x, sx in amounts if x.polarity == a.polarity and x.value == a.value * sx
+            for y, sy in amounts if y.polarity == b.polarity and y.value == b.value * sy
+            and x is not y and x.currency == y.currency and sx == sy
+        ]
+    return [(x, y) for x in _operand_matches(a, evidence) for y in _operand_matches(b, evidence)
+            if x is not y]
+
+
+def _check_explicit_formulas(
+    claim: str, literal_evidence: list[Quantity],
 ) -> tuple[str, bool, list[str]]:
-    """Check explicit calculations and consume only verified derived numbers."""
-    if not _CHANGE_RE.search(claim) and "=" not in claim and not re.search(r"[（(]", claim):
-        return claim, False, []
-    literal_evidence = _parse_numbers_ex(_number_text(evidence, keep_years=False))
     derived = False
     errors = []
 
     def check_formula(match: re.Match[str], *, magnitude: bool) -> str:
         nonlocal derived
         a, b, result = (_parse_numbers_ex(match[key])[0] for key in ("a", "b", "result"))
-        result_token = _NUM.fullmatch(match["result"])
-        if result_token and result_token["unit"]:
-            a, b = (
-                (raw, *_apply_unit(value, result_token["unit"]), signed)
-                if kind == "bare" else (raw, value, kind, signed)
-                for raw, value, kind, signed in (a, b)
-            )
-        pairs = product(_operand_matches(a, literal_evidence),
-                        _operand_matches(b, literal_evidence))
-        if any(_difference_matches(result, x, y, magnitude=magnitude) for x, y in pairs):
+        a, b = (_inherit_formula_unit(n, result) for n in (a, b))
+        valid = False
+        growth = match.re is _GROWTH_RE
+        percent = growth or match["op"] in {"/", "÷"}
+        for x, y in _formula_pairs(a, b, literal_evidence, percent=percent):
+            if growth:
+                base = _parse_numbers_ex(match["base"])[0]
+                denominator = b if b.dimension == "bare" else y
+                valid = _same_number(base, denominator) and _percent_matches(result, x, y, growth=True)
+            elif percent:
+                valid = _percent_matches(result, x, y, growth=False)
+            elif match["op"] in {"+", "＋"}:
+                valid = _sum_matches(result, x, y)
+            else:
+                valid = _difference_matches(result, x, y, magnitude=magnitude)
+            if valid:
+                break
+        if valid:
             derived = True
         else:
             errors.append(match[0])
         return " "
 
     # Consume equations even if the incorrect result happens to be a literal in the evidence.
-    remaining = _EQUATION_RE.sub(lambda m: check_formula(m, magnitude=False), claim)
+    remaining = _GROWTH_RE.sub(lambda m: check_formula(m, magnitude=False), claim)
+    remaining = _EQUATION_RE.sub(lambda m: check_formula(m, magnitude=False), remaining)
     remaining = _PAREN_DIFFERENCE_RE.sub(lambda m: check_formula(m, magnitude=True), remaining)
+    return remaining, derived, errors
+
+
+def _check_prose_derived_claims(
+    claim: str, evidence: str, literal_evidence: list[Quantity], context: list[Quantity],
+) -> tuple[str, bool, list[str]]:
+    remaining, derived, errors = claim, False, []
     results = {
-        match.span("result"): match["result"]
+        match.span("result"): match
         for pattern in (_CHANGE_RESULT_RE, _LEADING_DIFFERENCE_RE)
         for match in pattern.finditer(remaining)
     }
@@ -636,57 +630,134 @@ def _difference_claim(
     local = {match for n in mentioned for match in _operand_matches(n, literal_evidence)}
     verified = local | {match for n in context for match in _operand_matches(n, literal_evidence)}
     metrics = _metric_terms_in(claim)
-    rows = [
-        _parse_numbers_ex(_number_text(line, keep_years=False))
-        for line in evidence.splitlines()
-        if not metrics or any(term in line for term in metrics)
-    ]
+    rows = []
+    for line in evidence.splitlines():
+        if metrics and not any(term in line for term in metrics):
+            continue
+        # A neighbouring metric is not the previous period of the named one.
+        clauses = re.split(r"[，；;。]|,(?!\d{3})", line)
+        if metrics and len(clauses) > 1:
+            names = [c for c in clauses if any(t in c for t in metrics)]
+            line = "，".join(names)
+        rows.append(_parse_numbers_ex(_number_text(line, keep_years=False)))
     pairs = [*combinations(verified, 2), *(pair for row in rows for pair in combinations(row, 2))]
-    for (start, end), value in sorted(results.items(), reverse=True):
-        parsed = _parse_numbers_ex(value)
+    for (start, end), match in sorted(results.items(), reverse=True):
+        parsed = _parse_numbers_ex(match[0])
         if not parsed:
             continue
         result = parsed[0]
-        if any(
-            _difference_matches(result, a, b, magnitude=True)
-            or _difference_matches(result, b, a, magnitude=True)
-            for a, b in pairs
-        ):
+        if _operand_matches(result, literal_evidence):
+            # Verbatim values stay in the claim for normal literal and scope checks.
+            continue
+        amounts = [n for n in mentioned if n.dimension == "money"]
+        if not amounts:
+            amounts = [n for n in context if n.dimension == "money"]
+        if re.search(r"合计|之和|总计", match[0]) or result.dimension == "percent":
+            # A single metric with two explicitly dated observations supplies its own operands.
+            year_text = literals
+            if not amounts and len(rows) == 1 and len(set(_YEAR_RE.findall(evidence))) == 2:
+                amounts = [n for n in rows[0] if n.dimension == "money"]
+                year_text = evidence
+            if len(amounts) != 2:
+                continue
+            a, b = amounts
+            if not any(x is not y for x in _operand_matches(a, literal_evidence)
+                       for y in _operand_matches(b, literal_evidence)):
+                errors.append(match[0])
+                continue
+            if result.dimension == "percent":
+                growth = bool(re.search("增长|下降|增加|减少", match[0]))
+                years = _YEAR_RE.findall(year_text)
+                if growth and (re.search(r"由.*(?:至|到)|从.*(?:至|到)", literals)
+                               or (len(years) == 2 and years[0][:4] < years[1][:4])):
+                    a, b = b, a
+                valid = _percent_matches(result, a, b, growth=growth)
+            else:
+                valid = _sum_matches(result, a, b)
+            if not valid:
+                errors.append(match[0])
+        else:
+            valid = any(
+                _difference_matches(result, a, b, magnitude=True)
+                or _difference_matches(result, b, a, magnitude=True)
+                for a, b in pairs
+            )
+        if valid:
             remaining = remaining[:start] + " " + remaining[end:]
             derived = True
     return remaining, derived, errors
 
 
+def _check_calculations(
+    claim: str, evidence: str, context: list[Quantity],
+) -> tuple[str, bool, list[str]]:
+    if not _CHANGE_RE.search(claim) and "=" not in claim and not re.search(r"[（(]", claim):
+        return claim, False, []
+    literals = _parse_numbers_ex(_number_text(evidence, keep_years=False))
+    remaining, formula, errors = _check_explicit_formulas(claim, literals)
+    remaining, derived, missing = _check_prose_derived_claims(remaining, evidence, literals, context)
+    return remaining, formula or derived, errors + missing
+
+
+def _literal_scope(claim: str, evidence: str) -> str:
+    """Keep a repeated amount bound to its metric, year and reporting scope when explicit."""
+    if len(_parse_numbers_ex(_number_text(claim, keep_years=False))) != 1:
+        return evidence
+    clauses = re.split(r"[，；;。\n]|,(?!\d{3})", evidence)
+    candidates = [c for c in clauses if _has_data_number(c)]
+    if not candidates:
+        return evidence
+    count = len(candidates)
+    # Only narrow an axis where each alternative has an explicit label.
+    for pattern in (_YEAR_RE, re.compile(r"母公司(?!股东)|合并"), re.compile(r"[一-龥]{1,8}公司")):
+        wanted = {m[0] for m in pattern.finditer(claim)}
+        if len(wanted) == 1 and all(pattern.search(c) for c in candidates):
+            candidates = [c for c in candidates if any(m[0] in wanted for m in pattern.finditer(c))]
+    metrics = [terms for label, terms in METRIC_GROUPS.items()
+               if label != "同比增长" and any(t in claim for t in terms)]
+    if len(metrics) == 1 and any(t in evidence for t in metrics[0]):
+        named = [c for c in candidates if any(t in c for t in metrics[0])]
+        if named and all(_metric_terms_in(c) for c in candidates):
+            candidates = named
+    if "实际" in claim:
+        candidates = [c for c in candidates if not re.search("预计|预测|预期|目标|展望", c)]
+    if not candidates:
+        return ""
+    if len(candidates) == count:
+        return evidence
+    return "\n".join(candidates)
+
+
 def _missing_evidence(
-    claim: str, evidence: str, context: list[_Number] | None = None,
+    claim: str, evidence: str, context: list[Quantity] | None = None,
 ) -> list[str]:
     """论断里找不到依据的成分。
 
     两层检查，严格程度不同：
     1. 数字（硬门禁）：论断里的每个数字都必须在被引证据里按**边界 + 单位**
        找到——模型编的数字几乎不可能恰好出现在语料里，这一层拦最高危的幻觉。
-       显式符号只在 claim/evidence 两侧都带符号时比较；一侧是“下降12.5%”
-       这种文字方向、另一侧写“-12.5%”时，按绝对值放行，避免误杀。
+       双向校验币种和极性，允许方向词等价于对应的显式符号。
     2. 内容词（软门禁）：把论断切中文二元组，至少 2 个要能在证据里
        找到——防止"数字碰巧对上但话题完全不对"的张冠李戴。
        软门禁不要求全部命中：答案的引导语（"根据检索到的研报内容："）
        不是论断内容，逐词要求全中会把正常答案误杀（实测踩坑）。
     """
-    normalized, derived, missing = _difference_claim(_number_text(claim), evidence, context or [])
-    evidence_numbers = _parse_numbers_ex(_number_text(evidence))
-    for raw, value, kind, signed in _parse_numbers_ex(normalized):
-        matched = any(
-            _same_number(value, kind, ev, ek)
-            and not (
-                signed
-                and ev_signed
-                and (value < 0) != (ev < 0)
-            )
-            for _, ev, ek, ev_signed in evidence_numbers
-        )
-        if not matched:
-            missing.append(raw)
+    normalized, derived, missing = _check_calculations(_number_text(claim), evidence, context or [])
+    scoped = evidence if derived else _literal_scope(normalized, evidence)
+    evidence_numbers = _parse_numbers_ex(_number_text(scoped))
+    # All named monetary operands must occur in the evidence for a multi-metric claim.
+    groups = [terms for label, terms in METRIC_GROUPS.items()
+              if label != "同比增长" and any(t in claim for t in terms)]
+    if len(groups) > 1 and re.search(r"[一-龥]", evidence):
+        missing.extend(terms[0] for terms in groups if not any(t in evidence for t in terms))
+    for quantity in _parse_numbers_ex(normalized):
+        if not _operand_matches(quantity, evidence_numbers):
+            missing.append(quantity.raw)
+    if not re.search(r"[一-龥]", evidence) and re.search("[A-Za-z]{3,}", evidence):
+        return missing
     bigrams = _content_bigrams(claim)
+    if re.fullmatch(rf"(?:{_NEGATIVE.pattern})\s*{_AMOUNT}", claim):
+        return missing  # The direction word itself is already checked by numeric polarity.
     hits = sum(1 for g in bigrams if g in evidence)
     # 短论断（“670.91亿元”：只有“亿元”一个内容词）不能按 2 个二元组要求，
     # 否则答案数字完全正确也会被判无据；数字硬门禁仍是主要依据。

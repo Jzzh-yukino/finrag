@@ -213,61 +213,6 @@ def test_多引用句_两个chunk都参与核对():
 
 
 
-def test_引用错块时自动补正确引用():
-    """FR-10：答案算对但引错块（分业务表 c1 才是证据）。"""
-    from app.rag.verify import repair_citations
-
-    chunks = [
-        _chunk("c1", "| 业务板块 | 2021年收入 | 占比 |\n| 乳制品 | 311.57亿元 | 36.41% |"),
-        _chunk("c2", "2021年公司营业收入855.77亿元，同比增长21.92%。"),
-    ]
-    answer = "乳制品业务收入占营业收入的比重为36.41%。[c2]"
-    fixed = repair_citations(answer, chunks)
-    assert "[c1]" in fixed
-    passed, _ratio, verdicts = verify_answer(fixed, chunks)
-    assert passed and all(v.supported for v in verdicts)
-
-
-def test_修复不了时绝不改判据():
-    from app.rag.verify import repair_citations
-
-    chunks = [_chunk("c1", "公司2025年实现营业收入378.43亿元。")]
-    answer = "公司毛利率为99.99%。[c1]"
-    fixed = repair_citations(answer, chunks)
-    assert fixed == answer
-    passed, _ratio, _verdicts = verify_answer(fixed, chunks)
-    assert not passed
-
-
-def test_数字相同但公司不同不得用于修复():
-    from app.rag.verify import repair_citations, verify_answer
-
-    chunks = [
-        {"citation_id": "c1", "source": "新能源-000-甲公司-2025", "text": "甲公司2025年经营正常。"},
-        {"citation_id": "c2", "source": "新能源-001-乙公司-2025", "text": "乙公司2025年营业收入100.00亿元。"},
-    ]
-    answer = "甲公司2025年营业收入100.00亿元。[c1]"
-    fixed = repair_citations(answer, chunks, entities={"甲公司"})
-    assert "[c2]" not in fixed
-    passed, _ratio, _verdicts = verify_answer(fixed, chunks)
-    assert not passed
-
-
-def test_同公司不同年份不得用于修复():
-    """Q4：断言 2025 年，候选块是 2021 年——同年约束不满足，不许修。"""
-    from app.rag.verify import repair_citations, verify_answer
-
-    chunks = [
-        {"citation_id": "c1", "source": "新能源-000-甲公司-2025", "text": "甲公司2025年经营正常。"},
-        {"citation_id": "c2", "source": "新能源-000-甲公司-2021", "text": "甲公司2021年营业收入100.00亿元。"},
-    ]
-    answer = "甲公司2025年营业收入100.00亿元。[c1]"
-    fixed = repair_citations(answer, chunks, entities={"甲公司"})
-    assert "[c2]" not in fixed
-    passed, _ratio, _verdicts = verify_answer(fixed, chunks)
-    assert not passed
-
-
 def test_宣称无法确定且无数字算拒答():
     """Q3：首/末句宣称拒答且没有数字，应判为拒答话术。"""
     from app.rag.verify import is_declining_answer
@@ -350,36 +295,6 @@ def test_年份复述句不再误杀数字句():
     )
     passed, _ratio, verdicts = verify_answer(answer, chunks)
     assert passed and all(v.supported for v in verdicts)
-
-
-def test_裸数字按问题上下文修复引用():
-    """Q3：只回“100.00亿元[c1]”时，按问题里的公司/年份/指标找到正确块。"""
-    from app.rag.verify import repair_citations, verify_answer
-
-    chunks = [
-        {"citation_id": "c1", "source": "新能源-000-甲公司-2025", "text": "甲公司2025年经营正常。"},
-        {"citation_id": "c2", "source": "新能源-000-甲公司-2025", "text": "甲公司2025年营业收入100.00亿元。"},
-    ]
-    answer = "100.00亿元[c1]"
-    fixed = repair_citations(answer, chunks, question="甲公司2025年的营业收入是多少？")
-    assert "[c2]" in fixed
-    passed, _ratio, _verdicts = verify_answer(fixed, chunks)
-    assert passed
-
-
-def test_裸数字修复仍受问题年份约束():
-    """Q3 + Q4：问题问 2025，候选块是 2021，不许修。"""
-    from app.rag.verify import repair_citations, verify_answer
-
-    chunks = [
-        {"citation_id": "c1", "source": "新能源-000-甲公司-2025", "text": "甲公司2025年经营正常。"},
-        {"citation_id": "c2", "source": "新能源-000-甲公司-2021", "text": "甲公司2021年营业收入100.00亿元。"},
-    ]
-    answer = "100.00亿元[c1]"
-    fixed = repair_citations(answer, chunks, question="甲公司2025年的营业收入是多少？")
-    assert "[c2]" not in fixed
-    passed, _ratio, _verdicts = verify_answer(fixed, chunks)
-    assert not passed
 
 
 def test_负数解析且显式符号冲突被拒():

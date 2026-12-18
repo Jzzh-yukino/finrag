@@ -7,19 +7,41 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
-UNIT = re.compile(
-    r"(?:(?:金额)?单位|\bunit)\s*[:：]\s*(?:人民币\s*)?(亿元|万元|千元|百万元|元|%|CNY)",
-    re.IGNORECASE,
+from app.rag.documents.legends import (
+    INLINE_UNIT,
+    UNIT,
+    currency_legend,
+    html_unit_legend,
+    metric_unit,
+    remove_currency_prefix,
+    unit_in_legend,
 )
-_CURRENCY_LEGEND = re.compile(r"人民币\s*(亿元|百万元|万元|千元|元)|CNY", re.IGNORECASE)
+from app.rag.units import FACT_UNITS, MONEY_CODES
+
+__all__ = [
+    "SCOPES",
+    "UNIT",
+    "YEAR",
+    "Cell",
+    "Table",
+    "currency_legend",
+    "extract_values",
+    "html_unit_legend",
+    "number_of",
+    "period_headers",
+    "restatement_label",
+    "scope_of",
+    "unit_in_legend",
+]
+
+YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 _ROW_UNIT = re.compile(r"\s*[（(]\s*(元\s*[/／]\s*股|[%％])\s*[）)]$")
 _RESTATEMENT_LABELS = {"经重述", "重述", "重述后", "追溯调整", "调整后", "restated"}
 _RESTATED_PERIOD = re.compile(
-    r"(?<!未)(?<!未经)重述(?!前)|(?<!未)追溯调整(?!前)|调整后|(?<!not )\brestated\b",
+    r"(?<!未)(?<!未经)重述(?!前)|(?<!未)追溯调整(?!前)|调整后|更正后|(?<!not )\brestated\b",
     re.IGNORECASE,
 )
-_COLUMN_QUALIFIERS = {"实际值", "预算值", "预测值", "本期数", "上期数", "调整前", "重述前"}
+_COLUMN_QUALIFIERS = {"实际值", "预算值", "预测值", "本期数", "上期数", "调整前", "重述前", "更正前", "更正后"}
 SCOPES = re.compile(r"合并|母公司(?!股东|所有者)|\bconsolidated\b|\bparent company\b",
                     re.IGNORECASE)
 NUMBER = re.compile(r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?")
@@ -35,10 +57,6 @@ _MONTHS = (
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december",
 )
-_IN_MILLIONS = re.compile(
-    r"in millions(?:,\s*except (?:par value )?per share amounts)?(?:,\s*unaudited)?",
-    re.IGNORECASE,
-)
 _STATEMENT_PERIOD = re.compile(
     r"(year ended|quarter ended|three months ended|six months ended|year to date|as of)"
     r"\s+([a-z]+)\s+(\d{1,2})(?:,?\s+((?:19|20)\d{2}))?,?",
@@ -49,22 +67,8 @@ _PERIOD_GROUP = re.compile(
     re.IGNORECASE,
 )
 _CALENDAR_QUARTERS = {"3月31日": 1, "6月30日": 2, "9月30日": 3, "12月31日": 4}
-_DOLLAR_PREFIX = re.compile(r"^(\(?[+-]?)\s*\$\s*")
 _EXCEL_PERIOD = re.compile(r"(?:FY|Q[1-4])\s+(?:19|20)\d{2}", re.IGNORECASE)
-_EXCEL_EURO_MILLIONS = re.compile(
-    r"(?:^|\bexpressed in\s+)€\s*000,000s?\s*\*?$", re.IGNORECASE,
-)
 _EXCEL_PERCENT_LABEL = re.compile(r"\s*\(in\s*%\)$", re.IGNORECASE)
-_EXCEL_NON_AMOUNT = re.compile(
-    r"^#|^number of\b|/(?:EBITDA|EBIT|revenue)\b|\b(?:rate|ratio|margin)\b",
-    re.IGNORECASE,
-)
-_HTML_ROW_GROUPS = {
-    "revenue": {"product", "service and other"},
-    "cost of revenue": {"product", "service and other"},
-    "earnings per share": {"basic", "diluted"},
-    "weighted average shares outstanding": {"basic", "diluted"},
-}
 
 
 @dataclass
@@ -72,6 +76,8 @@ class Cell:
     text: str
     location: dict
     uncertain: bool = False
+    indent: float = 0
+    bold: bool = False
 
 
 @dataclass
@@ -90,19 +96,6 @@ def scope_of(text: str) -> str:
     return next(iter(scopes)) if len(scopes) == 1 else ""
 
 
-def currency_legend(text: str) -> str:
-    """A standalone currency/scale label printed above a table."""
-    matched = _CURRENCY_LEGEND.fullmatch(text.strip())
-    return (matched[1] or "元") if matched else ""
-
-
-def unit_in_legend(text: str) -> str:
-    marked = UNIT.search(text)
-    if marked:
-        return "元" if marked[1].upper() == "CNY" else marked[1]
-    return currency_legend(text)
-
-
 def restatement_label(text: str) -> bool:
     normalized = "".join(text.casefold().split()).strip("()（）")
     return normalized in _RESTATEMENT_LABELS
@@ -110,7 +103,7 @@ def restatement_label(text: str) -> bool:
 
 def number_of(text: str) -> tuple[str | None, str]:
     text = unicodedata.normalize("NFKC", text).strip()
-    units = re.search(r"(元/股|亿元|万元|千元|百万元|元|%|倍)$", text)
+    units = INLINE_UNIT.search(text)
     unit = units[0] if units else ""
     raw = text[:units.start()].strip() if units else text
     if raw.startswith("(") and raw.endswith(")"):
@@ -180,31 +173,22 @@ def _statement_period_label(year: str, caption: tuple[str, str], year_end: str) 
     return f"{year} 年（截至{end}的时点）", ""
 
 
-def html_unit_legend(text: str) -> bool:
-    return bool(_IN_MILLIONS.fullmatch(text.strip("() ")))
-
-
-def _html_amount_unit(metric: str, legend: str, currency: str) -> str:
-    metric = metric.casefold()
-    if metric in {"basic", "diluted"}:
-        return ""
-    if metric.endswith("weighted average shares outstanding") or metric.startswith("number of shares used in "):
-        return "百万股"
-    if currency != "USD":
-        return ""
-    if metric.endswith(("earnings per share", "net income per share")):
-        return "美元/股" if "except per share amounts" in legend.casefold() else ""
-    return "百万美元"
-
-
-def _worksheet_units(metric: str, context: list[Cell], label: Cell) -> list[tuple[Cell, str]]:
-    normalized = metric.casefold()
-    if normalized == "number of shares (in m)":
-        return [(label, "百万股")]
-    if _EXCEL_NON_AMOUNT.search(metric):
-        return []
-    unit = "欧元/股" if normalized in {"basic eps", "diluted eps", "eps"} else "百万欧元"
-    return [(c, unit) for c in context if _EXCEL_EURO_MILLIONS.search(c.text.strip())]
+def primary_scope(values: list[dict]) -> str:
+    """Treat a standalone parent appendix as secondary to its group statement."""
+    actual = [v for v in values if not v["prediction"] and v["scope"]]
+    primary = [v for v in actual if re.search(
+        r"利润表|损益表|现金流量表|资产负债表|income statement|balance sheet|statements? of",
+        v["section"], re.IGNORECASE,
+    )]
+    scopes = {v["scope"] for v in primary or actual}
+    if len(scopes) == 1:
+        return scopes.pop()
+    if scopes == {"合并", "母公司"}:
+        group = {(v["metric"], v["year"]) for v in primary if v["scope"] == "合并"}
+        parent = {(v["metric"], v["year"]) for v in primary if v["scope"] == "母公司"}
+        if parent and parent < group:
+            return "合并"
+    return ""
 
 
 def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
@@ -225,6 +209,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
         column_context: dict[int, list[Cell]] = {}
         group_label = ""
         group_cell = None
+        indented_group = False
         year_end = ""
         for row in table.rows:
             label = row[0].text.strip() if row else ""
@@ -269,12 +254,14 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                         column_context.setdefault(i, []).append(cell)
                 continue
             if not periods or len(row) == 1 or not label or not any(c.text for c in row[1:]):
-                if table.html_index is not None and periods and label:
-                    group_label = label.rstrip(":").strip().casefold()
+                if (table.html_index is not None and periods and label
+                        and not html_unit_legend(label) and not UNIT.search(label)):
+                    indented_group = False
+                    group_label = label.rstrip(":：").strip().casefold()
                     group_cell = row[0]
                 context.extend(c for c in row if c.text)
                 continue
-            if UNIT.search(" ".join(c.text for c in row)) and not any(
+            if (UNIT.search(" ".join(c.text for c in row)) or html_unit_legend(label)) and not any(
                 number_of(c.text)[0] is not None for c in row[1:]
             ):
                 context.extend(c for c in row if c.text)
@@ -284,7 +271,14 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
             metric = _ROW_UNIT.sub("", metric).strip()
             if table.is_worksheet:
                 metric = _EXCEL_PERCENT_LABEL.sub("", metric)
-            uses_group = metric.casefold() in _HTML_ROW_GROUPS.get(group_label, ())
+            if group_cell:
+                deeper = row[0].indent > group_cell.indent
+                if (indented_group and not deeper) or (not deeper and (
+                    row[0].bold or re.match(r"total\b|合计|小计|总计", metric, re.IGNORECASE)
+                )):
+                    group_label, group_cell = "", None
+                indented_group = deeper
+            uses_group = bool(group_label and group_cell and group_cell is not row[0])
             if uses_group:
                 metric = f"{metric} {group_label}"
             cell_periods: dict[int, set[tuple[int, int]]] = {}
@@ -304,14 +298,10 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 value, cell_unit = number_of(cell.text)
                 qualifiers = [period, *column_context.get(i, [])]
                 headers = [period, row[0], *qualifiers[1:], *context]
-                units = [(c, unit_in_legend(c.text)) for c in headers]
-                if table.html_index is not None:
-                    units.extend(
-                        (c, _html_amount_unit(metric, c.text, html_info.get("currency", "")))
-                        for c in context if html_unit_legend(c.text)
-                    )
-                if table.is_worksheet:
-                    units.extend(_worksheet_units(metric, context, row[0]))
+                currency = html_info.get("currency") or metadata.get("currency", "")
+                units = [(c, metric_unit(metric, c.text, currency)) for c in headers]
+                if table.is_worksheet and re.search(r"shares \(in m\)$", metric, re.IGNORECASE):
+                    units = [(row[0], "百万股")]
                 unit_options = {unit for _, unit in units if unit}
                 row_unit = _ROW_UNIT.search(label)
                 explicit_unit = "".join(unicodedata.normalize("NFKC", row_unit[1]).split()) \
@@ -319,9 +309,15 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 unit = cell_unit or explicit_unit or ("%" if "%" in label else "")
                 if not unit and len(unit_options) == 1:
                     unit = next(iter(unit_options))
-                if value is None and unit in {"百万美元", "美元/股"}:
-                    raw = _DOLLAR_PREFIX.sub(r"\1", unicodedata.normalize("NFKC", cell.text))
-                    value, _ = number_of(raw)
+                if value is None and unit:
+                    value, _ = number_of(remove_currency_prefix(cell.text, unit))
+                code = FACT_UNITS.get(unit.removesuffix("/股"), ("", 0))[0]
+                declared = {FACT_UNITS[found][0] for c in headers
+                            if (found := unit_in_legend(c.text, currency)) in FACT_UNITS
+                            and FACT_UNITS[found][0] in MONEY_CODES}
+                if code in MONEY_CODES and ((currency and currency != code)
+                                             or (declared and declared != {code})):
+                    unit = ""
                 nearby = " ".join([table.section, *[c.text for c in headers]])
                 scope = scope_of(period.text) or scope_of(table.section) or sheet_scope
                 if not scope and table.infer_scope_from_context:
@@ -335,8 +331,10 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 supporting.extend(c.location for c in headers if SCOPES.search(c.text))
                 restated = [c for c in qualifiers if not c.uncertain and _RESTATED_PERIOD.search(c.text)]
                 supporting.extend(c.location for c in restated)
+                original = any(re.search(r"调整前|重述前|更正前", c.text) for c in qualifiers)
+                correction = metadata.get("document_type") == "correction" or metadata.get("supersedes_document_id")
                 period_text = period.text
-                forecast = re.search(r"预计|预测|展望|预算|\b(?:forecast|budget)\b",
+                forecast = re.search(r"预计|预测|展望|预算|\b(?:forecast|budget|outlook|guidance)\b",
                                      " ".join([table.section, *(c.text for c in qualifiers)]),
                                      re.IGNORECASE)
                 column_forecast = re.search(r"(?:19|20)\d{2}\s*[Ee](?![a-zA-Z])", period_text)
@@ -359,9 +357,13 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     or any(c.uncertain for c, match in units if match) or value is None
                     or len(cell_periods[id(cell)]) > 1,
                     "prediction": bool((column_forecast or forecast) and not explicit_actual),
-                    "restated": bool(restated),
+                    "restated": bool(restated or (correction and not original)),
                     "section": table.section, "location": location,
                 })
+    default_scope = metadata.get("scope") or primary_scope(out)
+    for row in out:
+        if row["prediction"] and not row["scope"]:
+            row["scope"] = default_scope
     return out
 
 

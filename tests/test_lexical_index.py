@@ -9,11 +9,14 @@ import asyncio
 import os
 
 import numpy as np
+import pytest
 
 os.environ["EMBEDDING_MODE"] = "mock"
 
 from app.rag import store
 from app.rag.chunker import Chunk
+
+requires_db = pytest.mark.skipif(os.getenv("FINRAG_SKIP_DB") == "1", reason="需要 PostgreSQL 或 Redis")
 
 SOURCE = "新能源-000-宁德润能-2025"
 SOURCE2 = "半导体-001-方衡半导体-2025"
@@ -59,6 +62,7 @@ async def _seed_source(source: str = SOURCE, texts: list[str] | None = None) -> 
     await store.upsert_chunks(chunks, _vec(len(chunks)))
 
 
+@requires_db
 def test_入库tf写真实词频():
     """去重必须发生在 Counter 之后：重复词要写真实 tf，而不是恒为 1。"""
 
@@ -90,6 +94,7 @@ def test_查询侧词表仍去重():
     assert len(terms) == len(set(terms))
 
 
+@requires_db
 def test_入库维护倒排索引与统计():
     async def body():
         await _seed_source()
@@ -105,6 +110,7 @@ def test_入库维护倒排索引与统计():
     _run(body)
 
 
+@requires_db
 def test_bm25_命中正确文档且支持行业过滤():
     async def body():
         await _seed_source()
@@ -126,6 +132,7 @@ def test_bm25_命中正确文档且支持行业过滤():
     _run(body)
 
 
+@requires_db
 def test_重复入库df不翻倍():
     async def body():
         await _seed_source()
@@ -144,6 +151,7 @@ def test_重复入库df不翻倍():
     _run(body)
 
 
+@requires_db
 def test_删除旧块会扣减df():
     async def body():
         await _seed_source()
@@ -164,6 +172,7 @@ def test_删除旧块会扣减df():
     _run(body)
 
 
+@requires_db
 def test_company_names包含简称与缩写():
     async def body():
         await _seed_source()
@@ -174,6 +183,7 @@ def test_company_names包含简称与缩写():
     _run(body)
 
 
+@requires_db
 def test_指标同义词扩词命中财务块():
     """问"营收"（不是"营业收入"）时，扩词必须把营收块排到现金流块前面。
 
@@ -196,6 +206,7 @@ def test_指标同义词扩词命中财务块():
     _run(body)
 
 
+@requires_db
 def test_reset_lexical_index清空统计():
     async def body():
         await _seed_source()

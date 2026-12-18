@@ -13,9 +13,15 @@
 """
 from __future__ import annotations
 
+import asyncio
+import re
+from collections.abc import Awaitable, Callable, Iterable
+from datetime import date
+
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.rag import store
+from app.rag.as_of import split_cutoff
 
 log = get_logger("retrieve")
 
@@ -37,17 +43,18 @@ def _min_max(scores: list[float]) -> list[float]:
     return [(s - lo) / (hi - lo) for s in scores]
 
 
-def detect_anchor(question: str, companies: list[str]) -> str | None:
+def detect_anchor(question: str, companies: list[str] | dict[str, str]) -> str | None:
     """从问题里识别被点到名的公司（最长匹配优先）。
 
     最长匹配优先：公司名互为前缀时（"华曜" 与 "华曜新能"），短名会
     把长名的问题错锚到短名文档上——取最长命中避免这种错位。
     问题不含任何已知公司名时返回 None（锚定不生效，回退纯语义排序）。
     """
-    hits = [c for c in companies if c and c in question]
+    hits = [c for c in companies if c and c.lower() in question.lower()]
     if not hits:
         return None
-    return max(hits, key=len)
+    name = max(hits, key=len)
+    return companies[name] if isinstance(companies, dict) else name
 
 
 def rrf_fuse(
@@ -172,7 +179,7 @@ async def keyword_weights(question: str) -> dict[str, float]:
     """
     from app.rag.store import _extract_terms, boost_metric_terms
 
-    terms = _extract_terms(question)[:12]
+    terms = _extract_terms(question)
     return boost_metric_terms(question, dict.fromkeys(terms, 1.0))
 
 
@@ -181,68 +188,144 @@ def fusion_strategy() -> str:
     return strategy if strategy in ("rrf", "rrf_rerank") else "minmax"
 
 
+def mentioned(question: str, names: Iterable[str] | dict[str, str]) -> list[str]:
+    """Keep all non-overlapping mentions, preferring the longest at each position."""
+    text = question.casefold()
+    hits = []
+    for alias in names:
+        if not alias or alias.casefold() not in text:
+            continue
+        for match in re.finditer(re.escape(alias.casefold()), text):
+            if alias.isdigit() and (
+                text[max(0, match.start() - 1):match.start()].isdigit()
+                or text[match.end():match.end() + 1].isdigit()
+            ):
+                continue
+            hits.append((match.start(), match.end(), names[alias] if isinstance(names, dict) else alias))
+    selected: list[tuple[int, int, str]] = []
+    for start, end, name in sorted(hits, key=lambda h: h[0] - h[1]):
+        if not any(start < b and a < end for a, b, _ in selected):
+            selected.append((start, end, name))
+    return list(dict.fromkeys(name for _, _, name in sorted(selected)))
+
+
+def query_years(question: str) -> list[int]:
+    return list(dict.fromkeys(map(int, re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", question))))
+
+
+Recall = Callable[[str | None, list[int]], Awaitable[tuple[list[dict], list[dict]]]]
+
+
+async def constrained_fusion(
+    recall: Recall, companies: list[str], years: list[int], top_k: int, strategy: str,
+    vw: float, kw: float,
+) -> tuple[list[dict], str]:
+    """Each issuer contributes its own candidates before global reranking."""
+    quota = max(1, top_k // max(1, len(companies)))
+    fuse_rows = rrf_fuse if strategy.startswith("rrf") else fuse
+
+    async def for_company(company: str | None) -> tuple[list[dict], bool]:
+        vectors, lexical = await recall(company, years)
+        count = len({(r["source"], r["chunk_index"]) for r in vectors + lexical})
+        relaxed = bool(years and count < quota)
+        if relaxed:
+            more_v, more_k = await recall(company, [])
+
+            def supplement(strict: list[dict], more: list[dict]) -> list[dict]:
+                seen = {(r["source"], r["chunk_index"]) for r in strict}
+                return strict + [r for r in more if (r["source"], r["chunk_index"]) not in seen]
+
+            vectors = supplement(vectors, more_v)
+            lexical = supplement(lexical, more_k)
+        ranked = fuse_rows(
+            vectors, lexical, vector_weight=vw, keyword_weight=kw, anchor=company if len(companies) == 1 else None,
+            max_per_source=max(2, quota) if len(companies) > 1 else 2,
+        )
+        for r in ranked:
+            if company and not r.get("company") and company in r["source"]:
+                r["company"] = company
+            if relaxed and r.get("report_year") in years:
+                r["score"] += 0.15 if fuse_rows is fuse else 0.003
+        return ranked, relaxed
+
+    groups = await asyncio.gather(*(for_company(c) for c in companies or [None]))
+    ranked = sorted((r for group, _ in groups for r in group), key=lambda r: -r["score"])
+    level = "relaxed_year" if any(relaxed for _, relaxed in groups) else "none"
+    return balance(ranked, companies, top_k), level
+
+
+def balance(rows: list[dict], companies: list[str], top_k: int) -> list[dict]:
+    """Reserve each available quota, then fill vacant slots by global score."""
+    if len(companies) < 2:
+        return rows
+    quota = max(1, top_k // len(companies))
+    buckets = {company: [] for company in companies}
+    rest = []
+    for row in rows:
+        bucket = buckets.get(row.get("company"))
+        if bucket is not None and len(bucket) < quota:
+            bucket.append(row)
+        else:
+            rest.append(row)
+    return [bucket[i] for i in range(quota) for bucket in buckets.values() if i < len(bucket)] + rest
+
+
 async def hybrid_search(
-    question: str, industry: str | None = None, top_k: int | None = None
+    question: str, industry: str | None = None, top_k: int | None = None,
+    *, as_of_date: date | None = None, document_id: str | None = None,
+    industries: list[str] | None = None, detail: dict | None = None,
 ) -> list[dict]:
-    """向量 + 关键词并集召回后融合重排，返回带引用编号的 chunk 列表。"""
     from app.rag.ingest import embed_query, embed_query_async
 
+    question, cutoff = split_cutoff(question, as_of_date.isoformat() if as_of_date else None)
     settings = get_settings()
     top_k = top_k or settings.retrieve_top_k
-    # FR-5：ONNX 推理放线程池，不阻塞事件循环（同步版在并发下会把 worker 卡住）。
-    # embed_in_thread=False 保留旧行为，供压测 A/B 对照。
-    qv = (
-        await embed_query_async(question)
-        if settings.embed_in_thread
-        else embed_query(question)
-    )
-    vector_rows = await store.vector_search(qv, top_k=settings.retrieve_top_k, industry=industry)
-    # IDF 加权：稀有词（指标名）比常见词（公司名）更能定位到正确块——
-    # 评测实测：没有 IDF 时问"归母净利润"捞回的是只写营业收入的概况块，
-    # answer_accuracy 卡在 63%（权重逻辑见 keyword_weights）
-
+    names = await store.company_names()
+    companies = mentioned(question, names)
+    years = query_years(question)
+    if industries is None:
+        industries = mentioned(question, await store.industry_names())
+    if industry and industry not in industries:
+        industries.append(industry)
+    qv = await embed_query_async(question) if settings.embed_in_thread else embed_query(question)
+    strategy = fusion_strategy()
+    candidates = settings.rerank_candidates if strategy == "rrf_rerank" else 0
     weights = await keyword_weights(question)
-    keyword_rows = await store.keyword_search(
-        question, top_k=settings.retrieve_keyword_k, industry=industry, weights=weights
-    )
-    # mock 模式：哈希向量不携带语义，把它混进排序只会用噪声稀释真实命中，
-    # 所以向量权重归零、走纯关键词路——mock 冒烟因此能验证真实召回逻辑。
-    # real 模式才按配置权重融合（默认 0.6/0.4，D6 评测后调）。
+
+    async def recall(company: str | None, target: list[int]) -> tuple[list[dict], list[dict]]:
+        filters = {
+            "as_of_date": date.fromisoformat(cutoff) if cutoff else None,
+            "document_id": document_id, "company": company, "years": target,
+            "industries": industries,
+        }
+        vector, keyword = await asyncio.gather(
+            store.vector_search(qv, top_k=max(top_k, settings.retrieve_top_k, candidates), **filters),
+            store.keyword_search(question, top_k=max(settings.retrieve_keyword_k, candidates),
+                                 weights=weights, **filters),
+        )
+        return vector, keyword
+
     vw = 0.0 if settings.embedding_mode == "mock" else settings.vector_weight
     kw = 1.0 if settings.embedding_mode == "mock" else settings.keyword_weight
-    # 实体锚定（D13）：问题点到哪家公司，就给该公司的块加分——
-    # 易混公司对共享前缀，纯词面打分会混排；完整实体名是可靠判别依据
-    anchor = detect_anchor(question, await store.company_names())
-    strategy = fusion_strategy()
-    if strategy in ("rrf", "rrf_rerank"):
-        ranked = rrf_fuse(
-            vector_rows, keyword_rows,
-            vector_weight=vw, keyword_weight=kw, anchor=anchor,
-        )
-        if strategy == "rrf_rerank":
-            from app.rag.rerank import rerank
+    ranked, level = await constrained_fusion(recall, companies, years, top_k, strategy, vw, kw)
+    if strategy == "rrf_rerank":
+        from app.rag.rerank import rerank
 
-            ranked = rerank(question, ranked, top_n=top_k)
-            if ranked and "rerank_score" not in ranked[0]:
-                strategy = "rrf"
-    else:
-        ranked = fuse(
-            vector_rows, keyword_rows,
-            vector_weight=vw, keyword_weight=kw, anchor=anchor,
-        )
-
-    # 引用编号 c1..cN：生成阶段强制带编号，校验阶段按编号回溯证据
-    for i, item in enumerate(ranked[:top_k]):
-        item["citation_id"] = f"c{i + 1}"
-        item["anchor"] = anchor
-        item["anchor_hit"] = bool(anchor and anchor in item["source"])
+        ranked = await asyncio.to_thread(rerank, question, ranked)
+        if ranked and "rerank_score" not in ranked[0]:
+            strategy = "rrf"
+        ranked = balance(ranked, companies, top_k)
+    rows = ranked[:top_k]
+    for i, item in enumerate(rows, 1):
+        item["citation_id"] = f"c{i}"
+        item["anchor"] = companies[0] if len(companies) == 1 else None
+        item["anchor_hit"] = item.get("company") in companies
         item["retrieval_strategy"] = strategy
-    log.info(
-        "retrieve.done",
-        extra={"context": {
-            "vector": len(vector_rows), "keyword": len(keyword_rows),
-            "fused": len(ranked[:top_k]), "industry": industry,
-            "strategy": strategy,
-        }},
-    )
-    return ranked[:top_k]
+    if detail is not None:
+        detail.update(
+            filters_applied={"companies": companies, "industries": industries,
+                             "years": years, "as_of_date": cutoff},
+            fallback_level=level,
+            per_entity_counts={c: sum(r.get("company") == c for r in rows) for c in companies},
+        )
+    return rows

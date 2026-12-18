@@ -217,11 +217,16 @@ class OpenAILLM:
     def _complete(self, prompt: str, **kwargs: Any) -> str:
         self.calls += 1
         _count_call()
+        messages = [{"role": "user", "content": prompt}]
+        if kwargs.get("review") and "\n" in prompt:
+            instructions, data = prompt.split("\n", 1)
+            messages = [{"role": "system", "content": instructions}, {"role": "user", "content": data}]
         resp = self._client.chat.completions.create(
             model=kwargs.get("model") or self._model,
-            messages=[{"role": "user", "content": prompt}],
+            messages=messages,
             temperature=kwargs.get("temperature", 0.1),
             timeout=kwargs.get("timeout", LLM_TIMEOUT_S),
+            **({"response_format": kwargs["response_format"]} if "response_format" in kwargs else {}),
         )
         _count_tokens(getattr(resp, "usage", None))
         return resp.choices[0].message.content or ""
@@ -242,12 +247,19 @@ def _mock_review(prompt: str) -> str:
         citations = re.findall(r"\[(c\d+)\]", item["text"])
         found = [cid for cid in citations if cid in valid]
         decision = "supported" if found and citations == found else "missing"
+        # The mock only endorses verbatim causal statements in the cited source.
+        if re.search(r"由于|因为|归因|导致|造成|驱动|主要原因", item["text"]):
+            claim = re.sub(r"\[c\d+\]|^\d+\.\s*", "", item["text"]).strip(" 。")
+            if not any(claim in c["text"] for c in payload["evidence"] if c["citation_id"] in found):
+                decision = "missing"
         if item["text"] == "根据检索到的研报内容。":
             decision = "non_claim"
         checks.append({"id": item["id"], "decision": decision, "citations": found, "reason": ""})
     answers = [{"id": check["id"], "citations": check["citations"]}
                for check in checks if check["decision"] == "supported"]
-    return json.dumps({"coverage": coverage, "checks": checks, "answers": answers})
+    failed = coverage != "complete" or any(c["decision"] == "missing" for c in checks)
+    return json.dumps({"coverage": coverage, "checks": checks, "answers": answers,
+                       "failure_class": "generation_error" if failed else None, "missing_slot": None})
 
 
 def _extract_field(prompt: str, field: str) -> str:

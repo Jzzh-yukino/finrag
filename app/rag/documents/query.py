@@ -9,10 +9,24 @@ from decimal import ROUND_HALF_UP, Decimal
 from itertools import pairwise
 
 from app.core.config import get_settings
+from app.rag.accounting_ontology import accounting_kind
 from app.rag.answer_review import review_attribution
+from app.rag.as_of import available_by, split_cutoff
 from app.rag.documents.assistance import rank_candidates
 from app.rag.documents.catalog import select_passages, select_values
 from app.rag.documents.tables import YEAR, scope_of
+from app.rag.units import comparable_units, converted_value
+
+
+def _requests_self_forecast(question: str) -> bool:
+    """Quoted outlooks and instructions not to forecast are not self-forecast requests."""
+    for match in re.finditer(r"(?:帮我|替我|请|你|自行)\s*预测", question):
+        if not re.search(
+            r"(?:不|不要|请勿|禁止|无需|避免|不能|不得|别|不需要)(?:再|你)?\s*$",
+            question[:match.start()],
+        ):
+            return True
+    return bool(re.match(r"^预测(?!报告|表|值|数据).{0,40}未来.{0,6}年", question))
 
 _METRIC_ALIASES = {
     "营业收入": ("营业收入", "营收", "总收入"),
@@ -55,16 +69,16 @@ def _distinct(rows: list[dict]) -> list[dict]:
 def _comparable(a: dict, b: dict, *, cross_quarter: bool = False) -> bool:
     company = a["document"]["company"]
     return (
-        a["scope"] == b["scope"] and a["unit"] == b["unit"]
+        a["scope"] == b["scope"] and comparable_units(a["unit"], b["unit"])
         and (a["document"]["id"] == b["document"]["id"]
-             or bool(company and company == b["document"]["company"]))
+             or bool(company and company.casefold() == b["document"]["company"].casefold()))
         and (a.get("fiscal_year_end") or "12月31日") == (b.get("fiscal_year_end") or "12月31日")
         and (cross_quarter or _period_type(a["period"]) == _period_type(b["period"]))
     )
 
 
 def _period_type(period: str) -> str:
-    period = re.sub(r"调整[前后]|重述[前后]|追溯调整", "", period)
+    period = re.sub(r"追溯调整|调整[前后]|更正[前后]|经?重述[前后]?|restated", "", period, flags=re.IGNORECASE)
     return YEAR.sub("", period).strip(" 年度()（）")
 
 
@@ -183,7 +197,16 @@ def _scope(text: str, metrics: list[str]) -> str:
 def _operands(question: str, years: list[int], metrics: list[str], rows: list[dict]) -> list[Operand]:
     mentions = list(YEAR.finditer(question))
     if len(mentions) <= 1:
-        clauses = re.split(r"减去|减(?=\s*(?:合并|母公司))|[和与、]", question)
+        # Consume complete labels first so 研究与开发费用 stays in one clause.
+        names = "|".join(map(re.escape, sorted(metrics, key=len, reverse=True)))
+        splitter = re.compile(rf"(?P<label>{names or '(?!)'})|减去|减(?=\s*(?:合并|母公司))|[和与、]", re.IGNORECASE)
+        clauses = []
+        start = 0
+        for match in splitter.finditer(question):
+            if not match["label"]:
+                clauses.append(question[start:match.start()])
+                start = match.end()
+        clauses.append(question[start:])
         clauses = [(clause, _metrics(clause, rows) or metrics) for clause in clauses]
         if len(clauses) == 2 and all(len(labels) == 1 for _, labels in clauses):
             periods = [_granularity(clause) for clause, _ in clauses]
@@ -243,6 +266,12 @@ def _present(rows: list[dict], answer: str, *, missing: str = "") -> dict:
             "section_path": row["section"], "score": 1.0,
             "text": f"{doc['company']} {row['scope']} {row['period']} {row['metric']}：{shown}",
             "metric": row["metric"],
+            "operand": {"label": f"{row['period']}{row['scope']}{row['metric']}"
+                        + ("（重述）" if row["restated"] else ""),
+                        "value": _fmt(row["value"]), "unit": row["unit"]} if _usable(row) else None,
+            "company": doc["company"], "is_restated": row["restated"],
+            "is_forecast": row["prediction"],
+            "filing_date": doc["metadata"].get("filing_date") or doc["metadata"].get("report_date"),
             "scope": row["scope"], "period": row["period"],
             "location": row["location"], "document_id": doc["id"],
             "original_url": f"/documents/{doc['id']}/original",
@@ -254,7 +283,12 @@ def _present(rows: list[dict], answer: str, *, missing: str = "") -> dict:
     }
 
 
-async def answer_disclosure(question: str, documents: list[dict]) -> dict:
+async def answer_disclosure(question: str, documents: list[dict], *, as_of_date: str | None = None) -> dict:
+    question, cutoff = split_cutoff(question, as_of_date)
+    if cutoff:
+        documents = [d for d in documents if available_by(d, cutoff)]
+    for filename in sorted({d["filename"] for d in documents if d.get("filename")}, key=len, reverse=True):
+        question = re.sub(re.escape(filename), " ", question, flags=re.IGNORECASE)
     result = await _answer_values(question, documents)
     if result["status"] != "done" or not re.search(r"为什么|为何|原因|归因", question):
         return result
@@ -338,7 +372,7 @@ async def _include_attributed_reason(
                 continue
             if movement["amount"] and (rate is None or not movement["basis"]
                                       or movement["unit"] not in {"%", "％"}
-                                      or Decimal(movement["amount"]) != abs(rate)):
+                                      or not _matches_rounding(abs(rate), movement["amount"])):
                 continue
             if re.search(r"并非|不是|尚未|是否|可能|假设|预测|预计|环比", quote):
                 continue
@@ -353,6 +387,8 @@ async def _include_attributed_reason(
         "citation_id": cite, "source": doc["filename"], "section_path": heading or "正文",
         "text": "\n".join(filter(None, (heading, evidence["text"]))),
         "score": 1.0, "location": evidence["location"],
+        "company": doc["company"],
+        "filing_date": doc["metadata"].get("filing_date") or doc["metadata"].get("report_date"),
         "document_id": doc_id, "original_url": f"/documents/{doc_id}/original",
     }
     if doc["metadata"].get("external_text_review") is True and get_settings().llm_mode == "real":
@@ -425,10 +461,10 @@ def _matches_rounding(exact: Decimal, stated: str) -> bool:
 async def _answer_values(question: str, documents: list[dict]) -> dict:
     if not documents:
         return _present([], "未找到与问题主体吻合的指定版本。", missing="指定版本未匹配")
-    own_forecast = bool(re.search(r"帮我预测|请预测|替我预测|你预测|自行预测", question))
+    own_forecast = _requests_self_forecast(question)
     if re.search(r"环比|复合增长率|年化增长率", question):
         return _present([], "缺少支持该运算的明确计算口径。", missing="运算超出可计算范围")
-    if len({d["company"] for d in documents}) > 1 or (
+    if len({d["company"].casefold() for d in documents}) > 1 or (
         len(documents) > 1 and re.search(r"这份|这本|该份|该报告", question)
     ):
         return _present([], "请指定一个公司和报告版本。", missing="资料范围不明确")
@@ -535,58 +571,51 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
             gap = f"缺少 {period_label}{metric}的报表口径"
         return _present(rows[:2], gap + "。", missing=gap)
     if yoy:
-        pairs = [(r, p) for r in current for p in rows
-                 if p["year"] == year - 1 and _usable(p)
-                 and p["document"]["id"] == r["document"]["id"]
-                 and _comparable(r, p)]
+        r = _resolve_effective_version(current)
+        prior = [p for p in rows if p["year"] == year - 1 and _usable(p)
+                 and r and p["scope"] == r["scope"]]
         supplement = []
-        if not pairs:
+        # An independent correction may supersede even an embedded comparative column.
+        if r and (not prior or len(documents) > 1):
             started = time.perf_counter()
-            prior = await select_values(documents, [year - 1], metric=metric)
-            supplement = [{
-                "node": "disclosure_supplement",
-                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-                "detail": {"missing": "上期可比披露值", "year": year - 1},
-            }]
-            prior = [p for p in prior if _usable(p) and p["prediction"] == disclosed_prediction
-                     and not p["restated"] and _matches_period(p, granularity)
-                     and _in_source(p, section, worksheet)]
-            pairs = [(r, p) for r in _distinct(current) for p in _distinct(prior)
-                     if _comparable(r, p)]
-        unique_pairs = {}
-        for r, p in pairs:
-            key = (r["document"]["company"], r["scope"], r["unit"], Decimal(r["value"]),
-                   Decimal(p["value"]), r["period"], p["period"], r["restated"], p["restated"])
-            unique_pairs.setdefault(key, (r, p))
-        if len(unique_pairs) == 1:
-            r, p = next(iter(unique_pairs.values()))
+            extra = await select_values(documents, [year - 1], metric=metric)
+            if not prior:
+                supplement.append({
+                    "node": "disclosure_supplement",
+                    "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                    "detail": {"missing": "上期可比披露值", "year": year - 1},
+                })
+            prior.extend(p for p in extra if _usable(p) and p["prediction"] == disclosed_prediction
+                         and _matches_period(p, granularity) and p["scope"] == r["scope"]
+                         and _in_source(p, section, worksheet))
+        p = _resolve_effective_version(prior)
+        if r and p and _comparable(r, p):
             if r.get("fiscal_year_end"):
                 period_label = r["period"]
-            a, b = Decimal(r["value"]), Decimal(p["value"])
+            a, b = Decimal(r["value"]), converted_value(p, r["unit"])
             if b > 0:
                 value = _percent(a - b, b)
                 answer = (
-                    f"根据披露值计算，{period_label}{metric}同比增减率为 {_fmt(value)}%。"
+                    f"根据披露值计算{_version_note([r, p])}，{period_label}{metric}同比增减率为 {_fmt(value)}%。"
                     f"({_fmt(a)} − {_fmt(b)}) ÷ {_fmt(b)} = {_fmt(value)}%。"
-                    f"本期 {_fmt(a)}{r['unit']} [c1]，上期 {_fmt(b)}{p['unit']} [c2]。"
+                    f"本期 {_fmt(a)}{r['unit']} [c1]，上期 {_fmt(p['value'])}{p['unit']} [c2]。"
                 )
                 return {**_present([r, p], answer), "trace": supplement, "change_rate": value,
                         "yoy_operands": (a, b, r["unit"])}
             gap = "分母为零，无法计算同比增长率" if b == 0 else "上期为负，缺少增长率计算口径"
             answer = (
-                f"{gap}。本期 {_fmt(a)}{r['unit']} [c1]，上期 {_fmt(b)}{p['unit']} [c2]，"
+                f"{gap}{_version_note([r, p])}。本期 {_fmt(a)}{r['unit']} [c1]，上期 {_fmt(p['value'])}{p['unit']} [c2]，"
                 f"差额 {_fmt(a - b)}{r['unit']}。"
             )
             return {**_present([r, p], answer, missing=gap), "trace": supplement}
         prior_label = _display_period(year - 1, granularity)
         gap = f"缺少可唯一核实的 {prior_label}可比{metric}披露值"
-        if len(_distinct(current)) != 1:
+        if not r:
             return {**_present([], gap + "。", missing=gap), "trace": supplement}
-        r = current[0]
         if r.get("fiscal_year_end"):
             period_label = r["period"]
         return {**_present(
-            [r], f"{period_label}{metric}为 {_fmt(r['value'])}{r['unit']} [c1]。{gap}。",
+            [r], f"{period_label}{metric}{_version_note([r])}为 {_fmt(r['value'])}{r['unit']} [c1]。{gap}。",
             missing=gap,
         ), "trace": supplement}
     current = _distinct(current)
@@ -598,7 +627,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     if disclosed_prediction:
         meta = row["document"]["metadata"]
         publisher = meta.get("publisher") or row["document"]["company"]
-        reported = meta.get("report_date")
+        reported = meta.get("filing_date") or meta.get("report_date")
         if not publisher or not reported:
             gap = "缺少预测发布方或披露日期"
             return _present([row], gap + "。", missing=gap)
@@ -616,13 +645,50 @@ def _percent(a: Decimal, b: Decimal) -> Decimal:
 
 def _balance_sheet(row: dict) -> bool:
     name = " ".join(row["section"].casefold().split())
-    return name in {"balance sheet", "consolidated balance sheet", "资产负债表", "合并资产负债表", "母公司资产负债表"}
+    return bool(re.search(r"资产负债表|balance sheets?|statements? of financial position", name))
+
+
+def _version_note(rows: list[dict]) -> str:
+    return "（采用重述/更正后披露值）" if any(r["restated"] for r in rows) else ""
+
+
+def _resolve_effective_version(rows: list[dict]) -> dict | None:
+    """Only corrections can supersede values within one comparable disclosure."""
+    if not rows or any(not _comparable(rows[0], row) for row in rows[1:]):
+        return None
+    if len({(r["metric"].casefold(), r["year"], r["prediction"]) for r in rows}) != 1:
+        return None
+    originals = [r for r in rows if not r["restated"]]
+    changes = [r for r in rows if r["restated"]]
+    unit = rows[0]["unit"]
+    if len({converted_value(r, unit) for r in originals}) > 1:
+        return None
+    if not changes:
+        return originals[0]
+
+    def reported(row: dict) -> str:
+        meta = row["document"]["metadata"]
+        return meta.get("filing_date") or meta.get("report_date") or ""
+
+    if any(
+        original["document"]["id"] != change["document"]["id"]
+        for original in originals if reported(original)
+        for change in changes if not reported(change)
+    ):
+        return None
+    if len({converted_value(r, unit) for r in changes}) > 1 and not all(map(reported, changes)):
+        return None
+    latest = max(map(reported, changes))
+    if latest and latest < max(map(reported, originals), default=""):
+        return None
+    winners = [r for r in changes if reported(r) == latest]
+    return winners[0] if len({converted_value(r, unit) for r in winners}) == 1 else None
 
 
 def _calculate(operation: str, operands: list[Operand], rows: list[dict]) -> dict:
-    options = [_distinct([r for r in rows if _usable(r) and operand.matches(r)])
+    options = [_resolve_effective_version([r for r in rows if _usable(r) and operand.matches(r)])
                for operand in operands]
-    confirmed = [group[0] for group in options if len(group) == 1]
+    confirmed = [r for r in options if r]
     references = "，".join(
         f"{row['period']}{row['scope']}{row['metric']} {_fmt(row['value'])}{row['unit']} [c{i}]"
         for i, row in enumerate(confirmed, 1)
@@ -645,7 +711,7 @@ def _calculate(operation: str, operands: list[Operand], rows: list[dict]) -> dic
                                           confirmed):
         gap = "无法确认明细互斥，合计可能重复计入重叠项目"
         return _present(confirmed, gap + "。", missing=gap)
-    nums = [Decimal(r["value"]) for r in confirmed]
+    nums = [converted_value(r, first["unit"]) for r in confirmed]
     unit = first["unit"]
     suffix = ""
     if operation == "sum":
@@ -668,13 +734,29 @@ def _calculate(operation: str, operands: list[Operand], rows: list[dict]) -> dic
         unit = "%"
         suffix = "（百分比）"
     return _present(confirmed, (
-        f"根据披露值计算，{formula} = {_fmt(value)}{unit}{suffix}。操作数：{references}。"
+        f"根据披露值计算{_version_note(confirmed)}，{formula} = {_fmt(value)}{unit}{suffix}。操作数：{references}。"
     ))
 
 
 def _can_sum(metrics: list[str], rows: list[dict]) -> bool:
-    if rows[0]["unit"] in {"%", "倍"} or rows[0]["unit"].endswith("/股"):
+    if len(rows) < 2:
         return False
+    periods = {(r["year"], _period_type(r["period"])) for r in rows}
+    if len(metrics) == 1 and len(periods) != len(rows):
+        return False
+    if len({(r["metric"], r["year"], _period_type(r["period"])) for r in rows}) != len(rows):
+        return False
+    for row in rows:
+        kind = accounting_kind(row["metric"], row["unit"], row["section"])
+        if kind in {"ratio_non_additive", "per_share"}:
+            return False
+        if len(periods) > 1:
+            if (_balance_sheet(row) or row.get("period_kind") == "point"
+                    or kind == "stock_point_in_time"):
+                return False
+            groups = row["document"]["metadata"].get("additive_groups", [])
+            if kind != "flow_additive" and not any(row["metric"] in group for group in groups):
+                return False
     if len(metrics) == 1:
         return all(not _period_type(row["period"]) for row in rows)
     # 数据维护者可在导入清单明确声明互斥的同一张表内明细项。

@@ -1,6 +1,7 @@
 """目录入库后，通过真实 HTTP 契约验证财务答案。"""
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -314,7 +315,8 @@ def test_html_grouped_quarter_and_year_headers_bind_each_value_to_its_source(tmp
 
 def test_html_interim_header_keeps_quarter_cumulative_and_snapshot_separate(tmp_path, client):
     report = tmp_path / "中期表头公司.html"
-    report.write_text("""<div>CONSOLIDATED STATEMENTS OF INCOME</div>
+    # Identical file bytes would retain the fiscal-year override from an earlier run.
+    report.write_text(f"""<!-- {uuid.uuid4().hex} --><div>CONSOLIDATED STATEMENTS OF INCOME</div>
     <div>(In millions, unaudited)</div><table>
     <tr><th></th><th>Quarter Ended June 30,</th><th>Year to Date June 30,</th></tr>
     <tr><th></th><th>2024</th><th>2024</th></tr>
@@ -678,11 +680,14 @@ def test_word_number_can_be_verified_in_the_original(tmp_path, client):
     for row, values in zip(table.rows, [("项目", "2024年度"), ("营业收入", "39.6")]):
         for cell, value in zip(row.cells, values):
             cell.text = value
-    original = tmp_path / "丁桐公司年报.docx"
+    # Keep name-based retrieval while making the source unique across repeated DB runs.
+    company = "丁桐" + "".join(secrets.choice("甲乙丙丁戊己庚辛壬癸") for _ in range(8)) + "公司"
+    doc.core_properties.identifier = company
+    original = tmp_path / f"{company}年报.docx"
     doc.save(original)
     imported = import_directory(tmp_path)[0]
     assert imported["status"] == "imported", imported
-    response = client.post("/ask/sync", json={"question": "丁桐公司2024年营收是多少？"}).json()
+    response = client.post("/ask/sync", json={"question": f"{company}2024年营收是多少？"}).json()
     assert response["status"] == "done", response
     assert "39.6亿元" in response["answer"]
     cite = response["citations"][0]
@@ -1589,6 +1594,7 @@ def test_chart_uses_printed_labels_and_never_estimates_bar_height(tmp_path, clie
         data = BytesIO()
         image.save(data, format="PNG")
         html = (
+            f"<!-- {uuid.uuid4().hex} -->"
             "<h2>Consolidated chart</h2><p>Metric: Revenue</p><p>Unit: CNY</p>"
             f'<img src="data:image/png;base64,{b64encode(data.getvalue()).decode()}">'
         )

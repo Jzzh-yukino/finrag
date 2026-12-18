@@ -16,16 +16,26 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from datetime import date
+from typing import Any
 
 import asyncpg
 import numpy as np
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.rag.accounting_ontology import accounting_kind
 from app.rag.chunker import Chunk
+from app.rag.units import normalize_fact
 
 log = get_logger("store")
+
+# holdout_v2 pgvector audit: use a larger graph on new indexes only.
+# Existing valid indexes stay online until an explicitly scheduled rebuild.
+HNSW_EF_SEARCH = 200
+HNSW_M = 24
+HNSW_EF_CONSTRUCTION = 128
 
 QUERY_TRACES_SQL = """
 CREATE TABLE IF NOT EXISTS rag.query_traces (
@@ -49,6 +59,11 @@ CREATE TABLE IF NOT EXISTS rag.query_traces (
     node_spans        JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE rag.query_traces
+    ADD COLUMN IF NOT EXISTS as_of_date TEXT,
+    ADD COLUMN IF NOT EXISTS failure_class TEXT,
+    ADD COLUMN IF NOT EXISTS re_retrieved BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS estimated_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0;
 CREATE INDEX IF NOT EXISTS query_traces_created_idx ON rag.query_traces (created_at DESC);
 CREATE INDEX IF NOT EXISTS query_traces_route_status_idx ON rag.query_traces (route, status);
 """
@@ -93,6 +108,8 @@ CREATE TABLE IF NOT EXISTS rag.facts (
     chunk_index INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE rag.facts ADD COLUMN IF NOT EXISTS currency TEXT;
+ALTER TABLE rag.facts ADD COLUMN IF NOT EXISTS canonical_value NUMERIC;
 CREATE INDEX IF NOT EXISTS facts_metric_year_idx ON rag.facts(metric, year);
 CREATE INDEX IF NOT EXISTS facts_source_idx ON rag.facts(source);
 
@@ -132,13 +149,55 @@ CREATE TABLE IF NOT EXISTS rag.corpus_stats (
 );
 """
 
+UNIFIED_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS rag.entities (
+    company_id TEXT PRIMARY KEY,
+    canonical_name TEXT NOT NULL,
+    industry TEXT,
+    aliases JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+CREATE INDEX IF NOT EXISTS entity_name_idx ON rag.entities(lower(canonical_name));
+CREATE INDEX IF NOT EXISTS entity_alias_idx ON rag.entities USING gin(lower(aliases::text) gin_trgm_ops);
+ALTER TABLE rag.documents
+    ADD COLUMN IF NOT EXISTS disclosure_doc_id TEXT REFERENCES rag.disclosure_documents(id) ON DELETE CASCADE,
+    ADD COLUMN IF NOT EXISTS company_id TEXT,
+    ADD COLUMN IF NOT EXISTS filing_date DATE,
+    ADD COLUMN IF NOT EXISTS document_type TEXT,
+    ADD COLUMN IF NOT EXISTS supersedes_document_id TEXT,
+    ADD COLUMN IF NOT EXISTS default_scope TEXT,
+    ADD COLUMN IF NOT EXISTS default_currency TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS documents_disclosure_idx ON rag.documents(disclosure_doc_id);
+CREATE INDEX IF NOT EXISTS documents_company_idx ON rag.documents(company_id, filing_date);
+ALTER TABLE rag.facts
+    ADD COLUMN IF NOT EXISTS company_id TEXT,
+    ADD COLUMN IF NOT EXISTS document_id TEXT,
+    ADD COLUMN IF NOT EXISTS period_start DATE,
+    ADD COLUMN IF NOT EXISTS period_end DATE,
+    ADD COLUMN IF NOT EXISTS period_kind TEXT,
+    ADD COLUMN IF NOT EXISTS scope TEXT,
+    ADD COLUMN IF NOT EXISTS accounting_kind TEXT,
+    ADD COLUMN IF NOT EXISTS is_restated BOOLEAN DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS is_forecast BOOLEAN DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS filing_date DATE,
+    ADD COLUMN IF NOT EXISTS uncertain BOOLEAN DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS location JSONB;
+ALTER TABLE rag.chunks
+    ADD COLUMN IF NOT EXISTS company_id TEXT,
+    ADD COLUMN IF NOT EXISTS document_id TEXT,
+    ADD COLUMN IF NOT EXISTS report_year INT,
+    ADD COLUMN IF NOT EXISTS filing_date DATE,
+    ADD COLUMN IF NOT EXISTS location JSONB;
+CREATE INDEX IF NOT EXISTS chunks_entity_year_idx ON rag.chunks(company_id, report_year);
+CREATE INDEX IF NOT EXISTS chunks_doc_idx ON rag.chunks(document_id);
+"""
+
 _pool: asyncpg.Pool | None = None
 # 公司名缓存（实体锚定用）：进程内，60s TTL，见 company_names()
-_company_cache: list[str] | None = None
+_company_cache: dict[str, str] | None = None
 _company_cache_at: float = 0.0
 
 
-async def _ensure_hnsw_opclass(conn) -> None:
+async def _ensure_hnsw_opclass(conn: asyncpg.Connection) -> None:
     """确保 HNSW 索引存在且算子类与查询运算符匹配（ADR-08，Python 侧条件执行）。"""
     row = await conn.fetchrow(
         """
@@ -146,7 +205,7 @@ async def _ensure_hnsw_opclass(conn) -> None:
         FROM pg_index i
         JOIN pg_class c ON c.oid = i.indexrelid
         JOIN pg_class t ON t.oid = i.indrelid
-        JOIN pg_opclass op ON op.oid = i.indclass[1]
+        JOIN pg_opclass op ON op.oid = i.indclass[0]
         WHERE t.relnamespace = 'rag'::regnamespace
           AND t.relname = 'chunks'
           AND c.relname = 'chunks_embedding_hnsw'
@@ -159,7 +218,8 @@ async def _ensure_hnsw_opclass(conn) -> None:
         await conn.execute("DROP INDEX IF EXISTS rag.chunks_embedding_hnsw")
     await conn.execute(
         "CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw "
-        "ON rag.chunks USING hnsw (embedding vector_cosine_ops)"
+        "ON rag.chunks USING hnsw (embedding vector_cosine_ops) "
+        f"WITH (m={HNSW_M}, ef_construction={HNSW_EF_CONSTRUCTION})"
     )
 
 async def init_store(dsn: str | None = None) -> asyncpg.Pool:
@@ -182,6 +242,7 @@ async def init_store(dsn: str | None = None) -> asyncpg.Pool:
         from app.rag.documents.catalog import SCHEMA_SQL as DISCLOSURE_SCHEMA_SQL
 
         await conn.execute(DISCLOSURE_SCHEMA_SQL)
+        await conn.execute(UNIFIED_SCHEMA_SQL)
         # 旧库升级：RW-1 给 rag.facts 增加 chunk_index（CREATE IF NOT EXISTS 不改旧表）
         await conn.execute(
             "ALTER TABLE rag.facts ADD COLUMN IF NOT EXISTS"
@@ -237,78 +298,124 @@ def _vec_literal(vec: np.ndarray) -> str:
 async def upsert_document(
     source: str, title: str, industry: str | None, report_date: str | None, meta: dict
 ) -> None:
-    # asyncpg 不会把 str 自动转成 DATE（报 DataError），显式解析
+    async with get_pool().acquire() as conn, conn.transaction():
+        await write_document(conn, source, title, industry, report_date, meta)
+    invalidate_company_cache()
+
+
+async def write_document(
+    conn: asyncpg.Connection, source: str, title: str, industry: str | None,
+    report_date: str | None, meta: dict, *, disclosure_id: str | None = None,
+) -> None:
+    """Use a content key for disclosures so filenames may repeat across issuers."""
     parsed_date = date.fromisoformat(report_date) if report_date else None
-    meta_json = json.dumps(meta, ensure_ascii=False)  # asyncpg 不自动序列化 JSONB
-    pool = get_pool()
-    async with pool.acquire() as conn:
+    filed = date.fromisoformat(meta["filing_date"]) if meta.get("filing_date") else parsed_date
+    parts = source.split("-")
+    name = meta.get("short") or meta.get("company") or (
+        parts[2] if not disclosure_id and len(parts) >= 3 else ""
+    )
+    if not name and not disclosure_id:
+        name = title or source
+    company_id = meta.get("company_id") or (name.casefold() if name else None)
+    if company_id and name:
+        aliases = [name, meta.get("abbr"), meta.get("code"), meta.get("full"),
+                   *meta.get("aliases", [])]
         await conn.execute(
             """
-            INSERT INTO rag.documents (source, title, industry, report_date, meta)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (source) DO UPDATE SET
-                title = EXCLUDED.title,
-                industry = EXCLUDED.industry,
-                report_date = EXCLUDED.report_date,
-                meta = EXCLUDED.meta
-            """,
-            source, title, industry, parsed_date, meta_json,
+            INSERT INTO rag.entities AS e(company_id, canonical_name, industry, aliases)
+            VALUES ($1,$2,$3,$4)
+            ON CONFLICT (company_id) DO UPDATE SET
+                industry=COALESCE(EXCLUDED.industry,e.industry),
+                aliases=(SELECT jsonb_agg(DISTINCT a ORDER BY a)
+                         FROM jsonb_array_elements(e.aliases || EXCLUDED.aliases) AS a)
+            """, company_id, name, industry, json.dumps(sorted({str(a) for a in aliases if a})),
         )
+    await conn.execute(
+        """
+        INSERT INTO rag.documents
+            (source, title, industry, report_date, meta, disclosure_doc_id, company_id,
+             filing_date, document_type, supersedes_document_id, default_scope, default_currency)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        ON CONFLICT (source) DO UPDATE SET
+            title=EXCLUDED.title, industry=EXCLUDED.industry, report_date=EXCLUDED.report_date,
+            meta=EXCLUDED.meta, disclosure_doc_id=EXCLUDED.disclosure_doc_id,
+            company_id=EXCLUDED.company_id, filing_date=EXCLUDED.filing_date,
+            document_type=EXCLUDED.document_type, supersedes_document_id=EXCLUDED.supersedes_document_id,
+            default_scope=EXCLUDED.default_scope, default_currency=EXCLUDED.default_currency
+        """,
+        source, title, industry, parsed_date, json.dumps(meta, ensure_ascii=False), disclosure_id,
+        company_id, filed, meta.get("document_type") or ("annual_report" if disclosure_id else "research_report"),
+        meta.get("supersedes_document_id"), meta.get("scope") or (None if disclosure_id else "合并"),
+        meta.get("currency") or (None if disclosure_id else "CNY"),
+    )
 
 
 async def upsert_facts(source: str, facts: list[dict]) -> None:
-    """重建一篇文档的结构化事实（FR-10）。
+    async with get_pool().acquire() as conn, conn.transaction():
+        await write_facts(conn, source, facts)
 
-    facts 元素：{fact_id, year, metric, segment, value, unit, answer, chunk_index}。
-    先删后插：文档重灌时旧事实不能残留，否则聚合会拿到过期数字。
-    """
-    pool = get_pool()
-    async with pool.acquire() as conn, conn.transaction():
-        await conn.execute("DELETE FROM rag.facts WHERE source = $1", source)
-        if facts:
-            await conn.executemany(
-                """
-                INSERT INTO rag.facts
-                    (fact_id, source, year, metric, segment, value, unit, answer,
-                     chunk_index)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                """,
-                [
-                    (
-                        f["fact_id"], source, f["year"], f["metric"],
-                        f.get("segment"), f["value"], f.get("unit", ""),
-                        f["answer"], int(f.get("chunk_index", 0)),
-                    )
-                    for f in facts
-                ],
+
+def fact_kind(metric: str, unit: str, section: str = "") -> str | None:
+    return {"flow_additive": "flow", "stock_point_in_time": "stock",
+            "ratio_non_additive": "ratio", "per_share": "per_share"}.get(
+                accounting_kind(metric, unit, section)
             )
 
 
-async def aggregate_facts(
-    metric: str, year: int, industry: str | None = None, direction: str = "max"
-) -> dict | None:
-    """跨文档聚合：某指标/年份/行业下最大（或最小）值及其来源。
+async def write_facts(conn: asyncpg.Connection, source: str, facts: list[dict]) -> None:
+    await conn.execute("DELETE FROM rag.facts WHERE source = $1", source)
+    if not facts:
+        return
+    await conn.executemany(
+        """
+        INSERT INTO rag.facts
+            (fact_id, source, year, metric, segment, value, unit, answer, chunk_index,
+             company_id, document_id, filing_date, period_start, period_end, period_kind, scope,
+             accounting_kind, is_restated, is_forecast, uncertain, location, currency, canonical_value)
+        SELECT $1, d.source, $3, $4, $5, $6, $7, $8, $9, d.company_id,
+               COALESCE(d.disclosure_doc_id, d.source), d.filing_date, $10, $11, $12,
+               COALESCE($13, d.default_scope), $14, $15, $16, $17, $18, $19, $20
+          FROM rag.documents d WHERE d.source=$2
+        """,
+        [
+            (
+                f["fact_id"], source, f["year"], f["metric"], f.get("segment"),
+                f["value"], f.get("unit") or "", f["answer"], int(f.get("chunk_index", 0)),
+                f.get("period_start", date(f["year"], 1, 1)),
+                f.get("period_end", date(f["year"], 12, 31)), f.get("period_kind", "annual"),
+                f.get("scope"), f.get("accounting_kind") or fact_kind(f["metric"], f.get("unit") or ""),
+                f.get("is_restated", False), f.get("is_forecast", False), f.get("uncertain", False),
+                json.dumps(f["location"]) if f.get("location") else None, *normalize_fact(f),
+            )
+            for f in facts
+        ],
+    )
 
-    只查 segment IS NULL 的整公司口径事实；分业务事实是另一个维度，
-    混进来会把"某业务收入"当成公司营收。
-    """
-    order = "DESC" if direction == "max" else "ASC"
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            f"""
-            SELECT f.source, f.value, f.unit, f.answer, f.metric, f.year, f.chunk_index,
-                   d.title, d.industry
-              FROM rag.facts f
-              JOIN rag.documents d ON d.source = f.source
-             WHERE f.metric = $1 AND f.year = $2 AND f.segment IS NULL
-               AND ($3::text IS NULL OR d.industry = $3)
-             ORDER BY f.value {order}
-             LIMIT 1
-            """,
-            metric, year, industry,
+
+async def aggregate_facts(
+    metric: str, year: int, industry: str | None = None, direction: str = "max",
+    *, as_of_date: date | None = None, top_n: int = 1, scope: str = "合并",
+    period_kind: str = "annual", currency: str | None = None, companies: tuple[str, ...] = (),
+) -> dict | None:
+    from app.rag.sql_aggregate import aggregate
+
+    async with get_pool().acquire() as conn:
+        return await aggregate(
+            conn, metric, year, industry, direction, as_of_date=as_of_date, top_n=top_n,
+            scope=scope, period_kind=period_kind, currency=currency, companies=companies,
         )
-    return dict(row) if row else None
+
+
+async def industry_names() -> tuple[str, ...]:
+    from app.rag.aggregate import industry_words
+
+    if _pool is None:
+        return industry_words()
+    rows = await get_pool().fetch(
+        "SELECT industry FROM rag.entities WHERE industry IS NOT NULL "
+        "UNION SELECT industry FROM rag.documents WHERE industry IS NOT NULL"
+    )
+    return tuple(dict.fromkeys([*(r["industry"] for r in rows if r["industry"]), *industry_words()]))
 
 
 async def chunks_for_source(source: str) -> list[dict]:
@@ -336,35 +443,58 @@ async def upsert_chunks(chunks: list[Chunk], vectors: np.ndarray) -> int:
         raise ValueError("chunks 与 vectors 数量不一致")
     if not chunks:
         return 0
-    pool = get_pool()
-    async with pool.acquire() as conn, conn.transaction():
-        old_ids = [
-            r["id"] for r in await conn.fetch(
-                "SELECT id FROM rag.chunks WHERE source = $1", chunks[0].source
-            )
-        ]
-        if old_ids:
-            await _decay_term_df(conn, old_ids)
-        await conn.execute("DELETE FROM rag.chunks WHERE source = $1", chunks[0].source)
-
-        new_ids: list[int] = []
-        for i, c in enumerate(chunks):
-            cid = await conn.fetchval(
-                """
-                INSERT INTO rag.chunks
-                    (source, section_path, chunk_index, kind, text, embedding, char_len)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-                RETURNING id
-                """,
-                c.source, c.section_path, c.chunk_index, c.kind, c.text,
-                _vec_literal(vectors[i]), len(c.text),
-            )
-            new_ids.append(cid)
-        await _index_chunk_terms(conn, new_ids, chunks)
-        await _refresh_corpus_stats(conn)
-        await conn.execute("DELETE FROM rag.term_df WHERE df <= 0")
+    async with get_pool().acquire() as conn, conn.transaction():
+        await write_chunks(conn, chunks[0].source, chunks, vectors)
     log.info("chunks.upserted", extra={"context": {"source": chunks[0].source, "n": len(chunks)}})
     return len(chunks)
+
+
+async def write_chunks(
+    conn: asyncpg.Connection, source: str, chunks: list[Chunk], vectors: np.ndarray,
+) -> None:
+    """Replace a complete snapshot, including a reparse that yielded no usable chunks."""
+    if len(chunks) != len(vectors) or any(c.source != source for c in chunks):
+        raise ValueError("invalid chunk snapshot")
+    # Both disclosure and synthetic snapshots take the same transaction lock
+    # before touching postings, term_df and the singleton corpus_stats row.
+    await conn.execute("SELECT pg_advisory_xact_lock(1734439527, 1)")
+    old_ids = [r["id"] for r in await conn.fetch(
+        "SELECT id FROM rag.chunks WHERE source = $1", source,
+    )]
+    if old_ids:
+        await _decay_term_df(conn, old_ids)
+    await conn.execute("DELETE FROM rag.chunks WHERE source = $1", source)
+    if chunks:
+        ids: dict[int, int] = {}
+        # One server-side insert per batch. RETURNING binds lexical postings to exact IDs.
+        for offset in range(0, len(chunks), 512):
+            batch = chunks[offset:offset + 512]
+            inserted = await conn.fetch(
+                """
+                INSERT INTO rag.chunks
+                    (source, section_path, chunk_index, kind, text, embedding, char_len,
+                     company_id, document_id, report_year, filing_date, location)
+                SELECT d.source, c.section, c.idx, c.kind, c.body, c.vec::vector, length(c.body),
+                       d.company_id, COALESCE(d.disclosure_doc_id,d.source),
+                       COALESCE((d.meta->>'report_year')::int,
+                                CASE WHEN d.disclosure_doc_id IS NULL
+                                     THEN EXTRACT(YEAR FROM d.report_date)::int END),
+                       d.filing_date, c.location
+                  FROM rag.documents d CROSS JOIN
+                    unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::jsonb[])
+                    AS c(section, idx, kind, body, vec, location)
+                 WHERE d.source=$1 RETURNING id, chunk_index
+                """, source, [c.section_path for c in batch], [c.chunk_index for c in batch],
+                [c.kind for c in batch], [c.text for c in batch],
+                [_vec_literal(vec) for vec in vectors[offset:offset + len(batch)]],
+                [json.dumps(c.meta["location"]) if c.meta.get("location") else None for c in batch],
+            )
+            ids.update({r["chunk_index"]: r["id"] for r in inserted})
+        if len(ids) != len(chunks):
+            raise ValueError("检索块未完整写入")
+        await _index_chunk_terms(conn, [ids[c.chunk_index] for c in chunks], chunks)
+    await _refresh_corpus_stats(conn)
+    await conn.execute("DELETE FROM rag.term_df WHERE df <= 0")
 
 
 async def _decay_term_df(conn, chunk_ids: list[int]) -> None:
@@ -385,10 +515,10 @@ async def _decay_term_df(conn, chunk_ids: list[int]) -> None:
     )
 
 
-async def _index_chunk_terms(conn, chunk_ids: list[int], chunks: list[Chunk]) -> None:
+async def _index_chunk_terms(conn: asyncpg.Connection, chunk_ids: list[int], chunks: list[Chunk]) -> None:
     """把每块的词条（正文 + source 元数据）写入倒排索引并累加 df。
 
-    tf 必须是**真实词频**：先在保留重复的 token 流上 Counter，再去重/截断
+    tf 必须是**真实词频**：先在保留重复的 token 流上 Counter，再去重
     生成写入词表。早期版先调用 `_extract_terms()`（已去重）再 Counter，
     导致重复词永远只记 1，BM25 的 tf 饱和实际失效（见 test_入库tf写真实词频）。
     """
@@ -397,18 +527,16 @@ async def _index_chunk_terms(conn, chunk_ids: list[int], chunks: list[Chunk]) ->
         # source 也进索引：财务块的正文只有指标、公司名只在 source 里
         # （旧 ILIKE 路同时查 text/source，这一条是它的等价物）
         merged: dict[str, int] = {}
-        for term, tf in _term_frequencies(chunk.text, limit=64):
+        for term, tf in _term_frequencies(chunk.text):
             merged[term] = merged.get(term, 0) + tf
-        for term, tf in _term_frequencies(chunk.source, limit=16):
+        for term, tf in _term_frequencies(chunk.source):
             merged[term] = merged.get(term, 0) + tf
         for term, tf in merged.items():
             rows.append((cid, term, tf))
     if not rows:
         return
-    await conn.executemany(
-        "INSERT INTO rag.chunk_terms (chunk_id, term, tf) VALUES ($1, $2, $3)"
-        " ON CONFLICT (chunk_id, term) DO UPDATE SET tf = rag.chunk_terms.tf + EXCLUDED.tf",
-        rows,
+    await conn.copy_records_to_table(
+        "chunk_terms", schema_name="rag", columns=("chunk_id", "term", "tf"), records=rows,
     )
     await conn.execute(
         """
@@ -454,159 +582,129 @@ def invalidate_company_cache() -> None:
 
 
 
+# Both recall channels and the legacy lexical fallback share the same SQL boundary.
+_SEARCH_FIELDS = """
+    c.source, c.section_path, c.chunk_index, c.kind, c.text, c.company_id,
+    c.report_year, c.location, d.disclosure_doc_id AS document_id,
+    d.default_scope AS scope, (d.document_type = 'correction') AS is_restated,
+    COALESCE(e.canonical_name,d.meta->>'short') AS company,
+    COALESCE(NULLIF(d.meta->>'filing_date','')::date,c.filing_date,d.filing_date,d.report_date) AS filing_date
+"""
+_SEARCH_FROM = """
+    JOIN rag.documents d ON d.source=c.source
+    LEFT JOIN rag.entities e ON e.company_id=d.company_id
+    WHERE ($2::text[] IS NULL OR d.industry = ANY($2))
+      AND ($4::date IS NULL OR (
+            COALESCE(NULLIF(d.meta->>'filing_date','')::date,d.filing_date,d.report_date) <= $4
+            AND COALESCE(NULLIF(d.meta->>'filing_date','')::date,c.filing_date,d.filing_date,d.report_date) <= $4))
+      AND ($4::date IS NULL OR d.disclosure_doc_id IS NULL
+           OR (d.filing_date <= $4 AND c.filing_date <= $4))
+      AND ($5::text IS NULL OR c.document_id=$5)
+      AND ($6::text IS NULL OR (c.company_id=d.company_id AND e.canonical_name=$6))
+      AND ($7::int[] IS NULL OR c.report_year=ANY($7))
+"""
+
+
+def _search_hits(rows: list[asyncpg.Record]) -> list[dict]:
+    hits = []
+    for row in rows:
+        item = dict(row)
+        item.pop("embedding", None)
+        if item.get("filing_date"):
+            item["filing_date"] = item["filing_date"].isoformat()
+        if item.get("location"):
+            item["location"] = json.loads(item["location"])
+        if item.get("report_year") and not item.get("period"):
+            item["period"] = f"{item['report_year']}年"
+        loc = item.get("location")
+        if isinstance(loc, dict):
+            if loc.get("period") and not item.get("period"):
+                item["period"] = str(loc["period"])
+            if loc.get("scope") and not item.get("scope"):
+                item["scope"] = str(loc["scope"])
+            if "is_restated" in loc:
+                item["is_restated"] = bool(loc["is_restated"])
+            if "is_forecast" in loc:
+                item["is_forecast"] = bool(loc["is_forecast"])
+        if doc_id := item.get("document_id"):
+            item["original_url"] = f"/documents/{doc_id}/original"
+        hits.append(item)
+    return hits
+
+
 async def vector_search(
-    query_vec: np.ndarray, top_k: int, industry: str | None = None
+    query_vec: np.ndarray, top_k: int, industry: str | None = None, *,
+    as_of_date: date | None = None, industries: list[str] | None = None,
+    document_id: str | None = None, company: str | None = None, years: list[int] | None = None,
 ) -> list[dict]:
-    """向量召回。得分 = 1 - 余弦距离 == 余弦（向量已归一化）。"""
-    pool = get_pool()
-    sql = """
-        SELECT source, section_path, chunk_index, kind, text,
-               1 - (embedding <=> $1::vector) AS score
-        FROM rag.chunks
-        WHERE ($2::text IS NULL OR source IN (
-            SELECT source FROM rag.documents WHERE industry = $2))
-        ORDER BY embedding <=> $1::vector
-        LIMIT $3
-    """
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(sql, _vec_literal(query_vec), industry, top_k)
-    return [dict(r) for r in rows]
+    selected = industries or ([industry] if industry else None)
+    # Materialize selective cohorts first. HNSW post-filtering can return zero rows for
+    # a small issuer, even when that issuer has an entire report in the index.
+    filtered = bool(selected or as_of_date or document_id or company or years)
+    if filtered:
+        sql = f"""
+            WITH candidates AS MATERIALIZED (
+                SELECT {_SEARCH_FIELDS}, c.embedding FROM rag.chunks c {_SEARCH_FROM}
+            )
+            SELECT *, 1 - (embedding <=> $1::vector) AS score FROM candidates
+            ORDER BY embedding <=> $1::vector LIMIT $3
+        """
+    else:
+        sql = f"""
+            SELECT {_SEARCH_FIELDS}, 1 - (c.embedding <=> $1::vector) AS score
+            FROM rag.chunks c {_SEARCH_FROM}
+            ORDER BY c.embedding <=> $1::vector LIMIT $3
+        """
+    async with get_pool().acquire() as conn, conn.transaction():
+        await conn.execute(f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}")
+        rows = await conn.fetch(sql, _vec_literal(query_vec), selected, top_k, as_of_date,
+                                document_id, company, years or None)
+    return _search_hits(rows)
 
 
 async def keyword_search(
-    query: str,
-    top_k: int,
-    industry: str | None = None,
-    weights: dict[str, float] | None = None,
+    query: str, top_k: int, industry: str | None = None, weights: dict[str, float] | None = None,
+    *, as_of_date: date | None = None, industries: list[str] | None = None,
+    document_id: str | None = None, company: str | None = None, years: list[int] | None = None,
 ) -> list[dict]:
-    """关键词召回：BM25（倒排索引）+ 预计算 df（FR-4）。
-
-    旧实现每次查询对 chunks 全表 ILIKE 匹配 12 个二元组、再全表 count(*) 算
-    df——O(N) 扫描 × 12，万级块下 P95 秒级，且 pg_trgm 索引对 2 字符模式
-    基本无效。现在：
-    - 入库时维护 `chunk_terms`（chunk→term tf）与 `term_df`（term→df）
-    - 查询把 12 个词当参数查倒排索引，SQL 内用 BM25(k1=1.2, b=0.75) 打分
-    - N / 平均块长取自 `corpus_stats` 单行表，查询期零 count(*)
-    - weights 只保留领域加权（指标词 ×2），IDF 由 BM25 的 df 直接算
-    """
-    terms = _extract_terms(query, limit=12)
-    if not terms:
+    weighted = lexical_weights(query, await company_names(), weights)
+    if not weighted:
         return []
-    # 指标同义词扩词（FR-1）：问"营收"时把"营业收入/总收入…"也作为检索词，
-    # 否则 BM25 的字面匹配会漏掉只写"营业收入"的财务块
-    from app.rag.metric_lexicon import METRIC_GROUPS, expand_metric_terms
-
-    # 指标词加权：问题命中某指标组时，该组全部说法（含 2 字二元组）权重 ×3。
-    # 公司名/年份只能定位文档，指标才定位到回答问题的块——不加权时短小的
-    # 现金流块靠长度归一化压过营收块（FR-1 实测 synonym 档 answer 71%）。
-    metric_terms: set[str] = set()
-    for canonical, synonyms in METRIC_GROUPS.items():
-        if any(s in query for s in synonyms):
-            for s in (canonical, *synonyms):
-                metric_terms.update(_extract_terms(s, limit=12))
-    # "占比/比重/份额/比例/百分比/贡献"类问题要的是分业务表（表头含
-    # "业务板块/收入/占比"），先加这些词再扩指标同义词——否则 24 词上限会被
-    # 营收同义词占满，分业务表反而排到第 12 名（FR-1 实测 segment_share 8/20）。
-    # Q4：v2 的自然说法是"贡献了多大比例/占整体收入的百分之几"，只认
-    # 占比/比重/份额会漏；把比例/百分比/百分之几/贡献也纳入。
-    if any(k in query for k in ("占比", "比重", "份额", "比例", "百分比", "百分之几", "贡献")):
-        for term in _extract_terms(
-            "占比 比重 比例 百分比 百分之几 分业务 业务 板块 收入", limit=16
-        ):
-            if term not in terms:
-                terms.append(term)
-        metric_terms.update(_extract_terms(
-            "占比 比重 比例 百分比 百分之几 分业务 业务 板块 收入", limit=16
-        ))
-
-    for extra in expand_metric_terms(query):
-        # 索引按 2 字二元组建词（中文整段切分不可靠）：扩词也要拆成二元组，
-        # 否则"营业收入"整词没有 posting，扩了等于没扩
-        for term in _extract_terms(extra, limit=12):
-            if term not in terms:
-                terms.append(term)
-    terms = terms[:36]
-    weights = weights or {}
-    term_list = list(dict.fromkeys(terms))
-    term_weights = [
-        float(weights.get(t, 1.0)) * (3.0 if t in metric_terms else 1.0)
-        for t in term_list
-    ]
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        stats = await conn.fetchrow(
-            "SELECT n_chunks, avg_len FROM rag.corpus_stats WHERE id = 1"
-        )
-        if not stats or not stats["n_chunks"]:
-            # 索引未建立（旧库/未重灌）：退回旧 ILIKE 实现，避免静默零召回
-            return await _keyword_search_legacy(conn, term_list, top_k, industry, weights)
-        rows = await conn.fetch(
+    selected = industries or ([industry] if industry else None)
+    args = (list(weighted), selected, top_k, as_of_date, document_id, company,
+            years or None, list(weighted.values()))
+    async with get_pool().acquire() as conn:
+        n = await conn.fetchval("SELECT n_chunks FROM rag.corpus_stats WHERE id = 1")
+        if not n:
+            # Legacy, unindexed corpora still obey every hard filter.
+            sql = f"""
+                SELECT {_SEARCH_FIELDS}, SUM(q.weight * length(q.term)) AS score
+                FROM unnest($1::text[], $8::float8[]) AS q(term, weight)
+                JOIN rag.chunks c ON c.text ILIKE '%'||q.term||'%' OR c.source ILIKE '%'||q.term||'%'
+                {_SEARCH_FROM}
+                GROUP BY c.id, d.source, e.company_id
+                ORDER BY score DESC LIMIT $3
             """
-            WITH q AS (
-                SELECT * FROM unnest($1::text[], $2::float8[]) AS t(term, weight)
-            ), st AS (
-                SELECT n_chunks, avg_len FROM rag.corpus_stats WHERE id = 1
-            )
-            SELECT c.source, c.section_path, c.chunk_index, c.kind, c.text,
-                   SUM(
-                       q.weight
-                       * ln(1 + (st.n_chunks - td.df + 0.5) / (td.df + 0.5))
-                       * (ct.tf * 2.2)
-                       / (ct.tf + 1.2 * (0.25 + 0.75 * c.char_len
-                                          / NULLIF(st.avg_len, 0)))
-                   ) AS score
-              FROM q
-              JOIN rag.term_df td   ON td.term = q.term
-              JOIN rag.chunk_terms ct ON ct.term = q.term
-              JOIN rag.chunks c      ON c.id = ct.chunk_id
-              CROSS JOIN st
-             WHERE ($3::text IS NULL OR c.source IN (
-                    SELECT source FROM rag.documents WHERE industry = $3))
-             GROUP BY c.id, c.source, c.section_path, c.chunk_index,
-                      c.kind, c.text, st.n_chunks, st.avg_len
-             ORDER BY score DESC
-             LIMIT $4
-            """,
-            term_list, term_weights, industry, top_k,
-        )
-    return [dict(r) for r in rows]
+        else:
+            sql = f"""
+                SELECT {_SEARCH_FIELDS},
+                    SUM(q.weight * ln(1 + (st.n_chunks - td.df + 0.5) / (td.df + 0.5))
+                        * (ct.tf * 2.2) / (ct.tf + 1.2 * (0.25 + 0.75 * c.char_len
+                                                           / NULLIF(st.avg_len, 0)))) AS score
+                FROM unnest($1::text[], $8::float8[]) AS q(term, weight)
+                JOIN rag.term_df td ON td.term = q.term
+                JOIN rag.chunk_terms ct ON ct.term = q.term
+                JOIN rag.chunks c ON c.id = ct.chunk_id
+                CROSS JOIN rag.corpus_stats st
+                {_SEARCH_FROM}
+                GROUP BY c.id, d.source, e.company_id
+                ORDER BY score DESC LIMIT $3
+            """
+        rows = await conn.fetch(sql, *args)
+    return _search_hits(rows)
 
 
-async def _keyword_search_legacy(
-    conn, terms: list[str], top_k: int, industry: str | None, weights: dict[str, float]
-) -> list[dict]:
-    """旧 ILIKE 实现（仅索引未建立时兜底，保证升级期不静默零召回）。"""
-    n = len(terms)
-
-    def _w(i: int) -> str:
-        return str(round(weights.get(terms[i], 1.0), 6))
-
-    hit_clause = " + ".join(
-        "((text ILIKE '%'||$" + str(i + 2) + "||'%')::int * length($" + str(i + 2) + ")"
-        " + (source ILIKE '%'||$" + str(i + 2) + "||'%')::int * length($" + str(i + 2) + ")"
-        " * 0.5) * " + _w(i)
-        for i in range(n)
-    )
-    where_clause = " OR ".join(
-        "text ILIKE '%'||$" + str(i + 2) + "||'%'"
-        " OR source ILIKE '%'||$" + str(i + 2) + "||'%'"
-        for i in range(n)
-    )
-    industry_param = n + 2
-    sql = (
-        "SELECT source, section_path, chunk_index, kind, text, ("
-        + hit_clause
-        + ")::float / " + str(n) + " AS score FROM rag.chunks WHERE ("
-        + where_clause
-        + ") AND ($" + str(industry_param) + "::text IS NULL OR source IN ("
-        + " SELECT source FROM rag.documents WHERE industry = $" + str(industry_param)
-        + ")) ORDER BY score DESC LIMIT $1"
-    )
-    rows = await conn.fetch(sql, top_k, *terms, industry)
-    return [dict(r) for r in rows]
-
-
-async def company_names() -> list[str]:
+async def company_names() -> dict[str, str]:
     """全部已知公司名（source 形如 `{industry}-{idx:03d}-{company}-{year}`）。
 
     返回公司简称与 3 字缩写（FR-1：问题会用简称/缩写而非全名）。实体锚定
@@ -619,27 +717,46 @@ async def company_names() -> list[str]:
 
     now = _time.monotonic()
     if _company_cache is not None and now - _company_cache_at < 60.0:
-        return list(_company_cache)
+        return dict(_company_cache)
     pool = get_pool()
     async with pool.acquire() as conn:
-        rows = await conn.fetch("SELECT source, meta FROM rag.documents")
-    names: list[str] = []
+        rows = await conn.fetch(
+            """SELECT d.source, d.meta, e.canonical_name, e.aliases
+               FROM rag.documents d LEFT JOIN rag.entities e ON d.company_id=e.company_id"""
+        )
+    _company_cache = company_aliases(rows)
+    _company_cache_at = now
+    return dict(_company_cache)
+
+
+def company_aliases(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Keep unambiguous alias → canonical short names, including legacy source IDs."""
+    names: dict[str, set[str]] = {}
     for row in rows:
         parts = row["source"].split("-")
-        if len(parts) >= 3 and parts[2]:
-            names.append(parts[2])
         meta = row["meta"] or {}
-        # asyncpg 默认把 jsonb 返回成 str（未注册 codec），这里显式解析
         if isinstance(meta, str):
             try:
                 meta = json.loads(meta)
             except json.JSONDecodeError:
                 meta = {}
-        abbr = meta.get("abbr") if isinstance(meta, dict) else None
-        if abbr:
-            names.append(str(abbr))
-    _company_cache, _company_cache_at = list(dict.fromkeys(names)), now
-    return list(_company_cache)
+        if not isinstance(meta, dict):
+            meta = {}
+        short = row.get("canonical_name") or meta.get("short") or meta.get("company") or (
+            parts[2] if len(parts) >= 3 else ""
+        )
+        aliases = row.get("aliases") or meta.get("aliases", [])
+        if isinstance(aliases, str):
+            aliases = json.loads(aliases)
+        if short:
+            for alias in (short, meta.get("abbr"), meta.get("code"), *aliases):
+                # A synthetic legal name already contains the short name verbatim.
+                if alias and not (alias == meta.get("full") and short in alias and short != alias):
+                    names.setdefault(str(alias), set()).add(short)
+    folded: dict[str, set[str]] = {}
+    for name, values in names.items():
+        folded.setdefault(name.casefold(), set()).update(values)
+    return {key: next(iter(values)) for key, values in names.items() if len(folded[key.casefold()]) == 1}
 
 
 async def corpus_stats() -> tuple[int, float]:
@@ -756,10 +873,10 @@ def _tokenize_terms(text: str) -> list[str]:
 
     与 `_extract_terms()` 的切分规则一致（中文整串+二元组、英文数字整串），
     但这里不做去重/截断——去重会丢掉词频，必须在 Counter 之后再做。
-    查询侧仍用 `_extract_terms()`，保持原有去重/截断行为不变。
+    查询侧用 `_extract_terms()` 去停用词和重复词。
     """
     terms: list[str] = []
-    for run in re.findall(r"[一-龥]+|[A-Za-z0-9]+", text):
+    for run in re.findall(r"[一-龥]+|[A-Za-z0-9]+", text.lower()):
         if re.fullmatch(r"[A-Za-z0-9]+", run):
             if len(run) >= 2:
                 terms.append(run)
@@ -773,35 +890,42 @@ def _tokenize_terms(text: str) -> list[str]:
     return terms
 
 
-def _term_frequencies(text: str, limit: int) -> list[tuple[str, int]]:
-    """真实词频 + 唯一词表截断：先 Counter，再按首次出现顺序取前 limit。"""
-    counts = Counter(_tokenize_terms(text))
-    return [(term, counts[term]) for term in list(counts)[:limit]]
+def _term_frequencies(text: str, limit: int | None = None) -> list[tuple[str, int]]:
+    return list(Counter(_tokenize_terms(text)).items())[:limit]
 
 
-def _extract_terms(query: str, limit: int = 12) -> list[str]:
-    """从查询里提取检索用词。
+_STOP_WORDS = frozenset(["请问", "请帮", "帮我", "一下", "查阅", "核实", "研报", "报告", "公司", "这家", "披露", "多少", "是多", "分别", "别是", "的", "是", "的公"])
 
-    中文没有空格，整句是一个连续串——直接拿去做 ILIKE 永远匹配不上。
-    策略：连续中文串按二元组切（"宁德润能" -> 宁德/德润/润能），
-    英文数字串原样保留（ROE、300750 是完整实体，切开就丢了）。
-    二元组与 pg_trgm 索引配合，召回靠部分命中计数打分。
-    """
-    terms: list[str] = []
-    for run in re.findall(r"[一-龥]+|[A-Za-z0-9]+", query):
-        if re.fullmatch(r"[A-Za-z0-9]+", run):
-            if len(run) >= 2:
-                terms.append(run)
-            continue
-        if len(run) <= 8:
-            # 整串 + 二元组：完整实体（公司名/指标名）区分度最高，
-            # 二元组保证部分命中仍有召回
-            terms.append(run)
-            if len(run) >= 2:
-                terms.extend(run[i : i + 2] for i in range(len(run) - 1))
-        else:
-            terms.extend(run[i : i + 2] for i in range(len(run) - 1))
-    seen: dict[str, None] = {}
-    for t in terms:
-        seen.setdefault(t, None)
+
+def _extract_terms(query: str, limit: int | None = None) -> list[str]:
+    seen = dict.fromkeys(t for t in _tokenize_terms(query) if t not in _STOP_WORDS)
     return list(seen)[:limit]
+
+
+def lexical_weights(query: str, aliases: dict[str, str], weights: dict[str, float] | None = None,
+                    *, limit: int | None = None) -> dict[str, float]:
+    """Use the same lexical expansion and priorities in PostgreSQL and offline evaluation."""
+    from app.rag.metric_lexicon import METRIC_GROUPS, expand_metric_terms
+
+    terms = _extract_terms(query, limit)
+    weights = weights or boost_metric_terms(query, dict.fromkeys(terms, 1.0))
+    companies = dict.fromkeys(short.lower() for alias, short in aliases.items()
+                              if alias.lower() in query.lower())
+    metrics = set()
+    for canonical, synonyms in METRIC_GROUPS.items():
+        if any(s in query for s in (canonical, *synonyms)):
+            for name in (canonical, *synonyms):
+                metrics.update(_extract_terms(name))
+    if any(k in query for k in ("占比", "比重", "份额", "比例", "百分比", "百分之几", "贡献")):
+        metrics.update(_extract_terms("占比 比重 比例 百分比 百分之几 分业务 业务 板块 收入"))
+    for extra in expand_metric_terms(query):
+        metrics.update(_extract_terms(extra))
+    years = [t for t in terms if re.fullmatch(r"(?:19|20)\d{2}", t)]
+    ordered = dict.fromkeys([*companies, *sorted(metrics), *years, *terms])
+    result = {}
+    for term in ordered:
+        boost = 6 if term in companies else 3 if term in metrics or term in years else 1
+        # The caller already boosts metric terms. Stacking both boosts makes a short
+        # unrelated company's chunk outrank the explicitly requested company.
+        result[term] = max(float(weights.get(term, 1.0)), float(boost))
+    return result

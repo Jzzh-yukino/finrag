@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import TYPE_CHECKING
 
+from app.core.config import get_settings
 from app.rag.documents.tables import (
     SCOPES,
     Cell,
@@ -105,7 +106,7 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                 scan, anchors, native_tail = None, None, None
                 continue
             if not words:
-                scan_raster = page.to_image(resolution=144)
+                scan_raster = page.to_image(resolution=get_settings().scanned_render_dpi)
                 words = read_image(
                     scan_raster.original, origin, scale=scan_raster.scale, external=external,
                 )
@@ -115,7 +116,7 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                     bounds = (max(0, x0), max(0, top), min(page.width, x1), min(page.height, bottom))
                     if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
                         continue
-                    image = page.crop(bounds, strict=False).to_image(resolution=144)
+                    image = page.crop(bounds, strict=False).to_image(resolution=get_settings().scanned_render_dpi)
                     words.extend(read_image(
                         image.original, origin, scale=image.scale, offset=bounds[:2], external=external,
                     ))
@@ -220,7 +221,17 @@ def _scanned_statement(cells: list[Cell], boundary: float) -> Cell | None:
             continue
         title = re.sub(r"\s*[（(](?:续|续表)[）)]$", "", cell.text.strip())
         compact = "".join(title.split())
-        if (_STATEMENT_TITLE.fullmatch(title) or _STATEMENT_TITLE.fullmatch(compact)
+        # OCR may join words at high DPI. Accept only complete known headings.
+        english = re.fullmatch(
+            r"(consolidated|parentcompany)(incomestatement|balancesheet|cashflowstatement)",
+            compact, re.IGNORECASE,
+        )
+        if english:
+            prefix = "Consolidated" if english[1].lower() == "consolidated" else "Parent company"
+            statement = {"incomestatement": "income statement", "balancesheet": "balance sheet",
+                         "cashflowstatement": "cash flow statement"}[english[2].lower()]
+            matches.append(Cell(f"{prefix} {statement}", cell.location))
+        elif (_STATEMENT_TITLE.fullmatch(title) or _STATEMENT_TITLE.fullmatch(compact)
                 or compact in {"合并利润", "母公司利润"}):
             matches.append(cell)
     if len({scope_of(c.text) for c in matches}) == 1:

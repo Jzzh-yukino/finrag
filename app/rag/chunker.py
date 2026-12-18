@@ -20,7 +20,6 @@
 """
 from __future__ import annotations
 
-import itertools
 from dataclasses import dataclass, field
 
 from app.core.config import get_settings
@@ -59,29 +58,19 @@ def _split_long_paragraph(paragraph: str, max_chars: int, overlap: int) -> list[
     """超长段落按句子滑动窗口切分，相邻块重叠 overlap 个字符。"""
     if len(paragraph) <= max_chars:
         return [paragraph]
-    sentences = _split_sentences(paragraph)
-    pieces: list[str] = []
+    pieces = []
     current = ""
-    for sentence in sentences:
-        if len(current) + len(sentence) <= max_chars:
-            current += sentence
-            continue
-        if current:
+    overlap = min(max_chars - 1, max(0, overlap))
+    for sentence in _split_sentences(paragraph):
+        if current and len(current) + len(sentence) > max_chars:
             pieces.append(current)
-        # 单句超长：硬切（极端情况，研报里罕见）
-        while len(sentence) > max_chars:
-            pieces.append(sentence[:max_chars])
-            sentence = sentence[max_chars - overlap:]
-        current = sentence
+            current = current[-overlap:] if overlap else ""
+        current += sentence
+        while len(current) > max_chars:
+            pieces.append(current[:max_chars])
+            current = current[max_chars - overlap:]
     if current:
         pieces.append(current)
-    # 重叠：把前一块尾部 overlap 字符接到下一块头部
-    if overlap > 0 and len(pieces) > 1:
-        overlapped = [pieces[0]]
-        for prev, nxt in itertools.pairwise(pieces):  # 相邻对
-            tail = prev[-overlap:]
-            overlapped.append(tail + nxt)
-        pieces = overlapped
     return pieces
 
 
@@ -106,13 +95,20 @@ def _split_table(table_lines: list[str], max_chars: int) -> list[str]:
         header = table_lines[:2]
         body_start = 2
     header_text = "\n".join(header)
+    if len(header_text) >= max_chars:
+        # No complete row can fit with this header. Keep the original text in bounded slices.
+        raw = "\n".join(table_lines)
+        return [raw[i:i + max_chars] for i in range(0, len(raw), max_chars)]
     if len(table_lines) <= body_start and header_text.strip("|\n -:"):
         return [header_text]
     rows = table_lines[body_start:]
 
     pieces: list[str] = []
     current: list[str] = []
-    for row in rows:
+    budget = max_chars - len(header_text) - 1
+    if not budget:
+        return [header_text, *(part for row in rows for part in _split_long_paragraph(row, max_chars, 0))]
+    for row in (line[i:i + budget] for line in rows for i in range(0, len(line), budget)):
         candidate = header_text + "\n" + "\n".join(current + [row])
         if current and len(candidate) > max_chars:
             pieces.append(header_text + "\n" + "\n".join(current))
@@ -135,12 +131,15 @@ def chunk_document(
     输入约定：# 一级标题 / ## 二级 / ### 三级；表格是连续 | 开头的行。
     """
     settings = get_settings()
-    max_chars = max_chars or settings.chunk_max_chars
+    max_chars = settings.chunk_max_chars if max_chars is None else max_chars
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
     overlap = overlap if overlap is not None else settings.chunk_overlap_chars
 
     lines = text.splitlines()
     chunks: list[Chunk] = []
     section_path = ""
+    headings: list[tuple[int, str]] = []
     buffer: list[str] = []
     buffer_is_table = False
     index = 0
@@ -177,14 +176,11 @@ def chunk_document(
             title = stripped.lstrip("#").strip()
             # 章节路径只含章节层级：一级标题是文档标题，文档身份由
             # source 字段承载，再塞进路径会让每个引用都重复一遍文档名
-            parts = section_path.split(" > ") if section_path else []
-            if level <= 1:
-                parts = []
-            elif level == 2:
-                parts = [title]
-            else:
-                parts = parts[:1] + [title]
-            section_path = " > ".join(p for p in parts if p)
+            while headings and headings[-1][0] >= level:
+                headings.pop()
+            if level > 1:
+                headings.append((level, title))
+            section_path = " > ".join(name for _, name in headings if name)
             continue
         is_table = stripped.startswith("|")
         if is_table != buffer_is_table and buffer:

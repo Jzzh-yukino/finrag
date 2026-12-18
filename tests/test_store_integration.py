@@ -7,6 +7,9 @@
 """
 import asyncio
 import os
+from contextlib import nullcontext
+from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -72,6 +75,37 @@ def test_向量检索返回归一化得分():
         for r in rows:
             assert -1.01 <= r["score"] <= 1.01
             assert r["text"]
+
+    _run_with_store(body)
+
+
+def test_hnsw_search_transaction_and_disclosure_cutoff(monkeypatch):
+    async def body():
+        reports = await _reset_and_seed(3, 100)
+        source = reports[0].source
+        async with store.get_pool().acquire() as conn:
+            await conn.execute(
+                """UPDATE rag.documents SET report_date = '2024-12-31',
+                   meta = jsonb_build_object('filing_date', CASE WHEN source = $1
+                         THEN '2025-03-01' ELSE '2025-03-02' END)""",
+                source,
+            )
+            # Observe the same connection before pool.reset() can hide a leaked setting.
+            pool = SimpleNamespace(acquire=lambda: nullcontext(conn))
+            monkeypatch.setattr(store, "get_pool", lambda: pool)
+            await conn.execute("SET hnsw.ef_search = 40")
+            queries = []
+            with conn.query_logger(queries.append):
+                await store._ensure_hnsw_opclass(conn)
+                rows = await store.vector_search(
+                    embed_query("营业收入"), top_k=5, as_of_date=date(2025, 3, 1),
+                )
+                assert await conn.fetchval("SHOW hnsw.ef_search") == "40"
+            assert {row["source"] for row in rows} == {source}
+            assert any(q.query == "SET LOCAL hnsw.ef_search = 200" for q in queries)
+            assert not any("CREATE INDEX" in q.query for q in queries)
+            lexical = await store.keyword_search("营业收入", top_k=5, as_of_date=date(2025, 3, 1))
+            assert {row["source"] for row in lexical} == {source}
 
     _run_with_store(body)
 

@@ -17,18 +17,19 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.winloop import ensure_selector_loop
+from app.infra import cache
 from app.infra.cache import close_redis, token_bucket
 from app.infra.observability import end_trace, record_span, start_trace
 from app.infra.observability import shutdown as obs_shutdown
@@ -41,6 +42,7 @@ from app.infra.traces import (
 )
 from app.infra.traces import trace_answer as _trace_answer
 from app.rag import store
+from app.rag.as_of import split_cutoff
 from app.rag.graph import ask, capture_partial_steps, get_rag_graph
 from app.rag.llm import get_usage, reset_usage_scope, start_usage_scope
 
@@ -52,21 +54,46 @@ ensure_selector_loop()
 # 而不是让连接永远挂着（客户端断开/代理超时后再写会静默失败）。
 SSE_TIMEOUT_S = 120.0
 
+async def _retry_startup(app: FastAPI) -> None:
+    """Keep liveness available during a transient database outage at startup."""
+    while True:
+        await asyncio.sleep(5)
+        try:
+            await store.init_store()
+        except OSError:
+            await store.close_store()
+        else:
+            app.state.starting_store = False
+            return
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """启动/关闭钩子（最终审查修复：@app.on_event 在 FastAPI 0.10x 已废弃，
     lifespan 是官方替代；本地 embedding 模式在启动时预热，首问不付下载/初始化）"""
-    await store.init_store()
+    _app.state.starting_store = False
+    retry = None
+    try:
+        await store.init_store()
+    except OSError:
+        await store.close_store()
+        _app.state.starting_store = True
+        log.warning("api.postgres_unavailable")
+        retry = asyncio.create_task(_retry_startup(_app))
     if get_settings().embedding_mode == "local":
         # 本地 ONNX 模型首次加载约数秒——放启动处，首问不背这个延迟
         from app.rag.embeddings import get_embedder
 
         get_embedder()
         log.info("api.embedder_warm")
-    log.info("api.startup", extra={"context": {"store": "ready"}})
+    log.info("api.startup", extra={"context": {"store": "starting" if retry else "ready"}})
     try:
         yield
     finally:
+        if retry:
+            retry.cancel()
+            await asyncio.gather(retry, return_exceptions=True)
+            _app.state.starting_store = False
         await flush_query_traces()
         obs_shutdown()
         await close_redis()
@@ -94,6 +121,12 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=500)
     session_id: str = "default"
     document_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    as_of_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+    @model_validator(mode="after")
+    def validate_cutoff(self) -> AskRequest:
+        _, self.as_of_date = split_cutoff(self.question, self.as_of_date)
+        return self
 
 
 async def require_api_key(
@@ -102,7 +135,7 @@ async def require_api_key(
     """API Key 鉴权 + 每 key 令牌桶限流（FR-8）。
 
     顺序很重要：先鉴权再限流——未授权的请求不应该消耗任何 key 的桶。
-    Redis 故障时 token_bucket fail-open（限流器挂了不拒全部请求），
+    Redis 故障时自动切换到进程内令牌桶，
     由日志与 /health 暴露降级状态。
     """
     settings = get_settings()
@@ -121,13 +154,47 @@ async def require_api_key(
     return key
 
 
-@app.get("/health")
-async def health() -> dict:
+@app.get("/health/live")
+async def live() -> dict:
     return {"status": "ok", "service": "finrag"}
 
 
+async def _postgres_ready() -> bool:
+    if getattr(app.state, "starting_store", False):
+        return False
+    return await store.get_pool().fetchval("SELECT 1") == 1
+
+
+async def _probe(check: Callable[[], Awaitable[bool]]) -> dict:
+    started = time.perf_counter()
+    try:
+        async with asyncio.timeout(1):
+            ok = bool(await check())
+    except Exception:  # noqa: BLE001 - readiness must never expose connection details
+        ok = False
+    return {"ok": ok, "latency_ms": round((time.perf_counter() - started) * 1000, 2)}
+
+
+@app.get("/health")
+@app.get("/health/ready")
+async def health(response: Response) -> dict:
+    postgres, redis = await asyncio.gather(_probe(_postgres_ready), _probe(cache.healthcheck))
+    status = "ok" if redis["ok"] else "degraded"
+    if not postgres["ok"]:
+        status = "unavailable"
+        response.status_code = 503
+    return {
+        "status": status, "service": "finrag",
+        "dependencies": {"postgres": postgres, "redis": redis},
+        "rate_limiter_mode": "redis" if redis["ok"] else "local_fallback",
+        "embedding_mode": get_settings().embedding_mode,
+    }
+
+
 @app.get("/documents/{document_id}/original")
-async def download_original(document_id: str, _key: str = Depends(require_api_key)) -> Response:
+async def download_original(
+    document_id: str = Path(pattern=r"^[a-f0-9]{64}$"), _key: str = Depends(require_api_key),
+) -> Response:
     from app.rag.documents.catalog import original_document
 
     original = await original_document(document_id)
@@ -156,17 +223,22 @@ async def traces_summary(
 async def traces_list(
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    route: str | None = Query(default=None, pattern="^(disclosure|aggregate|retrieve|)$"),
+    route: str | None = Query(default=None, pattern="^(disclosure|aggregate|retrieve|planner|)$"),
+    failure_class: str | None = Query(
+        default=None, pattern="^(generation_error|evidence_gap|unanswerable|review_unavailable|)$",
+    ),
     status: str | None = Query(default=None, pattern="^(done|insufficient|timeout|failed|)$"),
     _key: str = Depends(require_api_key),
 ) -> dict:
     try:
-        return await list_query_traces(limit, offset, route or None, status or None)
+        options = {"failure_class": failure_class} if failure_class else {}
+        return await list_query_traces(limit, offset, route or None, status or None, **options)
     except Exception:  # noqa: BLE001 - 避免底层连接信息进入响应
         raise HTTPException(status_code=503, detail="遥测存储暂不可用") from None
 
 
 def _metrics(req: AskRequest, final: dict, started: float) -> dict:
+    final.setdefault("as_of_date", req.as_of_date)
     return {
         "total_ms": round((time.perf_counter() - started) * 1000, 1),
         "route": trace_route(final, req.document_id),
@@ -183,6 +255,8 @@ async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dic
     final: dict = {"status": "failed", "trace": []}
     try:
         extras = {"document_id": req.document_id} if req.document_id else {}
+        if req.as_of_date:
+            extras["as_of_date"] = req.as_of_date
         async with asyncio.timeout(SSE_TIMEOUT_S):
             with capture_partial_steps(final["trace"]):
                 final = await ask(req.question, session_id=req.session_id, **extras)
@@ -221,10 +295,13 @@ async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dic
     )
     return {
         "question": req.question,
+        "as_of_date": final.get("as_of_date"),
+        "failure_class": final.get("failure_class"),
         "answer": final.get("answer", ""),
         "status": final.get("status", "failed"),
         "refusal_reason": final.get("refusal_reason", ""),
         "evidence_gap": final.get("evidence_gap", ""),
+        "coverage_disclosure": final.get("coverage_disclosure"),
         "citations": _citations(final),
         "verdicts": final.get("verdicts") or [],
         "retry_count": final.get("retry_count", 0),
@@ -259,6 +336,7 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                     {
                         "question": req.question,
                         "document_id": req.document_id,
+                        "as_of_date": req.as_of_date,
                         "session_id": req.session_id,
                         "status": "running",
                         "retry_count": 0,
@@ -299,6 +377,10 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
             if final.get("status") == "done":
                 yield _sse({
                     "event": "answer",
+                    "coverage_disclosure": final.get("coverage_disclosure"),
+                    "as_of_date": final.get("as_of_date"),
+                    "failure_class": final.get("failure_class"),
+                    "verdicts": final.get("verdicts") or [],
                     "answer": final.get("answer", ""),
                     "citations": _citations(final),
                     **metrics,
@@ -306,6 +388,9 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
             else:
                 yield _sse({
                     "event": "refuse",
+                    "coverage_disclosure": final.get("coverage_disclosure"),
+                    "as_of_date": final.get("as_of_date"),
+                    "failure_class": final.get("failure_class"),
                     # reason 保持前端既有契约（拒答横幅直接展示）；
                     # 有确定性归因时给出具体原因（D13 充分性守卫的三档），
                     # 前端零改动——只是文案从"一律证据不足"变成可解释的拒答
@@ -374,7 +459,10 @@ def _citations(final: dict) -> list[dict]:
             "section_path": c.get("section_path", ""),
             "text": c["text"],
             "score": round(c["score"], 4),
-            **{key: c[key] for key in ("document_id", "location", "original_url") if key in c},
+            **{key: c[key] for key in (
+                "document_id", "location", "original_url", "company", "period", "scope",
+                "filing_date", "is_restated", "is_forecast",
+            ) if c.get(key) is not None},
         }
         for c in (final.get("retrieved") or [])
     ]

@@ -18,6 +18,8 @@ from app.rag import store
 from app.rag.corpus import build_corpus
 from app.rag.ingest import ingest_report
 
+requires_db = pytest.mark.skipif(os.getenv("FINRAG_SKIP_DB") == "1", reason="需要 PostgreSQL 或 Redis")
+
 ensure_selector_loop()
 
 KEY = {"X-API-Key": "dev-key-001"}
@@ -31,6 +33,12 @@ def allow_rate_limit(monkeypatch):
         return True
 
     monkeypatch.setattr(api_main, "token_bucket", _allow)
+    if os.getenv("FINRAG_SKIP_DB") == "1":
+        from unittest.mock import AsyncMock
+
+        monkeypatch.setattr(store, "init_store", AsyncMock())
+        monkeypatch.setattr(api_main.cache, "healthcheck", AsyncMock(return_value=False))
+        monkeypatch.setattr(api_main, "schedule_query_trace", lambda **kwargs: None)
 
 
 def _seed() -> None:
@@ -66,6 +74,7 @@ def test_错误_api_key_返回401():
     assert r.status_code == 401
 
 
+@requires_db
 def test_有效_api_key_正常问答():
     _seed()
     with TestClient(api_main.app) as client:
@@ -141,6 +150,7 @@ def test_sse错误详情不泄漏(monkeypatch):
     assert "错误编号" in errors[0]["detail"]
 
 
+@requires_db
 def test_token_bucket_原子限流():
     from app.infra.cache import token_bucket
 

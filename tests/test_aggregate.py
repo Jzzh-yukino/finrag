@@ -15,6 +15,8 @@ from app.rag.aggregate import detect_aggregate
 from app.rag.corpus import build_corpus
 from app.rag.ingest import ingest_report
 
+requires_db = pytest.mark.skipif(os.getenv("FINRAG_SKIP_DB") == "1", reason="需要 PostgreSQL 或 Redis")
+
 ensure_selector_loop()
 
 
@@ -98,6 +100,7 @@ def _run(body):
     return asyncio.run(wrapper())
 
 
+@requires_db
 def test_sql聚合取最高营收():
     async def body():
         reports = build_corpus(n_companies=8, years=(2024,), seed=42)
@@ -112,6 +115,29 @@ def test_sql聚合取最高营收():
     _run(body)
 
 
+@requires_db
+def test_rank_legacy_units_ties_and_dirty_cohort():
+    async def body():
+        for name, value, unit in (("甲", 5000, "万元"), ("乙", 120, "亿元"), ("丙", 1200000, "万元")):
+            await store.upsert_document(name, name, "新能源", "2025-03-01", {})
+            await store.upsert_facts(name, [{
+                "fact_id": name, "year": 2024, "metric": "营业收入", "value": value,
+                "unit": unit, "answer": f"{value}{unit}",
+            }])
+        pool = store.get_pool()
+        await pool.execute("UPDATE rag.facts SET canonical_value=NULL, currency=NULL WHERE source='丙'")
+        result = await store.aggregate_facts("营业收入", 2024)
+        assert {row["source"] for row in result["winners"]} == {"乙", "丙"}
+        assert (await store.aggregate_facts("营业收入", 2024, direction="min"))["source"] == "甲"
+        await pool.execute("UPDATE rag.facts SET currency='USD', unit='万美元' WHERE source='甲'")
+        assert await store.aggregate_facts("营业收入", 2024) is None
+        await pool.execute("UPDATE rag.facts SET currency=NULL, unit='' WHERE source='甲'")
+        assert await store.aggregate_facts("营业收入", 2024) is None
+
+    _run(body)
+
+
+@requires_db
 def test_图路径零LLM调用(monkeypatch):
     async def body():
         reports = build_corpus(n_companies=8, years=(2024,), seed=42)
@@ -133,6 +159,7 @@ def test_图路径零LLM调用(monkeypatch):
     _run(body)
 
 
+@requires_db
 def test_无数据时拒答而不是拿别家凑():
     async def body():
         reports = build_corpus(n_companies=8, years=(2024,), seed=42)
@@ -148,6 +175,7 @@ def test_无数据时拒答而不是拿别家凑():
 
 
 @pytest.mark.parametrize("mismatched", [False, True])
+@requires_db
 def test_aggregate_api_publishes_only_a_cited_winner(mismatched):
     import json
 
