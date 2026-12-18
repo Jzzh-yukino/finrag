@@ -1,0 +1,2757 @@
+{
+  "corpus_seed": 20261111,
+  "reports": 1000,
+  "chunks": 8000,
+  "questions": 160,
+  "embedding_model": "BAAI/bge-small-zh-v1.5",
+  "dim": 512,
+  "vector_cache": "hv2_bge_small_zh_chunks.npy",
+  "sha256": "186c1a066f2868f989f9a622953623a86859729e6eb530debc565d8fa717be49",
+  "sample_cosines": {
+    "0": 0.9999999403953552,
+    "511": 1.0,
+    "3999": 0.9999998807907104,
+    "7999": 0.9999998807907104
+  },
+  "embed_latency_ms": {
+    "n": 160,
+    "mean_ms": 2.44,
+    "p50_ms": 2.33,
+    "p95_ms": 3.37,
+    "p99_ms": 4.0,
+    "max_ms": 4.26
+  },
+  "top_k": 8,
+  "sql": "SELECT id, source, text, 1 - (embedding <=> $1::vector) AS score\n    FROM hnsw_audit.{table} ORDER BY embedding <=> $1::vector LIMIT {k}",
+  "index_opclass": "vector_cosine_ops",
+  "postgres": "16.15 (Debian 16.15-1.pgdg12+2)",
+  "pgvector": "0.8.6",
+  "builds": [
+    {
+      "indexes": {
+        "incremental": {
+          "m": 16,
+          "ef_construction": 64,
+          "index_bytes": 14966784,
+          "load_and_index_s": 5.408
+        },
+        "bulk": {
+          "m": 24,
+          "ef_construction": 128,
+          "index_bytes": 14966784,
+          "load_and_index_s": 2.343
+        },
+        "incremental_high": {
+          "m": 24,
+          "ef_construction": 128,
+          "index_bytes": 14819328,
+          "load_and_index_s": 10.787
+        }
+      },
+      "runs": {
+        "exact": {
+          "ef_search": null,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8442,
+            "recall@5": 0.9437,
+            "full_recall@5": 0.9437,
+            "evidence_hit@5": 0.9062,
+            "ndcg@5": 0.8637
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 34.36,
+            "p50_ms": 32.59,
+            "p95_ms": 40.6,
+            "p99_ms": 47.47,
+            "max_ms": 71.29
+          },
+          "source_misses": [
+            "v2-abbr-0091",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 1.0
+        },
+        "incremental_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 500.78
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 500.78
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.719,
+            "recall@5": 0.8,
+            "full_recall@5": 0.8,
+            "evidence_hit@5": 0.775,
+            "ndcg@5": 0.7421
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.65,
+            "p50_ms": 2.5,
+            "p95_ms": 3.75,
+            "p99_ms": 4.33,
+            "max_ms": 4.33
+          },
+          "source_misses": [
+            "v2-exact-0002",
+            "v2-exact-0012",
+            "v2-exact-0034",
+            "v2-exact-0043",
+            "v2-exact-0053",
+            "v2-exact-0054",
+            "v2-exact-0056",
+            "v2-exact-0059",
+            "v2-abbr-0085",
+            "v2-abbr-0086",
+            "v2-abbr-0091",
+            "v2-abbr-0093",
+            "v2-abbr-0106",
+            "v2-abbr-0109",
+            "v2-abbr-0112",
+            "v2-abbr-0117",
+            "v2-abbr-0119",
+            "v2-abbr-0127",
+            "v2-abbr-0128",
+            "v2-abbr-0129",
+            "v2-calc-0144",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0150",
+            "v2-calc-0151",
+            "v2-calc-0153",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.84875
+        },
+        "incremental_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 989.46
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7606,
+            "recall@5": 0.8438,
+            "full_recall@5": 0.8438,
+            "evidence_hit@5": 0.8187,
+            "ndcg@5": 0.7845
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.14,
+            "p50_ms": 2.97,
+            "p95_ms": 4.43,
+            "p99_ms": 5.74,
+            "max_ms": 6.36
+          },
+          "source_misses": [
+            "v2-exact-0002",
+            "v2-exact-0034",
+            "v2-exact-0043",
+            "v2-exact-0053",
+            "v2-exact-0054",
+            "v2-exact-0056",
+            "v2-abbr-0085",
+            "v2-abbr-0091",
+            "v2-abbr-0106",
+            "v2-abbr-0109",
+            "v2-abbr-0127",
+            "v2-abbr-0128",
+            "v2-abbr-0129",
+            "v2-calc-0144",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0150",
+            "v2-calc-0151",
+            "v2-calc-0153",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.895
+        },
+        "incremental_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 354.44
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 354.44
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8054,
+            "recall@5": 0.8938,
+            "full_recall@5": 0.8938,
+            "evidence_hit@5": 0.8562,
+            "ndcg@5": 0.8227
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.32,
+            "p50_ms": 3.27,
+            "p95_ms": 4.25,
+            "p99_ms": 5.12,
+            "max_ms": 5.19
+          },
+          "source_misses": [
+            "v2-exact-0002",
+            "v2-exact-0034",
+            "v2-exact-0043",
+            "v2-exact-0054",
+            "v2-abbr-0085",
+            "v2-abbr-0091",
+            "v2-abbr-0106",
+            "v2-abbr-0109",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0153",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.94625
+        },
+        "bulk_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 638.98
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "bulk",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7938,
+            "recall@5": 0.8812,
+            "full_recall@5": 0.8812,
+            "evidence_hit@5": 0.8438,
+            "ndcg@5": 0.8075
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.53,
+            "p50_ms": 2.43,
+            "p95_ms": 3.42,
+            "p99_ms": 4.48,
+            "max_ms": 4.5
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0025",
+            "v2-exact-0052",
+            "v2-abbr-0081",
+            "v2-abbr-0085",
+            "v2-abbr-0086",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0112",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.92
+        },
+        "bulk_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 1278.47
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "bulk",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8157,
+            "recall@5": 0.9062,
+            "full_recall@5": 0.9062,
+            "evidence_hit@5": 0.875,
+            "ndcg@5": 0.8337
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.99,
+            "p50_ms": 2.86,
+            "p95_ms": 4.22,
+            "p99_ms": 5.48,
+            "max_ms": 7.27
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0025",
+            "v2-exact-0052",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.95375
+        },
+        "bulk_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.63
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.63
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8836.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8219,
+            "recall@5": 0.9125,
+            "full_recall@5": 0.9125,
+            "evidence_hit@5": 0.8812,
+            "ndcg@5": 0.8399
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.35,
+            "p50_ms": 3.22,
+            "p95_ms": 4.58,
+            "p99_ms": 5.05,
+            "max_ms": 6.06
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0052",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.96
+        },
+        "incremental_high_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.75
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8764.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.75
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8764.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.6932,
+            "recall@5": 0.7688,
+            "full_recall@5": 0.7688,
+            "evidence_hit@5": 0.7438,
+            "ndcg@5": 0.7054
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.68,
+            "p50_ms": 2.62,
+            "p95_ms": 3.64,
+            "p99_ms": 4.59,
+            "max_ms": 5.32
+          },
+          "source_misses": [
+            "v2-exact-0019",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0036",
+            "v2-exact-0051",
+            "v2-exact-0054",
+            "v2-exact-0056",
+            "v2-exact-0060",
+            "v2-abbr-0081",
+            "v2-abbr-0085",
+            "v2-abbr-0086",
+            "v2-abbr-0088",
+            "v2-abbr-0090",
+            "v2-abbr-0091",
+            "v2-abbr-0093",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0106",
+            "v2-abbr-0108",
+            "v2-abbr-0112",
+            "v2-abbr-0118",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-calc-0140",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.81375
+        },
+        "incremental_high_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 1265.99
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8764.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental_high",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.757,
+            "recall@5": 0.8375,
+            "full_recall@5": 0.8375,
+            "evidence_hit@5": 0.8187,
+            "ndcg@5": 0.7746
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.11,
+            "p50_ms": 3.05,
+            "p95_ms": 3.95,
+            "p99_ms": 5.1,
+            "max_ms": 5.12
+          },
+          "source_misses": [
+            "v2-exact-0019",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0051",
+            "v2-exact-0056",
+            "v2-abbr-0088",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0106",
+            "v2-abbr-0108",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.89125
+        },
+        "incremental_high_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.55
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8764.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.55
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8764.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7914,
+            "recall@5": 0.875,
+            "full_recall@5": 0.875,
+            "evidence_hit@5": 0.85,
+            "ndcg@5": 0.8057
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.64,
+            "p50_ms": 3.55,
+            "p95_ms": 4.74,
+            "p99_ms": 5.34,
+            "max_ms": 5.75
+          },
+          "source_misses": [
+            "v2-exact-0030",
+            "v2-exact-0051",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0108",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.92875
+        }
+      }
+    },
+    {
+      "indexes": {
+        "incremental": {
+          "m": 16,
+          "ef_construction": 64,
+          "index_bytes": 14876672,
+          "load_and_index_s": 5.206
+        },
+        "bulk": {
+          "m": 24,
+          "ef_construction": 128,
+          "index_bytes": 14770176,
+          "load_and_index_s": 2.206
+        },
+        "incremental_high": {
+          "m": 24,
+          "ef_construction": 128,
+          "index_bytes": 14950400,
+          "load_and_index_s": 10.187
+        }
+      },
+      "runs": {
+        "exact": {
+          "ef_search": null,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8442,
+            "recall@5": 0.9437,
+            "full_recall@5": 0.9437,
+            "evidence_hit@5": 0.9062,
+            "ndcg@5": 0.8637
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 33.36,
+            "p50_ms": 32.41,
+            "p95_ms": 39.81,
+            "p99_ms": 48.1,
+            "max_ms": 50.17
+          },
+          "source_misses": [
+            "v2-abbr-0091",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 1.0
+        },
+        "incremental_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 497.8
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8792.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 497.8
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8792.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.5917,
+            "recall@5": 0.6562,
+            "full_recall@5": 0.6562,
+            "evidence_hit@5": 0.575,
+            "ndcg@5": 0.5738
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.72,
+            "p50_ms": 2.68,
+            "p95_ms": 3.62,
+            "p99_ms": 4.45,
+            "max_ms": 5.1
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0002",
+            "v2-exact-0004",
+            "v2-exact-0005",
+            "v2-exact-0011",
+            "v2-exact-0012",
+            "v2-exact-0013",
+            "v2-exact-0018",
+            "v2-exact-0021",
+            "v2-exact-0025",
+            "v2-exact-0028",
+            "v2-exact-0030",
+            "v2-exact-0034",
+            "v2-exact-0038",
+            "v2-exact-0043",
+            "v2-exact-0044",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0059",
+            "v2-exact-0062",
+            "v2-exact-0066",
+            "v2-exact-0074",
+            "v2-abbr-0081",
+            "v2-abbr-0082",
+            "v2-abbr-0088",
+            "v2-abbr-0089",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0099",
+            "v2-abbr-0100",
+            "v2-abbr-0101",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0107",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0112",
+            "v2-abbr-0114",
+            "v2-abbr-0120",
+            "v2-abbr-0123",
+            "v2-abbr-0127",
+            "v2-abbr-0129",
+            "v2-calc-0140",
+            "v2-calc-0141",
+            "v2-calc-0146",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.61875
+        },
+        "incremental_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 983.56
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8792.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.6751,
+            "recall@5": 0.7438,
+            "full_recall@5": 0.7438,
+            "evidence_hit@5": 0.7,
+            "ndcg@5": 0.6744
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.44,
+            "p50_ms": 2.34,
+            "p95_ms": 3.28,
+            "p99_ms": 4.18,
+            "max_ms": 4.55
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0002",
+            "v2-exact-0004",
+            "v2-exact-0021",
+            "v2-exact-0025",
+            "v2-exact-0028",
+            "v2-exact-0030",
+            "v2-exact-0034",
+            "v2-exact-0038",
+            "v2-exact-0043",
+            "v2-exact-0044",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0062",
+            "v2-exact-0066",
+            "v2-exact-0074",
+            "v2-abbr-0089",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0101",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0114",
+            "v2-abbr-0120",
+            "v2-abbr-0127",
+            "v2-abbr-0129",
+            "v2-calc-0140",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.75125
+        },
+        "incremental_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 354.39
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8792.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 354.39
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8792.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7431,
+            "recall@5": 0.8125,
+            "full_recall@5": 0.8125,
+            "evidence_hit@5": 0.7812,
+            "ndcg@5": 0.7492
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.16,
+            "p50_ms": 3.09,
+            "p95_ms": 4.12,
+            "p99_ms": 5.22,
+            "max_ms": 6.49
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0002",
+            "v2-exact-0021",
+            "v2-exact-0025",
+            "v2-exact-0028",
+            "v2-exact-0030",
+            "v2-exact-0034",
+            "v2-exact-0043",
+            "v2-exact-0052",
+            "v2-exact-0074",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0101",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0114",
+            "v2-abbr-0120",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.84375
+        },
+        "bulk_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 630.67
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8740.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 630.67
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8740.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.6848,
+            "recall@5": 0.7688,
+            "full_recall@5": 0.7688,
+            "evidence_hit@5": 0.7125,
+            "ndcg@5": 0.6847
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.85,
+            "p50_ms": 2.74,
+            "p95_ms": 3.62,
+            "p99_ms": 4.83,
+            "max_ms": 5.13
+          },
+          "source_misses": [
+            "v2-exact-0005",
+            "v2-exact-0015",
+            "v2-exact-0021",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0036",
+            "v2-exact-0050",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0054",
+            "v2-exact-0056",
+            "v2-exact-0062",
+            "v2-abbr-0081",
+            "v2-abbr-0082",
+            "v2-abbr-0088",
+            "v2-abbr-0090",
+            "v2-abbr-0091",
+            "v2-abbr-0093",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0115",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-abbr-0128",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.775
+        },
+        "bulk_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 1261.83
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8740.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "bulk",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7414,
+            "recall@5": 0.825,
+            "full_recall@5": 0.825,
+            "evidence_hit@5": 0.8,
+            "ndcg@5": 0.7585
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.11,
+            "p50_ms": 3.01,
+            "p95_ms": 4.03,
+            "p99_ms": 5.06,
+            "max_ms": 5.59
+          },
+          "source_misses": [
+            "v2-exact-0021",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0050",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0056",
+            "v2-exact-0062",
+            "v2-abbr-0088",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-abbr-0128",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.8775
+        },
+        "bulk_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.53
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8740.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.53
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8740.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7726,
+            "recall@5": 0.8562,
+            "full_recall@5": 0.8562,
+            "evidence_hit@5": 0.825,
+            "ndcg@5": 0.7855
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.56,
+            "p50_ms": 3.5,
+            "p95_ms": 4.43,
+            "p99_ms": 6.05,
+            "max_ms": 6.19
+          },
+          "source_misses": [
+            "v2-exact-0021",
+            "v2-exact-0030",
+            "v2-exact-0050",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0062",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0096",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.91
+        },
+        "incremental_high_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 638.29
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8828.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental_high",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.623,
+            "recall@5": 0.6875,
+            "full_recall@5": 0.6875,
+            "evidence_hit@5": 0.6438,
+            "ndcg@5": 0.6189
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.8,
+            "p50_ms": 2.74,
+            "p95_ms": 3.63,
+            "p99_ms": 4.52,
+            "max_ms": 4.53
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0005",
+            "v2-exact-0011",
+            "v2-exact-0021",
+            "v2-exact-0022",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0032",
+            "v2-exact-0036",
+            "v2-exact-0037",
+            "v2-exact-0044",
+            "v2-exact-0050",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0054",
+            "v2-exact-0056",
+            "v2-exact-0062",
+            "v2-exact-0069",
+            "v2-exact-0074",
+            "v2-exact-0077",
+            "v2-abbr-0081",
+            "v2-abbr-0082",
+            "v2-abbr-0085",
+            "v2-abbr-0086",
+            "v2-abbr-0088",
+            "v2-abbr-0090",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0098",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0112",
+            "v2-abbr-0114",
+            "v2-abbr-0115",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-abbr-0133",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.71375
+        },
+        "incremental_high_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 1277.08
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8828.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental_high",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7014,
+            "recall@5": 0.775,
+            "full_recall@5": 0.775,
+            "evidence_hit@5": 0.75,
+            "ndcg@5": 0.7124
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.14,
+            "p50_ms": 3.05,
+            "p95_ms": 4.02,
+            "p99_ms": 5.17,
+            "max_ms": 5.17
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0021",
+            "v2-exact-0022",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0037",
+            "v2-exact-0044",
+            "v2-exact-0050",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0056",
+            "v2-exact-0062",
+            "v2-exact-0074",
+            "v2-exact-0077",
+            "v2-abbr-0088",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0098",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0112",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0151",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.815
+        },
+        "incremental_high_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.62
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8828.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.62
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8828.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7589,
+            "recall@5": 0.8375,
+            "full_recall@5": 0.8375,
+            "evidence_hit@5": 0.8063,
+            "ndcg@5": 0.7685
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.66,
+            "p50_ms": 3.58,
+            "p95_ms": 4.69,
+            "p99_ms": 5.28,
+            "max_ms": 5.32
+          },
+          "source_misses": [
+            "v2-exact-0000",
+            "v2-exact-0021",
+            "v2-exact-0030",
+            "v2-exact-0037",
+            "v2-exact-0051",
+            "v2-exact-0052",
+            "v2-exact-0062",
+            "v2-exact-0074",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0105",
+            "v2-abbr-0108",
+            "v2-abbr-0109",
+            "v2-abbr-0120",
+            "v2-abbr-0126",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.87875
+        }
+      }
+    },
+    {
+      "indexes": {
+        "incremental": {
+          "m": 16,
+          "ef_construction": 64,
+          "index_bytes": 14761984,
+          "load_and_index_s": 4.981
+        },
+        "bulk": {
+          "m": 24,
+          "ef_construction": 128,
+          "index_bytes": 14860288,
+          "load_and_index_s": 2.406
+        },
+        "incremental_high": {
+          "m": 24,
+          "ef_construction": 128,
+          "index_bytes": 14958592,
+          "load_and_index_s": 10.014
+        }
+      },
+      "runs": {
+        "exact": {
+          "ef_search": null,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8442,
+            "recall@5": 0.9437,
+            "full_recall@5": 0.9437,
+            "evidence_hit@5": 0.9062,
+            "ndcg@5": 0.8637
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 32.92,
+            "p50_ms": 32.32,
+            "p95_ms": 38.37,
+            "p99_ms": 40.47,
+            "max_ms": 41.92
+          },
+          "source_misses": [
+            "v2-abbr-0091",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 1.0
+        },
+        "incremental_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 494.01
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8736.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 494.01
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8736.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.6007,
+            "recall@5": 0.6875,
+            "full_recall@5": 0.6875,
+            "evidence_hit@5": 0.6188,
+            "ndcg@5": 0.6006
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.7,
+            "p50_ms": 2.64,
+            "p95_ms": 3.63,
+            "p99_ms": 4.33,
+            "max_ms": 4.41
+          },
+          "source_misses": [
+            "v2-exact-0003",
+            "v2-exact-0004",
+            "v2-exact-0005",
+            "v2-exact-0011",
+            "v2-exact-0012",
+            "v2-exact-0015",
+            "v2-exact-0016",
+            "v2-exact-0019",
+            "v2-exact-0021",
+            "v2-exact-0028",
+            "v2-exact-0030",
+            "v2-exact-0034",
+            "v2-exact-0043",
+            "v2-exact-0045",
+            "v2-exact-0051",
+            "v2-exact-0060",
+            "v2-exact-0062",
+            "v2-exact-0075",
+            "v2-exact-0079",
+            "v2-abbr-0082",
+            "v2-abbr-0085",
+            "v2-abbr-0086",
+            "v2-abbr-0088",
+            "v2-abbr-0090",
+            "v2-abbr-0091",
+            "v2-abbr-0092",
+            "v2-abbr-0093",
+            "v2-abbr-0094",
+            "v2-abbr-0105",
+            "v2-abbr-0106",
+            "v2-abbr-0109",
+            "v2-abbr-0112",
+            "v2-abbr-0117",
+            "v2-abbr-0118",
+            "v2-abbr-0120",
+            "v2-abbr-0122",
+            "v2-abbr-0127",
+            "v2-abbr-0129",
+            "v2-abbr-0135",
+            "v2-abbr-0139",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0150",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.69375
+        },
+        "incremental_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 976.05
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8736.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7148,
+            "recall@5": 0.8063,
+            "full_recall@5": 0.8063,
+            "evidence_hit@5": 0.7625,
+            "ndcg@5": 0.7278
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.9,
+            "p50_ms": 2.83,
+            "p95_ms": 3.69,
+            "p99_ms": 4.35,
+            "max_ms": 5.01
+          },
+          "source_misses": [
+            "v2-exact-0019",
+            "v2-exact-0021",
+            "v2-exact-0028",
+            "v2-exact-0030",
+            "v2-exact-0034",
+            "v2-exact-0051",
+            "v2-exact-0062",
+            "v2-abbr-0085",
+            "v2-abbr-0091",
+            "v2-abbr-0092",
+            "v2-abbr-0093",
+            "v2-abbr-0094",
+            "v2-abbr-0105",
+            "v2-abbr-0106",
+            "v2-abbr-0109",
+            "v2-abbr-0114",
+            "v2-abbr-0120",
+            "v2-abbr-0127",
+            "v2-abbr-0129",
+            "v2-abbr-0135",
+            "v2-abbr-0139",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0150",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.84
+        },
+        "incremental_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 354.34
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8736.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 354.34
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental",
+              "Index Name": "incremental_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8736.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.746,
+            "recall@5": 0.8375,
+            "full_recall@5": 0.8375,
+            "evidence_hit@5": 0.7875,
+            "ndcg@5": 0.7549
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.39,
+            "p50_ms": 3.29,
+            "p95_ms": 4.43,
+            "p99_ms": 4.96,
+            "max_ms": 5.55
+          },
+          "source_misses": [
+            "v2-exact-0019",
+            "v2-exact-0021",
+            "v2-exact-0028",
+            "v2-exact-0030",
+            "v2-exact-0034",
+            "v2-exact-0051",
+            "v2-exact-0062",
+            "v2-abbr-0085",
+            "v2-abbr-0091",
+            "v2-abbr-0093",
+            "v2-abbr-0094",
+            "v2-abbr-0105",
+            "v2-abbr-0106",
+            "v2-abbr-0109",
+            "v2-abbr-0114",
+            "v2-abbr-0120",
+            "v2-abbr-0135",
+            "v2-calc-0141",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.8725
+        },
+        "bulk_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 634.48
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8784.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "bulk",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7515,
+            "recall@5": 0.825,
+            "full_recall@5": 0.825,
+            "evidence_hit@5": 0.7812,
+            "ndcg@5": 0.7531
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.78,
+            "p50_ms": 2.71,
+            "p95_ms": 3.55,
+            "p99_ms": 4.49,
+            "max_ms": 4.56
+          },
+          "source_misses": [
+            "v2-exact-0016",
+            "v2-exact-0019",
+            "v2-exact-0024",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0042",
+            "v2-exact-0044",
+            "v2-exact-0051",
+            "v2-abbr-0082",
+            "v2-abbr-0085",
+            "v2-abbr-0086",
+            "v2-abbr-0090",
+            "v2-abbr-0091",
+            "v2-abbr-0093",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0106",
+            "v2-abbr-0112",
+            "v2-abbr-0128",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.86375
+        },
+        "bulk_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 1269.46
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8784.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "bulk",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7726,
+            "recall@5": 0.8562,
+            "full_recall@5": 0.8562,
+            "evidence_hit@5": 0.825,
+            "ndcg@5": 0.7866
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.04,
+            "p50_ms": 2.97,
+            "p95_ms": 3.99,
+            "p99_ms": 4.53,
+            "max_ms": 4.72
+          },
+          "source_misses": [
+            "v2-exact-0019",
+            "v2-exact-0024",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0042",
+            "v2-exact-0044",
+            "v2-exact-0051",
+            "v2-abbr-0091",
+            "v2-abbr-0093",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0106",
+            "v2-abbr-0114",
+            "v2-abbr-0128",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.905
+        },
+        "bulk_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.57
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8784.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.57
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "bulk",
+              "Index Name": "bulk_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8784.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8239,
+            "recall@5": 0.9125,
+            "full_recall@5": 0.9125,
+            "evidence_hit@5": 0.8812,
+            "ndcg@5": 0.8406
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.57,
+            "p50_ms": 3.5,
+            "p95_ms": 4.51,
+            "p99_ms": 5.8,
+            "max_ms": 5.85
+          },
+          "source_misses": [
+            "v2-exact-0030",
+            "v2-exact-0051",
+            "v2-abbr-0091",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.9625
+        },
+        "incremental_high_40": {
+          "ef_search": 40,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 638.63
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8832.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental_high",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.7765,
+            "recall@5": 0.8625,
+            "full_recall@5": 0.8625,
+            "evidence_hit@5": 0.8187,
+            "ndcg@5": 0.7834
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 2.77,
+            "p50_ms": 2.74,
+            "p95_ms": 3.5,
+            "p99_ms": 4.61,
+            "max_ms": 5.0
+          },
+          "source_misses": [
+            "v2-exact-0019",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0042",
+            "v2-exact-0044",
+            "v2-abbr-0082",
+            "v2-abbr-0086",
+            "v2-abbr-0091",
+            "v2-abbr-0092",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0109",
+            "v2-abbr-0112",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.89125
+        },
+        "incremental_high_100": {
+          "ef_search": 100,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 1277.78
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8832.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 632.02
+            },
+            {
+              "Node Type": "Sort",
+              "Plan Rows": 8000,
+              "Total Cost": 652.0
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "incremental_high",
+              "Plan Rows": 8000,
+              "Total Cost": 472.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.789,
+            "recall@5": 0.8812,
+            "full_recall@5": 0.8812,
+            "evidence_hit@5": 0.8438,
+            "ndcg@5": 0.8018
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.24,
+            "p50_ms": 3.16,
+            "p95_ms": 4.29,
+            "p99_ms": 5.28,
+            "max_ms": 5.44
+          },
+          "source_misses": [
+            "v2-exact-0019",
+            "v2-exact-0025",
+            "v2-exact-0030",
+            "v2-exact-0042",
+            "v2-exact-0044",
+            "v2-abbr-0091",
+            "v2-abbr-0092",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0109",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.92125
+        },
+        "incremental_high_200": {
+          "ef_search": 200,
+          "plan": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.62
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8832.0
+            }
+          ],
+          "planner_before_seqscan_override": [
+            {
+              "Node Type": "Limit",
+              "Plan Rows": 8,
+              "Total Cost": 358.62
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "incremental_high",
+              "Index Name": "incremental_high_hnsw",
+              "Plan Rows": 8000,
+              "Total Cost": 8832.0
+            }
+          ],
+          "metrics": {
+            "n": 160,
+            "mrr": 0.8129,
+            "recall@5": 0.9062,
+            "full_recall@5": 0.9062,
+            "evidence_hit@5": 0.8688,
+            "ndcg@5": 0.8268
+          },
+          "latency_ms": {
+            "n": 160,
+            "mean_ms": 3.83,
+            "p50_ms": 3.79,
+            "p95_ms": 4.81,
+            "p99_ms": 5.85,
+            "max_ms": 5.99
+          },
+          "source_misses": [
+            "v2-exact-0030",
+            "v2-abbr-0091",
+            "v2-abbr-0092",
+            "v2-abbr-0094",
+            "v2-abbr-0100",
+            "v2-abbr-0103",
+            "v2-abbr-0109",
+            "v2-calc-0148",
+            "v2-calc-0149",
+            "v2-calc-0154",
+            "v2-calc-0155",
+            "v2-calc-0156",
+            "v2-calc-0157",
+            "v2-calc-0158",
+            "v2-calc-0159"
+          ],
+          "exact_chunk_overlap@5": 0.9475
+        }
+      }
+    }
+  ],
+  "runs": {
+    "exact": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.8442,
+        "recall@5": 0.9437,
+        "full_recall@5": 0.9437,
+        "evidence_hit@5": 0.9062,
+        "ndcg@5": 0.8637
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 33.55,
+        "p50_ms": 32.42,
+        "p95_ms": 40.1,
+        "p99_ms": 46.58,
+        "max_ms": 71.29
+      },
+      "source_hits_per_build@5": [
+        151,
+        151,
+        151
+      ],
+      "evidence_hits_per_build@5": [
+        145,
+        145,
+        145
+      ],
+      "exact_chunk_overlap@5": 1.0
+    },
+    "incremental_40": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.6371,
+        "recall@5": 0.7146,
+        "full_recall@5": 0.7146,
+        "evidence_hit@5": 0.6562,
+        "ndcg@5": 0.6388
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 2.69,
+        "p50_ms": 2.61,
+        "p95_ms": 3.72,
+        "p99_ms": 4.33,
+        "max_ms": 5.1
+      },
+      "source_hits_per_build@5": [
+        128,
+        105,
+        110
+      ],
+      "evidence_hits_per_build@5": [
+        124,
+        92,
+        99
+      ],
+      "exact_chunk_overlap@5": 0.7204166666666666
+    },
+    "incremental_100": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.7168,
+        "recall@5": 0.7979,
+        "full_recall@5": 0.7979,
+        "evidence_hit@5": 0.7604,
+        "ndcg@5": 0.7289
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 2.83,
+        "p50_ms": 2.72,
+        "p95_ms": 4.14,
+        "p99_ms": 5.02,
+        "max_ms": 6.36
+      },
+      "source_hits_per_build@5": [
+        135,
+        119,
+        129
+      ],
+      "evidence_hits_per_build@5": [
+        131,
+        112,
+        122
+      ],
+      "exact_chunk_overlap@5": 0.82875
+    },
+    "incremental_200": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.7648,
+        "recall@5": 0.8479,
+        "full_recall@5": 0.8479,
+        "evidence_hit@5": 0.8083,
+        "ndcg@5": 0.7756
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 3.29,
+        "p50_ms": 3.24,
+        "p95_ms": 4.36,
+        "p99_ms": 5.12,
+        "max_ms": 6.49
+      },
+      "source_hits_per_build@5": [
+        143,
+        130,
+        134
+      ],
+      "evidence_hits_per_build@5": [
+        137,
+        125,
+        126
+      ],
+      "exact_chunk_overlap@5": 0.8875000000000001
+    },
+    "bulk_40": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.7434,
+        "recall@5": 0.825,
+        "full_recall@5": 0.825,
+        "evidence_hit@5": 0.7792,
+        "ndcg@5": 0.7484
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 2.72,
+        "p50_ms": 2.66,
+        "p95_ms": 3.61,
+        "p99_ms": 4.5,
+        "max_ms": 5.13
+      },
+      "source_hits_per_build@5": [
+        141,
+        123,
+        132
+      ],
+      "evidence_hits_per_build@5": [
+        135,
+        114,
+        125
+      ],
+      "exact_chunk_overlap@5": 0.8529166666666667
+    },
+    "bulk_100": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.7765,
+        "recall@5": 0.8625,
+        "full_recall@5": 0.8625,
+        "evidence_hit@5": 0.8333,
+        "ndcg@5": 0.7929
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 3.05,
+        "p50_ms": 2.97,
+        "p95_ms": 4.13,
+        "p99_ms": 4.92,
+        "max_ms": 7.27
+      },
+      "source_hits_per_build@5": [
+        145,
+        132,
+        137
+      ],
+      "evidence_hits_per_build@5": [
+        140,
+        128,
+        132
+      ],
+      "exact_chunk_overlap@5": 0.9120833333333334
+    },
+    "bulk_200": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.8061,
+        "recall@5": 0.8938,
+        "full_recall@5": 0.8938,
+        "evidence_hit@5": 0.8625,
+        "ndcg@5": 0.822
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 3.49,
+        "p50_ms": 3.42,
+        "p95_ms": 4.58,
+        "p99_ms": 5.8,
+        "max_ms": 6.19
+      },
+      "source_hits_per_build@5": [
+        146,
+        137,
+        146
+      ],
+      "evidence_hits_per_build@5": [
+        141,
+        132,
+        141
+      ],
+      "exact_chunk_overlap@5": 0.9441666666666667
+    },
+    "incremental_high_40": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.6975,
+        "recall@5": 0.7729,
+        "full_recall@5": 0.7729,
+        "evidence_hit@5": 0.7354,
+        "ndcg@5": 0.7026
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 2.75,
+        "p50_ms": 2.69,
+        "p95_ms": 3.64,
+        "p99_ms": 4.53,
+        "max_ms": 5.32
+      },
+      "source_hits_per_build@5": [
+        123,
+        110,
+        138
+      ],
+      "evidence_hits_per_build@5": [
+        119,
+        103,
+        131
+      ],
+      "exact_chunk_overlap@5": 0.80625
+    },
+    "incremental_high_100": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.7491,
+        "recall@5": 0.8313,
+        "full_recall@5": 0.8313,
+        "evidence_hit@5": 0.8042,
+        "ndcg@5": 0.763
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 3.16,
+        "p50_ms": 3.06,
+        "p95_ms": 4.06,
+        "p99_ms": 5.12,
+        "max_ms": 5.44
+      },
+      "source_hits_per_build@5": [
+        134,
+        124,
+        141
+      ],
+      "evidence_hits_per_build@5": [
+        131,
+        120,
+        135
+      ],
+      "exact_chunk_overlap@5": 0.8758333333333334
+    },
+    "incremental_high_200": {
+      "metrics": {
+        "n": 480,
+        "mrr": 0.7877,
+        "recall@5": 0.8729,
+        "full_recall@5": 0.8729,
+        "evidence_hit@5": 0.8417,
+        "ndcg@5": 0.8003
+      },
+      "latency_ms": {
+        "n": 480,
+        "mean_ms": 3.71,
+        "p50_ms": 3.66,
+        "p95_ms": 4.77,
+        "p99_ms": 5.33,
+        "max_ms": 5.99
+      },
+      "source_hits_per_build@5": [
+        140,
+        134,
+        145
+      ],
+      "evidence_hits_per_build@5": [
+        136,
+        129,
+        139
+      ],
+      "exact_chunk_overlap@5": 0.9183333333333333
+    }
+  }
+}

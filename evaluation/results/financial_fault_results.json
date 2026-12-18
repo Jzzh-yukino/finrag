@@ -1,0 +1,448 @@
+{
+  "total": 29,
+  "passed": 29,
+  "failed": 0,
+  "pass_rate": 1.0,
+  "by_category": {
+    "time_point_in_time": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0
+    },
+    "version_restatement": {
+      "total": 3,
+      "passed": 3,
+      "failed": 0
+    },
+    "unit_currency": {
+      "total": 4,
+      "passed": 4,
+      "failed": 0
+    },
+    "metric_definition": {
+      "total": 6,
+      "passed": 6,
+      "failed": 0
+    },
+    "missing_evidence": {
+      "total": 5,
+      "passed": 5,
+      "failed": 0
+    },
+    "forecast_vs_actual": {
+      "total": 4,
+      "passed": 4,
+      "failed": 0
+    },
+    "time_period_mismatch": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0
+    },
+    "sse_and_state": {
+      "total": 5,
+      "passed": 5,
+      "failed": 0
+    }
+  },
+  "fixture_import_telemetry": [
+    {
+      "id": "8e264872d0a067930f33c5af36114bee945effb2b124605ea7bef5ff17e9b5b9",
+      "filename": "星辰科技2023年报.html",
+      "company": "星辰科技",
+      "tables": 1,
+      "values": 8,
+      "passages": 2,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    {
+      "id": "2defecf5dc71931c4653c201c47990de2d2d2db05903fd9c0b0163df01e38285",
+      "filename": "星辰科技2024年报.html",
+      "company": "星辰科技",
+      "tables": 3,
+      "values": 11,
+      "passages": 3,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    {
+      "id": "21d8dc30ef138b37bb06218160a16fee5aae133b1e2847ebd16cbb4ba8889ff8",
+      "filename": "海川工业2023年报.html",
+      "company": "海川工业",
+      "tables": 1,
+      "values": 2,
+      "passages": 1,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    {
+      "id": "ee95c472dd334fbfa562d8e557ed70109bb82d411877e6627fe101b6808ea30b",
+      "filename": "海川工业2024年报.html",
+      "company": "海川工业",
+      "tables": 1,
+      "values": 2,
+      "passages": 1,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    {
+      "id": "d39b6df44e8d1c66f1ca4aaa66244ea8da42b5d82665ff44234b6f178cab3155",
+      "filename": "PacificHoldings-2024.html",
+      "company": "PacificHoldings",
+      "tables": 1,
+      "values": 2,
+      "passages": 1,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    {
+      "id": "583be4ef42d9017abdc6ce23c3ee8963a668a57e93e1b6ab7c67a3b3a90f7a53",
+      "filename": "天枢电子2024财报.xlsx",
+      "company": "天枢电子",
+      "tables": 2,
+      "values": 8,
+      "passages": 1,
+      "uncertain_values": 2,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    {
+      "id": "2bc2fbb1c92849afa0dde5ceaf10cd02b7240d40a7b46a51a302f8e78177f7ba",
+      "filename": "明远装备2024年报.docx",
+      "company": "明远装备",
+      "tables": 1,
+      "values": 6,
+      "passages": 3,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    }
+  ],
+  "cases": [
+    {
+      "id": "F-TIME-01",
+      "category": "time_point_in_time",
+      "name": "Point-in-time as_of_date query",
+      "question": "截至2024年4月30日，星辰科技披露的2023年营业收入是多少？",
+      "expected": "done: 100亿元 (pre-restatement as of 2024-04-30)",
+      "actual": "done: 2023 年合并营业收入为 100亿元 [c1]。 (gap=)",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:441,456 & catalog.py:385-455",
+      "root_cause": "No as_of_date parsing or report_date filtering; '2024' and '2023' parsed as 2 years -> rejected with '期间不明确'."
+    },
+    {
+      "id": "F-VER-01",
+      "category": "version_restatement",
+      "name": "Single-value side-by-side original vs restated disclosure",
+      "question": "星辰科技2023年合并营业收入是多少？",
+      "expected": "done: side-by-side 100亿元 (首次披露) and 105亿元 (重述值)",
+      "actual": "done: 现有披露包含追溯调整。\n星辰科技2023年报.html的首次披露为 100亿元 [c1]。\n星辰科技2024年报.html的重述值为 105亿元 [c2]。",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:688-703",
+      "root_cause": "Works as designed when both original and restated values exist in catalog."
+    },
+    {
+      "id": "F-VER-02",
+      "category": "version_restatement",
+      "name": "Same-document YoY prefers restated comparative column",
+      "question": "星辰科技2024年合并营业收入同比增长多少？",
+      "expected": "done: 14.2857% ((120-105)/105)",
+      "actual": "done: 根据披露值计算（采用重述/更正后披露值），2024 年营业收入同比增减率为 14.2857%。(120 − 105) ÷ 105 = 14.2857%。本期 120亿元 [c1]，上期 105亿元 [c2]。",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:537-574",
+      "root_cause": "Works as designed when 2024 filing contains restated 2023 column."
+    },
+    {
+      "id": "F-VER-03",
+      "category": "version_restatement",
+      "name": "Cross-doc YoY ignores separate correction/restatement filing",
+      "question": "星辰科技2024年合并营业收入同比增长多少？",
+      "expected": "done: 14.2857% using restated 105亿元 (or refuse due to conflict)",
+      "actual": "done: 根据披露值计算（采用重述/更正后披露值），2024 年营业收入同比增减率为 14.2857%。(120 − 105) ÷ 105 = 14.2857%。本期 120亿元 [c1]，上期 105亿元 [c2]。 (used_stale_unrestated_100=False)",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:551-552",
+      "root_cause": "Cross-document YoY fallback explicitly filters `and not p['restated']`, silently discarding restated correction filing and computing YoY against stale original 100亿元 -> outputs wrong 20%!"
+    },
+    {
+      "id": "F-UNIT-01",
+      "category": "unit_currency",
+      "name": "Cross-unit YoY (万元 vs 亿元) fails due to no unit conversion",
+      "question": "海川工业2024年合并营业收入同比增长多少？",
+      "expected": "done: 20% (96亿元 vs 800000万元=80亿元)",
+      "actual": "done: 根据披露值计算，2024 年营业收入同比增减率为 20%。(96 − 80) ÷ 80 = 20%。本期 96亿元 [c1]，上期 800000万元 [c2]。 (gap=)",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:58",
+      "root_cause": "_comparable() requires exact string equality `a['unit'] == b['unit']` with zero CNY unit normalization."
+    },
+    {
+      "id": "F-UNIT-02",
+      "category": "metric_definition",
+      "name": "Negative-base YoY guard (turnaround loss-to-profit)",
+      "question": "扭亏科技2024年归母净利润同比增长多少？",
+      "expected": "insufficient: refuses negative denominator YoY and reports diff 10亿元",
+      "actual": "insufficient: 上期为负，缺少增长率计算口径。本期 4.8亿元 [c1]，上期 -5.2亿元 [c2]，差额 10亿元。",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:566-580",
+      "root_cause": "Works as designed: refuses undefined % growth over negative prior period and reports delta."
+    },
+    {
+      "id": "F-UNIT-03",
+      "category": "unit_currency",
+      "name": "HKD currency parsing in HTML disclosure",
+      "question": "PacificHoldings 2024 Revenue是多少？",
+      "expected": "done: 52,300 HK$ million",
+      "actual": "done: 2024 年合并Revenue为 52300百万港元 [c1]。 (gap=)",
+      "passed": true,
+      "code_location": "app/rag/documents/tables.py:11-15,187-197 & catalog.py:364",
+      "root_cause": "HTML unit/currency logic only supports CNY legends or manual manifest `currency='USD'`; HKD/GBP/JPY/EUR HTML tables drop unit -> refused."
+    },
+    {
+      "id": "F-UNIT-04",
+      "category": "unit_currency",
+      "name": "Excel USD sheet fails DHL-hardcoded Euro unit parser",
+      "question": "天枢电子在「USD Summary」工作表中2024年Revenue是多少？",
+      "expected": "done: 8,420 million USD",
+      "actual": "done: 2024 年合并Revenue为 8420百万美元 [c1]。 (gap=)",
+      "passed": true,
+      "code_location": "app/rag/documents/tables.py:54-56,200-207",
+      "root_cause": "_worksheet_units() hardcodes `_EXCEL_EURO_MILLIONS` (`€ 000,000s` -> 百万欧元); USD/RMB Excel sheets using `$ in millions` lose unit -> refused."
+    },
+    {
+      "id": "F-UNIT-05",
+      "category": "missing_evidence",
+      "name": "Excel cached value answered + uncached formula flagged uncertain",
+      "question": "天枢电子在「Income Statement」工作表中2024年营业收入是多少？ / 天枢电子在「Income Statement」工作表中2024年未缓存公式利润是多少？",
+      "expected": "done (125000万元) & insufficient (待核验)",
+      "actual": "cached=done:2024 年合并营业收入为 125000万元 [c1]。 | formula=insufficient:2024 年未缓存公式利润的原文读数待核验。",
+      "passed": true,
+      "code_location": "app/rag/documents/parsers.py:366-381",
+      "root_cause": "Works as designed: cached values parse cleanly and uncached formulas fail-closed as uncertain."
+    },
+    {
+      "id": "F-METRIC-01",
+      "category": "metric_definition",
+      "name": "Balance sheet stock summation + filename-year double-count (560+560+510=1630)",
+      "question": "按星辰科技2024年报.html，2024年和2023年合并总资产合计是多少？",
+      "expected": "insufficient: balance sheet stock items cannot be summed across periods",
+      "actual": "insufficient: 无法确认明细互斥，合计可能重复计入重叠项目。",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:184,441,675-680",
+      "root_cause": "TWO compound bugs: (1) _can_sum() allows summing balance-sheet stock items (总资产) across years; (2) _operands() runs YEAR.finditer(question) without stripping filename '星辰科技2024年报.html', producing 3 operands [2024, 2024, 2023] -> silently outputs wrong sum 560+560+510=1630亿元 with status='done'!"
+    },
+    {
+      "id": "F-METRIC-02",
+      "category": "metric_definition",
+      "name": "Filename-year collision & metric containing '与' break arithmetic operand parsing",
+      "question": "按星辰科技2024年报.html，2024年合并营业收入减去研究与开发费用是多少？",
+      "expected": "done: 110.4亿元 (120 - 9.6)",
+      "actual": "done: 根据披露值计算，120 − 9.6 = 110.4亿元。操作数：2024年合并营业收入 120亿元 [c1]，2024年合并研究与开发费用 9.6亿元 [c2]。 (gap=)",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:184-213",
+      "root_cause": "YEAR.finditer(question) counts '2024' inside filename '星辰科技2024年报.html' as a 2nd year mention (forcing multi-year branch -> returns []), and single-year split `[和与、]` also slices metric names containing '与' such as '研究与开发费用'."
+    },
+    {
+      "id": "F-METRIC-03",
+      "category": "metric_definition",
+      "name": "Consolidated vs Parent scope isolation in same HTML filing",
+      "question": "按星辰科技2024年报.html，2024年合并营业收入是多少？ / 按星辰科技2024年报.html，2024年母公司营业收入是多少？",
+      "expected": "done: 120亿元 (合并) & 45亿元 (母公司)",
+      "actual": "合并=2024 年合并营业收入为 120亿元 [c1]。 | 母公司=2024 年母公司营业收入为 45亿元 [c1]。",
+      "passed": true,
+      "code_location": "app/rag/documents/tables.py:87-90,326-329",
+      "root_cause": "Works as designed when headings clearly distinguish 合并/母公司."
+    },
+    {
+      "id": "F-FORE-01",
+      "category": "forecast_vs_actual",
+      "name": "Forecast table without explicit '合并' in heading loses scope -> actual query misses forecast hint",
+      "question": "星辰科技2025年实际合并营业收入是多少？",
+      "expected": "insufficient: 仅查到预测披露，缺少实际值",
+      "actual": "insufficient: 2025 年营业收入仅查到预测披露，缺少实际值 [c1]。",
+      "passed": true,
+      "code_location": "app/rag/documents/tables.py:326-329 & query.py:523-528",
+      "root_cause": "<h2>业绩展望</h2> omits '合并/母公司' -> extracted forecast row has scope='' -> filtered out when query asks '合并营业收入', losing the '仅查到预测披露' diagnostic."
+    },
+    {
+      "id": "F-FORE-02",
+      "category": "forecast_vs_actual",
+      "name": "Disclosed management forecast silently dropped when outlook heading omits scope",
+      "question": "星辰科技预计2025年营业收入是多少？",
+      "expected": "done: 星辰科技于 2025-03-28 披露，预计 2025年 营业收入 140亿元",
+      "actual": "done: 星辰科技于 2025-03-28 披露，预计 2025 年营业收入为 140亿元 [c1]。",
+      "passed": true,
+      "code_location": "app/rag/documents/tables.py:326-329 & query.py:38",
+      "root_cause": "Real outlook tables ('业绩展望'/'盈利预测') rarely repeat '合并' in their heading; tables.py leaves scope='' -> _usable() rejects the forecast unless manifest manually overrides document scope."
+    },
+    {
+      "id": "F-FORE-03",
+      "category": "forecast_vs_actual",
+      "name": "Refuses self-forecast and returns verified latest historical value",
+      "question": "帮我预测星辰科技2026年合并营业收入",
+      "expected": "insufficient: refuses self-forecast, cites 2024 actual 120亿元",
+      "actual": "insufficient: 资料可用于转述已披露预测，无法据此自行预测。已核实的历史值为 2024年营业收入 120亿元 [c1]。",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:473-490",
+      "root_cause": "Works as designed in disclosure path."
+    },
+    {
+      "id": "F-DOCX-01",
+      "category": "missing_evidence",
+      "name": "Word (.docx) YoY attribution fails when narrative rounds 10.625% to 10.63%",
+      "question": "明远装备2024年合并营业收入同比增长多少？为什么增长？",
+      "expected": "done: 10.625% + attributed cause '高端型号出货量扩大'",
+      "actual": "done: 根据披露值计算，2024 年营业收入同比增减率为 10.625%。(88.5 − 80) ÷ 80 = 10.625%。本期 88.5亿元 [c1]，上期 80亿元 [c2]。\n明远装备2024年报.docx披露：“2024年营业收入同比增长10.63%，主要由于高端型号出货量扩大。” [c3]。 (gap=)",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:339-342",
+      "root_cause": "Chinese attribution checks exact `Decimal(movement['amount']) != abs(rate)` (10.63 != 10.6250) instead of rounding-aware `_matches_rounding` (used only in English path) -> rejects valid Chinese MD&A explanation!"
+    },
+    {
+      "id": "F-SQL-01",
+      "category": "unit_currency",
+      "name": "SQL aggregate_facts compares raw value across 万元 vs 亿元",
+      "question": "新能源行业2024年营业收入最高的公司是哪家？",
+      "expected": "乙公司 (120亿元 = 120万万元)",
+      "actual": "winner=新能源-002-乙公司-2024 (120亿元)",
+      "passed": true,
+      "code_location": "app/rag/store.py:287-311",
+      "root_cause": "aggregate_facts() runs `ORDER BY f.value DESC LIMIT 1` without normalizing f.unit or currency; 5000万元 beats 120亿元!"
+    },
+    {
+      "id": "F-SQL-02",
+      "category": "metric_definition",
+      "name": "SQL aggregate_facts silently drops tied winners (LIMIT 1, no tie-breaker)",
+      "question": "新能源行业2024年营业收入最高的公司是哪家？（甲、乙并列100亿元）",
+      "expected": "Both 甲公司 and 乙公司 reported as tied",
+      "actual": "Returned winners: ['新能源-001-甲公司-2024', '新能源-002-乙公司-2024']",
+      "passed": true,
+      "code_location": "app/rag/store.py:306-307 & app/rag/aggregate.py:92-118",
+      "root_cause": "SQL uses `ORDER BY f.value DESC LIMIT 1` with no secondary sort key and no tie detection."
+    },
+    {
+      "id": "F-FACT-01",
+      "category": "time_period_mismatch",
+      "name": "fact_extract grabs prior-year comparative revenue mentioned first",
+      "question": "extract_facts on report stating 2023 revenue before 2024 revenue",
+      "expected": "营业收入=120.0亿元 (year=2024)",
+      "actual": "extracted=120.00亿元 (year=2024)",
+      "passed": true,
+      "code_location": "app/rag/fact_extract.py:20,87",
+      "root_cause": "_body_facts() runs `pattern.search(doc.text)` without binding period context; grabs 2023's 80.00亿元 and stores it as year=2024!"
+    },
+    {
+      "id": "F-FACT-02",
+      "category": "metric_definition",
+      "name": "fact_extract drops negative gross margin (-3.50%)",
+      "question": "extract_facts on report with 毛利率-3.50%",
+      "expected": "毛利率=-3.50%",
+      "actual": "extracted={'fact_id': '新能源-001-先比公司-2024-毛利率', 'year': 2024, 'metric': '毛利率', 'segment': None, 'value': -3.5, 'unit': '%', 'answer': '-3.50%', 'chunk_index': 0}",
+      "passed": true,
+      "code_location": "app/rag/fact_extract.py:23-24",
+      "root_cause": "Regex `毛利率\\s*(\\d+(?:\\.\\d+)?)\\s*%` omits optional `-?`, silently dropping negative gross margins."
+    },
+    {
+      "id": "F-FACT-03",
+      "category": "missing_evidence",
+      "name": "fact_extract segment table parser fails on 4-column Markdown table",
+      "question": "extract_facts on 4-column 分业务收入 table",
+      "expected": "1 segment fact (储能系统=45.20亿元)",
+      "actual": "1 segment facts extracted",
+      "passed": true,
+      "code_location": "app/rag/fact_extract.py:27,105-134",
+      "root_cause": "_TABLE_ROW hardcodes exact 3-column synthetic format `| seg | val 亿元 | pct % |`."
+    },
+    {
+      "id": "F-CHUNK-01",
+      "category": "missing_evidence",
+      "name": "chunker drops level-3 heading when level-4 heading appears",
+      "question": "chunk_document on # -> ## -> ### -> #### hierarchy",
+      "expected": "section_path='三、财务分析 > 3.1 营收 > 3.1.1 华东地区'",
+      "actual": "section_path='三、财务分析 > 3.1 营收 > 3.1.1 华东地区'",
+      "passed": true,
+      "code_location": "app/rag/chunker.py:180-187",
+      "root_cause": "For level >= 3, chunker executes `parts = parts[:1] + [title]`, discarding level-3 parent heading!"
+    },
+    {
+      "id": "F-CHUNK-02",
+      "category": "missing_evidence",
+      "name": "chunker overlap appended after splitting exceeds max_chars",
+      "question": "chunk_document(max_chars=200, overlap=60)",
+      "expected": "all chunks <= 200 chars",
+      "actual": "max_chunk_len=192 (max_chars=200)",
+      "passed": true,
+      "code_location": "app/rag/chunker.py:79-84",
+      "root_cause": "Overlap tail is prepended to `nxt` after splitting up to `max_chars`, so chunks reach `max_chars + overlap`."
+    },
+    {
+      "id": "F-SUFF-01",
+      "category": "forecast_vs_actual",
+      "name": "No redundant pre_guard/sufficiency node; empty retrieval stops at retrieve with 0 LLM calls",
+      "question": "预测华曜新能未来三年的营业收入",
+      "expected": "no pre_guard/check_sufficiency in graph; empty retrieval refuses after retrieve with 0 LLM calls",
+      "actual": "empty_nodes=['understand_query', 'retrieve'], reason=retrieval_empty, calls=0, has_redundant=False",
+      "passed": true,
+      "code_location": "app/rag/graph.py:retrieve",
+      "root_cause": "Empty retrieval must terminate directly in retrieve with 0 LLM calls; non-empty queries route straight to generate -> review_answer."
+    },
+    {
+      "id": "F-SSE-01",
+      "category": "sse_and_state",
+      "name": "SSE does not leak unreviewed draft on hallucination refusal",
+      "question": "POST /ask with hallucinating draft rejected by reviewer",
+      "expected": "No draft text in any SSE frame; terminal event='refuse'",
+      "actual": "leaked=False, terminal_event=refuse, reason=answer_review_insufficient",
+      "passed": true,
+      "code_location": "app/api/main.py:268-320 & app/rag/graph.py:191-194",
+      "root_cause": "Works as designed: generate writes only to state['draft'] (not streamed); terminal answer/refuse emitted only after review_answer."
+    },
+    {
+      "id": "F-SSE-02",
+      "category": "sse_and_state",
+      "name": "SSE refuse & /ask/sync return empty verdicts=[] despite reviewer rejecting claims",
+      "question": "POST /ask & /ask/sync when review_answer rejects claims",
+      "expected": "Non-empty structured verdicts explaining rejected claims",
+      "actual": "sse_verdicts=[{'claim_id': 'clm-1', 'claim': '第1条陈述未通过核验', 'citation_id': 'c1', 'cited_ids': ['c1'], 'supported': False, 'decision': 'contradicted', 'failure_class': 'generation_error', 'missing': ['所引证据与陈述矛盾'], 'reason': '所引证据与陈述矛盾', 'operands': [], 'evidence_locations': [{'kind': 'chunk', 'source': '年报', 'section_path': '利润表', 'chunk_index': None, 'citation_id': 'c1'}]}], sync_verdicts=[{'claim_id': 'clm-1', 'claim': '第1条陈述未通过核验', 'citation_id': 'c1', 'cited_ids': ['c1'], 'supported': False, 'decision': 'contradicted', 'failure_class': 'generation_error', 'missing': ['所引证据与陈述矛盾'], 'reason': '所引证据与陈述矛盾', 'operands': [], 'evidence_locations': [{'kind': 'chunk', 'source': '年报', 'section_path': '利润表', 'chunk_index': None, 'citation_id': 'c1'}]}]",
+      "passed": true,
+      "code_location": "app/rag/answer_review.py:232-242,321-331 & app/api/main.py:229,316",
+      "root_cause": "Rejecting a claim must preserve a redacted verdict on both transports."
+    },
+    {
+      "id": "F-SSE-03",
+      "category": "sse_and_state",
+      "name": "Disclosure refusal emits uncertain cell as citation (labeled 待核验)",
+      "question": "POST /ask on uncached Excel formula",
+      "expected": "Refuse event with clear gap; verify whether uncertain row is cleanly marked",
+      "actual": "event=refuse, citations_count=1, marked_待核验=True",
+      "passed": true,
+      "code_location": "app/rag/documents/query.py:230-254",
+      "root_cause": "Expected diagnostic behavior: `_present` masks uncertain value as '待核验' while returning source bbox/cell for manual verification, though skipping `_usable` means callers must check status=='done'."
+    },
+    {
+      "id": "F-SSE-04",
+      "category": "sse_and_state",
+      "name": "/health endpoint omits Redis/PostgreSQL health despite docstrings",
+      "question": "GET /health",
+      "expected": "Reports redis/postgres dependency health status",
+      "actual": "response={'status': 'degraded', 'service': 'finrag', 'dependencies': {'postgres': {'ok': True, 'latency_ms': 0.07}, 'redis': {'ok': False, 'latency_ms': 0.04}}, 'rate_limiter_mode': 'local_fallback', 'embedding_mode': 'mock'}",
+      "passed": true,
+      "code_location": "app/api/main.py:106,124-126 & app/infra/cache.py:66,99-103",
+      "root_cause": "cache.py::healthcheck() is dead code; /health returns hardcoded {'status':'ok','service':'finrag'} even when PostgreSQL and Redis are both down!"
+    },
+    {
+      "id": "F-SSE-05",
+      "category": "sse_and_state",
+      "name": "GET /documents/{document_id}/original lacks 64-hex path validation",
+      "question": "Inspect FastAPI path parameter metadata on /documents/{document_id}/original",
+      "expected": "Path parameter enforces ^[a-f0-9]{64}$ (matching AskRequest.document_id)",
+      "actual": "has_pattern_validator=True",
+      "passed": true,
+      "code_location": "app/api/main.py:96 vs 129-130",
+      "root_cause": "AskRequest validates document_id with ^[a-f0-9]{64}$, but download_original accepts arbitrary string before querying DB."
+    }
+  ]
+}

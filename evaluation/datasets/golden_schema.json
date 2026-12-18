@@ -1,0 +1,398 @@
+{
+  "$defs": {
+    "ExpectedEvidence": {
+      "description": "Gold evidence provenance requirement.",
+      "properties": {
+        "source": {
+          "description": "Document source id or filename",
+          "title": "Source",
+          "type": "string"
+        },
+        "section_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Path"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sheet"
+        },
+        "cell": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cell"
+        },
+        "must_contain_terms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Must Contain Terms",
+          "type": "array"
+        },
+        "relevance_grade": {
+          "default": 2,
+          "description": "Graded relevance for nDCG (0..3)",
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Relevance Grade",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "ExpectedEvidence",
+      "type": "object"
+    },
+    "ExpectedNumericValue": {
+      "description": "Normalized gold numeric assertion with explicit sign, scale, and currency.",
+      "properties": {
+        "value": {
+          "description": "Signed numeric value in canonical base unit",
+          "title": "Value",
+          "type": "number"
+        },
+        "unit": {
+          "description": "Original disclosed unit, e.g. 亿元, 万元, 百万美元, %, 倍",
+          "title": "Unit",
+          "type": "string"
+        },
+        "currency": {
+          "enum": [
+            "CNY",
+            "USD",
+            "EUR",
+            "HKD",
+            "JPY",
+            "PERCENT",
+            "RATIO",
+            "SHARES",
+            "NONE"
+          ],
+          "title": "Currency",
+          "type": "string"
+        },
+        "canonical_value": {
+          "description": "Signed value normalized to canonical unit (元/USD/EUR/%/ratio)",
+          "title": "Canonical Value",
+          "type": "number"
+        },
+        "tolerance_rel": {
+          "default": 0.0001,
+          "minimum": 0.0,
+          "title": "Tolerance Rel",
+          "type": "number"
+        },
+        "tolerance_abs": {
+          "default": 0.0001,
+          "minimum": 0.0,
+          "title": "Tolerance Abs",
+          "type": "number"
+        },
+        "must_preserve_sign": {
+          "default": true,
+          "title": "Must Preserve Sign",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "unit",
+        "currency",
+        "canonical_value"
+      ],
+      "title": "ExpectedNumericValue",
+      "type": "object"
+    },
+    "GoldenQuery": {
+      "description": "Canonical schema for one evaluation test item.",
+      "properties": {
+        "qid": {
+          "minLength": 1,
+          "title": "Qid",
+          "type": "string"
+        },
+        "question": {
+          "minLength": 2,
+          "title": "Question",
+          "type": "string"
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Id"
+        },
+        "as_of_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional ISO-8601 point-in-time cutoff (YYYY-MM-DD)",
+          "title": "As Of Date"
+        },
+        "expected_route": {
+          "enum": [
+            "disclosure",
+            "aggregate",
+            "retrieve",
+            "multi_intent_unsupported"
+          ],
+          "title": "Expected Route",
+          "type": "string"
+        },
+        "expected_answerable": {
+          "title": "Expected Answerable",
+          "type": "boolean"
+        },
+        "expected_status": {
+          "enum": [
+            "done",
+            "insufficient"
+          ],
+          "title": "Expected Status",
+          "type": "string"
+        },
+        "anomaly_category": {
+          "default": "normal",
+          "enum": [
+            "normal",
+            "time_point_in_time",
+            "time_period_mismatch",
+            "unit_currency",
+            "metric_definition",
+            "version_restatement",
+            "forecast_vs_actual",
+            "missing_evidence",
+            "multi_intent_multihop",
+            "index_truncation",
+            "sse_and_state"
+          ],
+          "title": "Anomaly Category",
+          "type": "string"
+        },
+        "annotation_source": {
+          "enum": [
+            "programmatic_ground_truth",
+            "synthetic_corpus_registry",
+            "human_verified_source",
+            "archived_llm_adjudicated"
+          ],
+          "title": "Annotation Source",
+          "type": "string"
+        },
+        "human_blind_verified": {
+          "default": false,
+          "description": "True only if independently verified by human annotators against primary filings",
+          "title": "Human Blind Verified",
+          "type": "boolean"
+        },
+        "expected_company": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Company"
+        },
+        "expected_year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Year"
+        },
+        "expected_period": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Period"
+        },
+        "expected_scope": {
+          "default": "",
+          "enum": [
+            "合并",
+            "母公司",
+            ""
+          ],
+          "title": "Expected Scope",
+          "type": "string"
+        },
+        "expected_metric": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Metric"
+        },
+        "expected_numerics": {
+          "items": {
+            "$ref": "#/$defs/ExpectedNumericValue"
+          },
+          "title": "Expected Numerics",
+          "type": "array"
+        },
+        "expected_text_contains": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Text Contains",
+          "type": "array"
+        },
+        "expected_evidence": {
+          "items": {
+            "$ref": "#/$defs/ExpectedEvidence"
+          },
+          "title": "Expected Evidence",
+          "type": "array"
+        },
+        "expected_citations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Citations",
+          "type": "array"
+        },
+        "expected_refusal_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Refusal Reason"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "qid",
+        "question",
+        "expected_route",
+        "expected_answerable",
+        "expected_status",
+        "annotation_source"
+      ],
+      "title": "GoldenQuery",
+      "type": "object"
+    }
+  },
+  "description": "Versioned collection of golden queries with explicit provenance metadata.",
+  "properties": {
+    "dataset_id": {
+      "title": "Dataset Id",
+      "type": "string"
+    },
+    "version": {
+      "default": "1.0.0",
+      "title": "Version",
+      "type": "string"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "annotation_source": {
+      "enum": [
+        "programmatic_ground_truth",
+        "synthetic_corpus_registry",
+        "human_verified_source",
+        "archived_llm_adjudicated"
+      ],
+      "title": "Annotation Source",
+      "type": "string"
+    },
+    "human_blind_verified": {
+      "default": false,
+      "title": "Human Blind Verified",
+      "type": "boolean"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/GoldenQuery"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "dataset_id",
+    "description",
+    "annotation_source",
+    "items"
+  ],
+  "title": "GoldenDataset",
+  "type": "object"
+}

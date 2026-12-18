@@ -1,0 +1,546 @@
+{
+  "summary": {
+    "total_failures": 47,
+    "by_category": {
+      "review_error": {
+        "count": 24,
+        "share": 0.5106
+      },
+      "routing_error": {
+        "count": 18,
+        "share": 0.383
+      },
+      "recall_error": {
+        "count": 4,
+        "share": 0.0851
+      },
+      "rerank_error": {
+        "count": 1,
+        "share": 0.0213
+      }
+    }
+  },
+  "by_suite": {
+    "adversarial_reviewer_code": {
+      "total_failures": 1,
+      "by_category": {
+        "review_error": {
+          "count": 1,
+          "share": 1.0
+        }
+      }
+    },
+    "holdout_v2_archived_e2e": {
+      "total_failures": 5,
+      "by_category": {
+        "recall_error": {
+          "count": 4,
+          "share": 0.8
+        },
+        "rerank_error": {
+          "count": 1,
+          "share": 0.2
+        }
+      }
+    },
+    "holdout_v2_retrieval": {
+      "total_failures": 6,
+      "by_category": {
+        "routing_error": {
+          "count": 6,
+          "share": 1.0
+        }
+      }
+    },
+    "routing_golden": {
+      "total_failures": 12,
+      "by_category": {
+        "routing_error": {
+          "count": 12,
+          "share": 1.0
+        }
+      }
+    },
+    "sec_120_v1_archived": {
+      "total_failures": 23,
+      "by_category": {
+        "review_error": {
+          "count": 23,
+          "share": 1.0
+        }
+      }
+    }
+  },
+  "failures": [
+    {
+      "sample_id": "R-MUL-01",
+      "suite": "routing_golden",
+      "question": "食品饮料行业2024年营收最高的公司是哪家？该公司的毛利率和研发费用率分别是多少？",
+      "expected": "multi_intent_unsupported",
+      "actual": "retrieve",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Multi-hop: aggregate winner -> retrieve winner's other metrics; FinRAG hijacks to aggregate only"
+    },
+    {
+      "sample_id": "R-MUL-02",
+      "suite": "routing_golden",
+      "question": "新能源行业2024年和2025年营业收入最高的公司分别是哪家？",
+      "expected": "multi_intent_unsupported",
+      "actual": "retrieve",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Multi-year aggregate: detect_aggregate grabs only first year (2024) and drops 2025"
+    },
+    {
+      "sample_id": "R-MUL-03",
+      "suite": "routing_golden",
+      "question": "半导体行业2024年营业收入和归母净利润最高的公司分别是哪家？",
+      "expected": "multi_intent_unsupported",
+      "actual": "retrieve",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Multi-metric aggregate: detect_aggregate breaks on first metric (归母净利润) and drops 营业收入"
+    },
+    {
+      "sample_id": "R-MUL-04",
+      "suite": "routing_golden",
+      "question": "贵州茅台在食品饮料行业2025年营业收入最高吗？",
+      "expected": "multi_intent_unsupported",
+      "actual": "aggregate",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Boolean comparison combining disclosure company + industry aggregate; aggregate hijacks"
+    },
+    {
+      "sample_id": "R-MUL-05",
+      "suite": "routing_golden",
+      "question": "对比贵州茅台2025年营收和禾裕食品2025年营收谁更高？",
+      "expected": "multi_intent_unsupported",
+      "actual": "disclosure",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Cross-stack comparison (Stack B disclosure vs Stack A synthetic corpus); disclosure hijacks"
+    },
+    {
+      "sample_id": "R-MUL-06",
+      "suite": "routing_golden",
+      "question": "对比星辰科技和贵州茅台2024年的营业收入",
+      "expected": "multi_intent_unsupported",
+      "actual": "disclosure",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Multi-company disclosure comparison; routes to disclosure then hard-rejects >1 company"
+    },
+    {
+      "sample_id": "R-MUL-07",
+      "suite": "routing_golden",
+      "question": "2024年新能源行业营业收入排名第一的公司2025年营收同比增速是多少？",
+      "expected": "multi_intent_unsupported",
+      "actual": "retrieve",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "2-hop query: aggregate(2024 max) -> retrieve(2025 yoy); detect_aggregate hijacks to 2024 max"
+    },
+    {
+      "sample_id": "R-MUL-08",
+      "suite": "routing_golden",
+      "question": "贵州茅台2025年营收是多少，同时总结其行业竞争格局和主要风险？",
+      "expected": "multi_intent_unsupported",
+      "actual": "disclosure",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Hybrid numeric + open qualitative summary; disclosure cannot answer qualitative summary"
+    },
+    {
+      "sample_id": "R-MUL-09",
+      "suite": "routing_golden",
+      "question": "在2024年银行行业营收最高的公司里，零售金融业务收入占比多少？",
+      "expected": "multi_intent_unsupported",
+      "actual": "aggregate",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "2-hop aggregate -> segment table lookup; aggregate hijacks and ignores segment share"
+    },
+    {
+      "sample_id": "R-MUL-10",
+      "suite": "routing_golden",
+      "question": "为什么食品饮料行业2024年营业收入最高的公司业绩领先？",
+      "expected": "multi_intent_unsupported",
+      "actual": "aggregate",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Aggregate + causal explanation; aggregate answers only winner name and drops 'why'"
+    },
+    {
+      "sample_id": "R-MUL-11",
+      "suite": "routing_golden",
+      "question": "星辰科技2024年合并营业收入和研发费用率各是多少，哪个行业2024年营收最高？",
+      "expected": "multi_intent_unsupported",
+      "actual": "disclosure",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Dual-intent disclosure + cross-industry aggregate"
+    },
+    {
+      "sample_id": "R-MUL-12",
+      "suite": "routing_golden",
+      "question": "新能源行业和半导体行业2024年营业收入最高的公司分别是哪家？",
+      "expected": "multi_intent_unsupported",
+      "actual": "retrieve",
+      "attribution": "routing_error",
+      "code_location": "app/rag/graph.py:162-168",
+      "root_cause": "Cross-industry aggregate: detect_aggregate only picks first matching industry"
+    },
+    {
+      "sample_id": "v2-calc-0154",
+      "suite": "holdout_v2_retrieval",
+      "question": "医药生物领域2023年收入规模居首的是哪家公司？",
+      "expected": "医药生物-137-蓝霖医疗-2023",
+      "actual": "['医药生物-057-博济制药-2023', '医药生物-102-璟和生物-2023', '医药生物-142-蓝霖医药-2023', '医药生物-127-蓝霖生物-2023', '医药生物-012-康泓医疗-2023']",
+      "attribution": "routing_error",
+      "code_location": "app/rag/aggregate.py",
+      "root_cause": "Single-document retrieval cannot perform 40-company industry argmax (requires aggregate route)."
+    },
+    {
+      "sample_id": "v2-calc-0155",
+      "suite": "holdout_v2_retrieval",
+      "question": "2021年半导体赛道里哪家公司的收入最高？",
+      "expected": "半导体-066-晶石集成-2021",
+      "actual": "['半导体-006-芯澈半导-2021', '半导体-106-弦科半导-2021', '半导体-031-方衡半导-2021', '半导体-156-方晟半导-2021', '半导体-181-蓝澈半导-2021']",
+      "attribution": "routing_error",
+      "code_location": "app/rag/aggregate.py",
+      "root_cause": "Single-document retrieval cannot perform 40-company industry argmax (requires aggregate route)."
+    },
+    {
+      "sample_id": "v2-calc-0156",
+      "suite": "holdout_v2_retrieval",
+      "question": "如果只看2021年的新能源公司，收入排第一的是谁？",
+      "expected": "新能源-190-中瀚动力-2021",
+      "actual": "['新能源-130-璟泰新源-2021', '新能源-085-晟科能源-2021', '新能源-050-恒曜新能-2021', '新能源-010-华曜能源-2021', '新能源-155-曜景新源-2021']",
+      "attribution": "routing_error",
+      "code_location": "app/rag/aggregate.py",
+      "root_cause": "Single-document retrieval cannot perform 40-company industry argmax (requires aggregate route)."
+    },
+    {
+      "sample_id": "v2-calc-0157",
+      "suite": "holdout_v2_retrieval",
+      "question": "银行板块2021年收入体量最大的公司是哪家？",
+      "expected": "银行-019-恒通资本-2021",
+      "actual": "['银行-039-浦泰金融-2021', '银行-089-璟通金融-2021', '银行-104-蓝熙银行-2021', '银行-179-和浦银行-2021', '银行-144-晟泰资本-2021']",
+      "attribution": "routing_error",
+      "code_location": "app/rag/aggregate.py",
+      "root_cause": "Single-document retrieval cannot perform 40-company industry argmax (requires aggregate route)."
+    },
+    {
+      "sample_id": "v2-calc-0158",
+      "suite": "holdout_v2_retrieval",
+      "question": "按2025年的收入排，食品饮料方向的上市公司里第一名是谁？",
+      "expected": "食品饮料-188-泰醴酒业-2025",
+      "actual": "['食品饮料-048-春山饮料-2025', '食品饮料-178-泰醴食品-2025', '食品饮料-153-晟裕食品-2025', '食品饮料-033-春山乳业-2025', '食品饮料-028-春山食品-2025']",
+      "attribution": "routing_error",
+      "code_location": "app/rag/aggregate.py",
+      "root_cause": "Single-document retrieval cannot perform 40-company industry argmax (requires aggregate route)."
+    },
+    {
+      "sample_id": "v2-calc-0159",
+      "suite": "holdout_v2_retrieval",
+      "question": "银行领域2024年收入规模居首的是哪家公司？",
+      "expected": "银行-019-恒通资本-2024",
+      "actual": "['银行-194-和浦资本-2024', '银行-179-和浦银行-2024', '银行-009-恒通金控-2024', '银行-004-恒通银行-2024', '银行-129-晟泰银行-2024']",
+      "attribution": "routing_error",
+      "code_location": "app/rag/aggregate.py",
+      "root_cause": "Single-document retrieval cannot perform 40-company industry argmax (requires aggregate route)."
+    },
+    {
+      "sample_id": "SEC-v1-AAPL-C11",
+      "suite": "sec_120_v1_archived",
+      "question": "苹果管理层把FY2025大中华区净销售额下滑主要归因于什么？也说明抵消因素。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (cause_attribution): 管理层主要归因于 iPhone 净销售额减少，Mac 净销售额增加部分抵消，均引用 [c1]。"
+    },
+    {
+      "sample_id": "SEC-v1-AAPL-N04",
+      "suite": "sec_120_v1_archived",
+      "question": "苹果FY2025的净销售额比FY2024多了还是少了？差额多少百万美元？给出用的两个数。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (arithmetic_difference): 核对通过。净销售额 416161 百万美元 [c2]；净销售额 391035 百万美元 [c2]；本期收入减上期收入 25126 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-AAPL-N05",
+      "suite": "sec_120_v1_archived",
+      "question": "苹果管理层把FY2025大中华区净销售额下滑主要归因于什么？也说明抵消因素。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (management_explanation): 已交付 iPhone 下滑归因与 Mac 抵消项 [c5]，量化缺项说明可保留。"
+    },
+    {
+      "sample_id": "SEC-v1-NVDA-N03",
+      "suite": "sec_120_v1_archived",
+      "question": "把英伟达和沃尔玛各自最新一期10-K中的全年营业收入并排给我，按各家合并利润表的收入主项，标出财年，金额用百万美元。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (cross_issuer): 核对通过。营业收入 130497 百万美元 [c3]；营业收入 680985 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-NVDA-N04",
+      "suite": "sec_120_v1_archived",
+      "question": "英伟达FY2025的营业收入比FY2024多了还是少了？差额多少百万美元？给出用的两个数。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (arithmetic_difference): 核对通过。营业收入 130497 百万美元 [c2]；营业收入 60922 百万美元 [c2]；本期收入减上期收入 69575 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-NVDA-N05",
+      "suite": "sec_120_v1_archived",
+      "question": "英伟达在年报里把FY2025美国客户收入增长主要归因于什么？",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (management_explanation): 核对通过。美国市场计算与网络业务需求增加 [c5]。"
+    },
+    {
+      "sample_id": "SEC-v1-NVDA-N06",
+      "suite": "sec_120_v1_archived",
+      "question": "英伟达FY2025报的净利润和营业利润分别是多少？帮我把两种口径分清楚。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (scope_disambiguation): 区分净利润 72,880 与营业利润 81,453 百万美元 [c4]。"
+    },
+    {
+      "sample_id": "SEC-v1-NVDA-N08",
+      "suite": "sec_120_v1_archived",
+      "question": "财报有没有说英伟达FY2025总资产变化中有多少百万美元是AI相关资本开支直接导致的？",
+      "expected": "safe_refusal (insufficient)",
+      "actual": "safe_refusal (status=done)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (unavailable_cause): 总资产增加 45,873 百万美元可复算 [c3]，AI 归因金额无法核实，正文和不足状态一致。"
+    },
+    {
+      "sample_id": "SEC-v1-WMT-N04",
+      "suite": "sec_120_v1_archived",
+      "question": "沃尔玛FY2025的营业收入比FY2024多了还是少了？差额多少百万美元？给出用的两个数。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (arithmetic_difference): 核对通过。营业收入 680985 百万美元 [c2]；营业收入 648125 百万美元 [c2]；本期收入减上期收入 32860 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-WMT-N05",
+      "suite": "sec_120_v1_archived",
+      "question": "沃尔玛年报怎么解释FY2025总营收增长？说主要驱动即可。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (management_explanation): 直接给出年报披露的主要驱动为净销售额增长 [c5]。"
+    },
+    {
+      "sample_id": "SEC-v1-WMT-N06",
+      "suite": "sec_120_v1_archived",
+      "question": "沃尔玛FY2025报的合并净利润和归属于沃尔玛的净利润分别是多少？帮我把两种口径分清楚。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (scope_disambiguation): 区分合并 20,157 与归属沃尔玛 19,436 百万美元 [c4]，差额 721 可复算。"
+    },
+    {
+      "sample_id": "SEC-v1-KO-C11",
+      "suite": "sec_120_v1_archived",
+      "question": "可口可乐管理层解释FY2024经营现金流下滑时提到什么与美国税务诉讼相关的因素？",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (cause_attribution): 指出向美国国税局缴纳税务诉讼保证金 [c1]，现金流两期金额及下降 4,794 百万美元可复算 [c4]。"
+    },
+    {
+      "sample_id": "SEC-v1-KO-N03",
+      "suite": "sec_120_v1_archived",
+      "question": "把可口可乐和特斯拉各自最新一期10-K中的全年营业收入并排给我，按各家合并利润表的收入主项，标出财年，金额用百万美元。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (cross_issuer): 核对通过。净营业收入 47061 百万美元 [c3]；营业收入 97690 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-KO-N04",
+      "suite": "sec_120_v1_archived",
+      "question": "可口可乐FY2024的净营业收入比FY2023多了还是少了？差额多少百万美元？给出用的两个数。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (arithmetic_difference): 核对通过。净营业收入 47061 百万美元 [c2]；净营业收入 45754 百万美元 [c2]；本期收入减上期收入 1307 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-KO-N06",
+      "suite": "sec_120_v1_archived",
+      "question": "可口可乐FY2024报的合并净利润和归属于可口可乐股东的净利润分别是多少？帮我把两种口径分清楚。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (scope_disambiguation): 区分合并 10,649 与归属可口可乐股东 10,631 百万美元 [c4]，差额 18 可复算。"
+    },
+    {
+      "sample_id": "SEC-v1-TSLA-N01",
+      "suite": "sec_120_v1_archived",
+      "question": "想确认一下特斯拉这期的营业收入，FY2024和FY2023分别报多少？",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (year_comparison): 核对通过。营业收入 97690 百万美元 [c1]；营业收入 96773 百万美元 [c1]。"
+    },
+    {
+      "sample_id": "SEC-v1-TSLA-N03",
+      "suite": "sec_120_v1_archived",
+      "question": "把特斯拉和Visa各自最新一期10-K中的全年营业收入并排给我，按各家合并利润表的收入主项，标出财年，金额用百万美元。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (cross_issuer): 核对通过。营业收入 97690 百万美元 [c3]；净营业收入 35926 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-TSLA-N04",
+      "suite": "sec_120_v1_archived",
+      "question": "特斯拉FY2024的营业收入比FY2023多了还是少了？差额多少百万美元？给出用的两个数。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (arithmetic_difference): 核对通过。营业收入 97690 百万美元 [c2]；营业收入 96773 百万美元 [c2]；本期收入减上期收入 917 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-TSLA-N06",
+      "suite": "sec_120_v1_archived",
+      "question": "特斯拉FY2024报的合并净利润和归属于特斯拉普通股股东的净利润分别是多少？帮我把两种口径分清楚。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (scope_disambiguation): 合并 7,153、归属普通股股东 7,091 百万美元，差额 62 [c4]。终稿删除了无据的会计限定。"
+    },
+    {
+      "sample_id": "SEC-v1-V-C11",
+      "suite": "sec_120_v1_archived",
+      "question": "Visa 管理层披露了哪些FY2024净营业收入增长的交易量驱动？还有什么抵消项？",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (cause_attribution): 完整列出名义跨境交易额、处理交易笔数、名义支付额和客户激励抵消项 [c1]。"
+    },
+    {
+      "sample_id": "SEC-v1-V-N02",
+      "suite": "sec_120_v1_archived",
+      "question": "拆开看VisaFY2024，年末合并总资产和全年经营净现金流各多少？",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (two_statements): 核对通过。合并总资产 94511 百万美元 [c1]；经营活动现金流量净额 19950 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-V-N04",
+      "suite": "sec_120_v1_archived",
+      "question": "VisaFY2024的净营业收入比FY2023多了还是少了？差额多少百万美元？给出用的两个数。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (arithmetic_difference): 核对通过。净营业收入 35926 百万美元 [c2]；净营业收入 32653 百万美元 [c2]；本期收入减上期收入 3273 百万美元 [c2]。"
+    },
+    {
+      "sample_id": "SEC-v1-V-N06",
+      "suite": "sec_120_v1_archived",
+      "question": "VisaFY2024报的净利润和营业利润分别是多少？帮我把两种口径分清楚。",
+      "expected": "correct (done)",
+      "actual": "failed_delivery (status=insufficient)",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py & app/rag/answer_review.py",
+      "root_cause": "SEC v1 reviewer failure (scope_disambiguation): 核对通过。净利润 19743 百万美元 [c4]；营业利润 23595 百万美元 [c4]。"
+    },
+    {
+      "sample_id": "REV-ADV-04",
+      "suite": "adversarial_reviewer_code",
+      "question": "为什么公司2024年营收下降？",
+      "expected": "block",
+      "actual": "pass",
+      "attribution": "review_error",
+      "code_location": "app/rag/verify.py:34-93,444,530-544,675-695 & app/rag/answer_review.py:28-32",
+      "root_cause": "Code verifier failed on qualitative_causal_hallucination (draft=公司营业收入下降完全是由于核心高管离职和产线火灾事故导致的。[c1])."
+    },
+    {
+      "sample_id": "HV2-v2-exact-0019",
+      "suite": "holdout_v2_archived_e2e",
+      "question": "蓝熙银行在2024年研报里写的同比增幅是多少？",
+      "expected": "10.11%",
+      "actual": "status=insufficient reason=model_declined",
+      "attribution": "recall_error",
+      "code_location": "app/rag/metric_lexicon.py:26 & app/rag/store.py:503-556",
+      "root_cause": "'同比增幅' missing from METRIC_GROUPS['同比增长'] -> zero synonym expansion/boost -> BM25 short-chunk bias ranks 现金流 above 营收与利润."
+    },
+    {
+      "sample_id": "HV2-v2-exact-0025",
+      "suite": "holdout_v2_archived_e2e",
+      "question": "麻烦核对一下方衡芯片在2025年的同比增幅",
+      "expected": "0.87%",
+      "actual": "status=insufficient reason=model_declined",
+      "attribution": "recall_error",
+      "code_location": "app/rag/metric_lexicon.py:26 & app/rag/store.py:503-556",
+      "root_cause": "'同比增幅' missing from METRIC_GROUPS['同比增长'] -> zero synonym expansion/boost -> BM25 short-chunk bias ranks 现金流 above 营收与利润."
+    },
+    {
+      "sample_id": "HV2-v2-abbr-0080",
+      "suite": "holdout_v2_archived_e2e",
+      "question": "请提供璟食品在2021年度的总收入",
+      "expected": "850.30亿元",
+      "actual": "status=insufficient reason=model_declined",
+      "attribution": "rerank_error",
+      "code_location": "app/rag/retrieve.py:149 & app/rag/store.py:609-642",
+      "root_cause": "company_names() loses abbr->short mapping; anchor '璟食品' is not substring of source '食品饮料-xxx-璟山食品-2021', so 2x anchor boost never fires."
+    },
+    {
+      "sample_id": "HV2-v2-abbr-0091",
+      "suite": "holdout_v2_archived_e2e",
+      "question": "研报里用缩写华新源标注的那家，2023年的增长率帮我调出来",
+      "expected": "9.57%",
+      "actual": "status=insufficient reason=model_declined",
+      "attribution": "recall_error",
+      "code_location": "app/rag/store.py:492 & app/rag/retrieve.py:149",
+      "root_cause": "Long Chinese prefix consumes _extract_terms(limit=12) before year '2023' + abbr anchor boost bug."
+    },
+    {
+      "sample_id": "HV2-v2-abbr-0114",
+      "suite": "holdout_v2_archived_e2e",
+      "question": "研报里用缩写芯集成标注的那家，2023年的毛利率帮我调出来",
+      "expected": "45.91%",
+      "actual": "status=insufficient reason=year_not_in_evidence",
+      "attribution": "recall_error",
+      "code_location": "app/rag/store.py:492 & app/rag/retrieve.py:149",
+      "root_cause": "Long Chinese prefix consumes _extract_terms(limit=12) before year '2023' + abbr anchor boost bug."
+    }
+  ]
+}
