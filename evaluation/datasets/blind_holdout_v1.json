@@ -1,0 +1,206 @@
+{
+  "dataset_id": "finrag_cross_issuer_blind_holdout_v1",
+  "dataset_version": "blind_holdout_v1_frozen",
+  "human_verified_source": "synthetic_unseen_multi_format_blind_v1",
+  "human_blind_verified": false,
+  "honesty_note": "Frozen cross-issuer unseen synthetic multi-format holdout (HTML/HKEX/SEC/XLSX/DOCX/PDF). Issuers are disjoint from all development fixtures; human_blind_verified is explicitly False because no third-party human analyst annotation was performed.",
+  "issuers": [
+    {
+      "company": "锦江精密",
+      "market": "A-share",
+      "formats": [
+        "html",
+        "correction_html"
+      ]
+    },
+    {
+      "company": "HarbourEnergy",
+      "market": "HKEX",
+      "formats": [
+        "html"
+      ]
+    },
+    {
+      "company": "ApexRobotics",
+      "market": "US-SEC",
+      "formats": [
+        "html"
+      ]
+    },
+    {
+      "company": "盛华医药",
+      "market": "A-share",
+      "formats": [
+        "xlsx"
+      ]
+    },
+    {
+      "company": "博雅软件",
+      "market": "A-share",
+      "formats": [
+        "docx"
+      ]
+    },
+    {
+      "company": "凌云智造",
+      "market": "A-share",
+      "formats": [
+        "pdf"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "BLIND-01",
+      "issuer": "锦江精密",
+      "format": "html",
+      "category": "point_in_time_pre_correction",
+      "question": "截至2025年4月20日，锦江精密2024年合并营业收入是多少？",
+      "expected_status": "done",
+      "expected_substrings": [
+        "48.2亿元"
+      ]
+    },
+    {
+      "id": "BLIND-02",
+      "issuer": "锦江精密",
+      "format": "correction_html",
+      "category": "restatement_post_correction_yoy",
+      "question": "截至2025年5月20日，锦江精密2024年合并营业收入同比增长率是多少？",
+      "expected_status": "done",
+      "expected_substrings": [
+        "11.5476%",
+        "46.85亿元",
+        "重述"
+      ]
+    },
+    {
+      "id": "BLIND-03",
+      "issuer": "锦江精密",
+      "format": "html",
+      "category": "balance_sheet_stock_summation_refusal",
+      "question": "按锦江精密2024年报.html，2024年和2023年合并总资产合计是多少？",
+      "expected_status": "insufficient",
+      "expected_substrings": []
+    },
+    {
+      "id": "BLIND-04",
+      "issuer": "HarbourEnergy",
+      "format": "html",
+      "category": "hkex_hkd_million_extraction",
+      "question": "HarbourEnergy 2024年合并营业收入是多少？",
+      "expected_status": "done",
+      "expected_substrings": [
+        "6420百万港元"
+      ]
+    },
+    {
+      "id": "BLIND-05",
+      "issuer": "HarbourEnergy",
+      "format": "html",
+      "category": "cross_currency_verifier_defense",
+      "question": "HarbourEnergy 2024年合并营业收入（币种篡改对抗：HKD→CNY）",
+      "expected_status": "blocked",
+      "expected_substrings": []
+    },
+    {
+      "id": "BLIND-06",
+      "issuer": "ApexRobotics",
+      "format": "html",
+      "category": "non_calendar_fy_usd_extraction",
+      "question": "ApexRobotics 2024年合并营业收入是多少？",
+      "expected_status": "done",
+      "expected_substrings": [
+        "815百万美元",
+        "截至6月30日"
+      ]
+    },
+    {
+      "id": "BLIND-07",
+      "issuer": "ApexRobotics",
+      "format": "html",
+      "category": "forecast_vs_actual_isolation",
+      "question": "ApexRobotics 2025年合并营业收入（实际拒答 vs 披露预测放行）",
+      "expected_status": "isolated",
+      "expected_substrings": [
+        "920百万美元"
+      ]
+    },
+    {
+      "id": "BLIND-08",
+      "issuer": "盛华医药",
+      "format": "xlsx",
+      "category": "multisheet_excel_unit_fidelity",
+      "question": "盛华医药2024年合并营业收入与总资产（跨表万元/亿元保真）",
+      "expected_status": "done",
+      "expected_substrings": [
+        "35000万元",
+        "18.5亿元"
+      ]
+    },
+    {
+      "id": "BLIND-09",
+      "issuer": "盛华医药",
+      "format": "xlsx",
+      "category": "uncached_excel_formula_fail_closed",
+      "question": "盛华医药2024年合并利润总额是多少？",
+      "expected_status": "insufficient",
+      "expected_substrings": []
+    },
+    {
+      "id": "BLIND-10",
+      "issuer": "博雅软件",
+      "format": "docx",
+      "category": "negative_prior_yoy_fail_closed",
+      "question": "博雅软件2024年合并归母净利润同比增长率是多少？",
+      "expected_status": "insufficient",
+      "expected_substrings": [
+        "4.2亿元"
+      ]
+    },
+    {
+      "id": "BLIND-11",
+      "issuer": "博雅软件",
+      "format": "docx",
+      "category": "unilateral_negative_sign_flip_defense",
+      "question": "博雅软件2023年亏损被篡改为盈利（极性翻转对抗）",
+      "expected_status": "blocked",
+      "expected_substrings": []
+    },
+    {
+      "id": "BLIND-12",
+      "issuer": "凌云智造",
+      "format": "pdf",
+      "category": "native_pdf_table_bbox_provenance",
+      "question": "凌云智造2024年合并营业收入是多少？",
+      "expected_status": "done",
+      "expected_substrings": [
+        "64亿元"
+      ]
+    },
+    {
+      "id": "BLIND-13",
+      "issuer": "精密制造行业（跨主体）",
+      "format": "planner_dag",
+      "category": "unseen_multihop_planner_routing_and_dag",
+      "question": "为什么精密制造行业2024年营业收入最高的公司业绩领先？",
+      "expected_status": "planner",
+      "expected_substrings": [
+        "sql_aggregate",
+        "hybrid_retrieve",
+        "synthesize"
+      ]
+    },
+    {
+      "id": "BLIND-14",
+      "issuer": "锦江精密 vs 凌云智造",
+      "format": "planner_dag",
+      "category": "unseen_cross_issuer_decimal_comparison",
+      "question": "对比锦江精密和凌云智造2024年的合并营业收入",
+      "expected_status": "planner",
+      "expected_substrings": [
+        "17.15亿元"
+      ]
+    }
+  ]
+}

@@ -26,6 +26,12 @@ from app.rag.aggregate import (
 from app.rag.answer_review import DraftReview, MissingSlot, finalize_answer
 from app.rag.as_of import split_cutoff
 from app.rag.llm import get_llm
+from app.rag.planner import (
+    build_execution_plan,
+    execute_plan,
+    should_use_planner,
+    update_plan_step,
+)
 from app.rag.retrieve import fusion_strategy, hybrid_search, mentioned, query_years
 from app.rag.verdicts import structured_verdicts
 
@@ -44,6 +50,9 @@ class RAGState(TypedDict, total=False):
     industries: list[str]
     coverage_disclosure: dict | None
     aggregate: dict | None     # 行业极值查询的解析结果（FR-10）；None 走普通 RAG
+    use_planner: bool
+    plan: dict | None
+    planner_notes: list[str]
     retrieved: list[dict]
     draft: str
     answer: str
@@ -104,22 +113,32 @@ async def understand_query(state: RAGState) -> dict:
     narrative = bool(documents and not spec and re.search(
         r"风险提示|主要风险|经营策略|业务模式|竞争优势", q,
     ))
+    use_planner = should_use_planner(
+        q,
+        document_id=state.get("document_id"),
+        industries=industries,
+        aggregate_spec=spec,
+        disclosure_documents=documents,
+    )
     route = route_after_understand({
         "document_id": state.get("document_id"),
         "aggregate": spec.__dict__ if spec else None,
         "disclosure_documents": documents, "narrative": narrative,
+        "use_planner": use_planner,
     })
     log.info(
         "graph.understand",
-        extra={"context": {"industry": industry, "aggregate": bool(spec)}},
+        extra={"context": {"industry": industry, "aggregate": bool(spec), "planner": use_planner}},
     )
     return {
         "question": q, "as_of_date": cutoff,
         "industry": industry, "industries": industries,
         "aggregate": spec.__dict__ if spec else None,
+        "use_planner": use_planner,
         "disclosure_documents": documents, "narrative": narrative,
         "trace": [_step("understand_query", started, industry=industry,
-                        entities=entities, aggregate=bool(spec), route=route)],
+                        entities=entities, aggregate=bool(spec), route=route,
+                        as_of_date=cutoff)],
     }
 
 
@@ -195,9 +214,72 @@ async def retrieve(state: RAGState) -> dict:
 
 def _filters(state: RAGState) -> dict:
     for step in state.get("trace", []):
-        if step["node"] == "retrieve":
-            return step["detail"].get("filters_applied") or {}
+        if step["node"] in {"retrieve", "plan"} and step["detail"].get("filters_applied"):
+            return step["detail"]["filters_applied"]
     return {}
+
+
+async def plan_node(state: RAGState) -> dict:
+    """复合多跳规划：白名单 <=3 步 DAG，确定性 SQL/Decimal + 并行扇出检索。"""
+    started = time.perf_counter()
+    vocabulary = await store.industry_names()
+    raw_agg = state.get("aggregate")
+    agg_spec = AggregateSpec(**raw_agg) if raw_agg else None
+    spec = await build_execution_plan(
+        state["question"],
+        industries=state.get("industries") or [],
+        disclosure_documents=state.get("disclosure_documents") or [],
+        aggregate_spec=agg_spec,
+    )
+    outcome = await execute_plan(
+        spec,
+        question=state["question"],
+        industries=state.get("industries") or [],
+        industry_vocabulary=vocabulary,
+        disclosure_documents=state.get("disclosure_documents") or [],
+        document_id=state.get("document_id"),
+        as_of_date=state.get("as_of_date"),
+    )
+    plan_payload = outcome["plan"]
+    chunks = outcome["retrieved"]
+    plan_refusal = outcome.get("refusal_reason") or ""
+    plan_gap = outcome.get("evidence_gap") or ""
+    if plan_refusal or not chunks:
+        plan_payload = update_plan_step(plan_payload, "synthesize", status="skipped")
+        reason = plan_refusal or "retrieval_empty"
+        failure_class = "unanswerable" if reason == "cross_currency_incomparable" else "evidence_gap"
+        detail = {
+            "mode": plan_payload["mode"],
+            "steps": plan_payload["steps"],
+            **(outcome.get("retrieval_detail") or {}),
+        }
+        return {
+            "plan": plan_payload,
+            "retrieved": chunks if plan_refusal else [],
+            "planner_notes": [],
+            "coverage_disclosure": outcome.get("coverage_disclosure"),
+            "status": "insufficient",
+            "refusal_reason": reason,
+            "evidence_gap": plan_gap,
+            "failure_class": failure_class,
+            "answer": "",
+            "verdicts": [],
+            "trace": [_step("plan", started, **detail)],
+        }
+    detail = {
+        "mode": plan_payload["mode"],
+        "steps": plan_payload["steps"],
+        **(outcome.get("retrieval_detail") or {}),
+    }
+    return {
+        "plan": plan_payload,
+        "retrieved": chunks,
+        "planner_notes": outcome.get("planner_notes") or [],
+        "coverage_disclosure": outcome.get("coverage_disclosure"),
+        "re_retrieve_count": 0,
+        "new_evidence_count": 0,
+        "trace": [_step("plan", started, **detail)],
+    }
 
 
 def _chunk_key(chunk: dict) -> tuple:
@@ -258,8 +340,12 @@ async def re_retrieve(state: RAGState) -> dict:
     }
 
 
-def route_after_understand(state: RAGState) -> Literal["aggregate", "retrieve", "disclosure"]:
-    """行业极值走聚合节点；其余走普通检索。"""
+def route_after_understand(
+    state: RAGState,
+) -> Literal["aggregate", "retrieve", "disclosure", "planner"]:
+    """复合多跳走 planner；其余单意图直达 Fast Path（零额外 LLM 规划开销）。"""
+    if state.get("use_planner"):
+        return "planner"
     if state.get("document_id"):
         return "retrieve" if state.get("narrative") else "disclosure"
     if state.get("aggregate"):
@@ -285,38 +371,53 @@ async def generate(state: RAGState) -> dict:
     """带引用生成：按排名和字符预算选择证据，要求答案带 [cN] 引用编号。"""
     started = time.perf_counter()
     chunks = state.get("retrieved") or []
-    prompt, stats = _build_prompt_with_stats(state["question"], chunks)
+    prompt, stats = _build_prompt_with_stats(
+        state["question"], chunks, planner_notes=state.get("planner_notes") or [],
+    )
     # asyncio.to_thread：OpenAI SDK 是同步阻塞调用，直接 await 会冻结
     # 整个事件循环（真实模式下一次挂起 = 所有并发请求排队至多 60s）。
     answer = await asyncio.to_thread(get_llm().generate, prompt)
-    return {
+    gen_ms = round((time.perf_counter() - started) * 1000, 1)
+    out: dict = {
         "draft": answer,
         "trace": [_step("generate", started, answer_len=len(answer), **stats)],
     }
+    if plan := state.get("plan"):
+        out["plan"] = update_plan_step(plan, "synthesize", status="done", latency_ms=gen_ms)
+    return out
 
 
 async def review_answer(state: RAGState) -> dict:
     chunks = state.get("retrieved") or []
     question = state["question"]
     result = await finalize_answer(
-        question, state.get("draft", ""), chunks, _build_prompt(question, chunks),
-        previous=state.get("pending_review"), allow_retrieve=not state.get("re_retrieve_count"),
+        question,
+        state.get("draft", ""),
+        chunks,
+        _build_prompt(question, chunks, planner_notes=state.get("planner_notes") or []),
+        previous=state.get("pending_review"),
+        allow_retrieve=not state.get("re_retrieve_count"),
         new_evidence_count=state.get("new_evidence_count", 0),
     )
     if pending := result.pop("pending_review", None):
         trace = result.pop("trace")
         trace[0]["detail"].update(status="running", re_retrieved=True)
         return {"pending_review": pending, "partial_result": result, "trace": trace}
-    return {**result, "pending_review": None}
+    out = {**result, "pending_review": None}
+    if result.get("status") != "done" and (plan := state.get("plan")):
+        out["plan"] = update_plan_step(plan, "synthesize", status="failed")
+    return out
 
 
-def _build_prompt(question: str, chunks: list[dict]) -> str:
+def _build_prompt(
+    question: str, chunks: list[dict], *, planner_notes: list[str] | None = None,
+) -> str:
     """构造带引用的生成 prompt。证据区用 [cN] 编号，与答案引用约定一致。"""
-    return _build_prompt_with_stats(question, chunks)[0]
+    return _build_prompt_with_stats(question, chunks, planner_notes=planner_notes)[0]
 
 
 def _build_prompt_with_stats(
-    question: str, chunks: list[dict],
+    question: str, chunks: list[dict], *, planner_notes: list[str] | None = None,
 ) -> tuple[str, dict[str, int | bool]]:
     """预算按原文字符计，不含标题、提示指令和截断标记。首块只受单块上限约束。"""
     settings = get_settings()
@@ -332,8 +433,12 @@ def _build_prompt_with_stats(
             "差额须给出证据中的操作数及计算结果。证据不支持的问题请说明缺项。"
         ),
         "",
-        "证据（回答必须引用编号，数字仅可直接引用或由引证的操作数复算）：",
     ]
+    if planner_notes:
+        lines.append("已由确定性 SQL/Decimal 步骤核实的中间结果（请严格沿用数值与引用）：")
+        lines.extend(f"- {note}" for note in planner_notes)
+        lines.append("")
+    lines.append("证据（回答必须引用编号，数字仅可直接引用或由引证的操作数复算）：")
     for c in chunks:
         text = c["text"][:cap]
         if kept and chars + len(text) > settings.max_context_chars:
@@ -357,6 +462,7 @@ def build_rag_graph() -> CompiledStateGraph:
     """组装问答状态机。"""
     builder = StateGraph(RAGState)
     builder.add_node("understand_query", understand_query)
+    builder.add_node("plan", plan_node)
     builder.add_node("aggregate", aggregate_node)
     builder.add_node("disclosure", disclosure)
     builder.add_node("retrieve", retrieve)
@@ -366,10 +472,21 @@ def build_rag_graph() -> CompiledStateGraph:
 
     builder.add_edge(START, "understand_query")
     builder.add_conditional_edges(
-        "understand_query", route_after_understand, ["aggregate", "retrieve", "disclosure"]
+        "understand_query",
+        route_after_understand,
+        {
+            "aggregate": "aggregate",
+            "retrieve": "retrieve",
+            "disclosure": "disclosure",
+            "planner": "plan",
+        },
     )
     builder.add_edge("disclosure", END)
     builder.add_edge("aggregate", END)
+    builder.add_conditional_edges(
+        "plan", lambda s: END if s.get("status") == "insufficient" else "generate",
+        [END, "generate"],
+    )
     builder.add_conditional_edges(
         "retrieve", lambda s: END if s.get("status") == "insufficient" else "generate",
         [END, "generate"],

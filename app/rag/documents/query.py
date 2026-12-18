@@ -29,8 +29,10 @@ def _requests_self_forecast(question: str) -> bool:
     return bool(re.match(r"^预测(?!报告|表|值|数据).{0,40}未来.{0,6}年", question))
 
 _METRIC_ALIASES = {
-    "营业收入": ("营业收入", "营收", "总收入"),
+    "营业收入": ("营业收入", "营收", "总收入", "revenue", "revenues", "total revenue", "total revenues"),
     "归母净利润": ("归母净利润", "归属于母公司股东的净利润", "归母净利"),
+    "净利润": ("净利润", "net income", "net profit"),
+    "总资产": ("总资产", "资产总计", "total assets"),
     "net profit attributable to dpag shareholders": (
         "net profit attributable to dpag shareholders", "德意志邮政股份公司股东应占净利润",
     ),

@@ -302,6 +302,7 @@ async def ask_sync(req: AskRequest, _key: str = Depends(require_api_key)) -> dic
         "refusal_reason": final.get("refusal_reason", ""),
         "evidence_gap": final.get("evidence_gap", ""),
         "coverage_disclosure": final.get("coverage_disclosure"),
+        "plan": final.get("plan"),
         "citations": _citations(final),
         "verdicts": final.get("verdicts") or [],
         "retry_count": final.get("retry_count", 0),
@@ -378,6 +379,7 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                 yield _sse({
                     "event": "answer",
                     "coverage_disclosure": final.get("coverage_disclosure"),
+                    "plan": final.get("plan"),
                     "as_of_date": final.get("as_of_date"),
                     "failure_class": final.get("failure_class"),
                     "verdicts": final.get("verdicts") or [],
@@ -389,6 +391,7 @@ async def ask_stream(req: AskRequest, _key: str = Depends(require_api_key)) -> S
                 yield _sse({
                     "event": "refuse",
                     "coverage_disclosure": final.get("coverage_disclosure"),
+                    "plan": final.get("plan"),
                     "as_of_date": final.get("as_of_date"),
                     "failure_class": final.get("failure_class"),
                     # reason 保持前端既有契约（拒答横幅直接展示）；

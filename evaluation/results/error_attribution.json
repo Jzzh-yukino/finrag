@@ -1,22 +1,22 @@
 {
   "summary": {
-    "total_failures": 47,
+    "total_failures": 35,
     "by_category": {
       "review_error": {
         "count": 24,
-        "share": 0.5106
+        "share": 0.6857
       },
       "routing_error": {
-        "count": 18,
-        "share": 0.383
+        "count": 6,
+        "share": 0.1714
       },
       "recall_error": {
         "count": 4,
-        "share": 0.0851
+        "share": 0.1143
       },
       "rerank_error": {
         "count": 1,
-        "share": 0.0213
+        "share": 0.0286
       }
     }
   },
@@ -52,15 +52,6 @@
         }
       }
     },
-    "routing_golden": {
-      "total_failures": 12,
-      "by_category": {
-        "routing_error": {
-          "count": 12,
-          "share": 1.0
-        }
-      }
-    },
     "sec_120_v1_archived": {
       "total_failures": 23,
       "by_category": {
@@ -72,126 +63,6 @@
     }
   },
   "failures": [
-    {
-      "sample_id": "R-MUL-01",
-      "suite": "routing_golden",
-      "question": "食品饮料行业2024年营收最高的公司是哪家？该公司的毛利率和研发费用率分别是多少？",
-      "expected": "multi_intent_unsupported",
-      "actual": "retrieve",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Multi-hop: aggregate winner -> retrieve winner's other metrics; FinRAG hijacks to aggregate only"
-    },
-    {
-      "sample_id": "R-MUL-02",
-      "suite": "routing_golden",
-      "question": "新能源行业2024年和2025年营业收入最高的公司分别是哪家？",
-      "expected": "multi_intent_unsupported",
-      "actual": "retrieve",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Multi-year aggregate: detect_aggregate grabs only first year (2024) and drops 2025"
-    },
-    {
-      "sample_id": "R-MUL-03",
-      "suite": "routing_golden",
-      "question": "半导体行业2024年营业收入和归母净利润最高的公司分别是哪家？",
-      "expected": "multi_intent_unsupported",
-      "actual": "retrieve",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Multi-metric aggregate: detect_aggregate breaks on first metric (归母净利润) and drops 营业收入"
-    },
-    {
-      "sample_id": "R-MUL-04",
-      "suite": "routing_golden",
-      "question": "贵州茅台在食品饮料行业2025年营业收入最高吗？",
-      "expected": "multi_intent_unsupported",
-      "actual": "aggregate",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Boolean comparison combining disclosure company + industry aggregate; aggregate hijacks"
-    },
-    {
-      "sample_id": "R-MUL-05",
-      "suite": "routing_golden",
-      "question": "对比贵州茅台2025年营收和禾裕食品2025年营收谁更高？",
-      "expected": "multi_intent_unsupported",
-      "actual": "disclosure",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Cross-stack comparison (Stack B disclosure vs Stack A synthetic corpus); disclosure hijacks"
-    },
-    {
-      "sample_id": "R-MUL-06",
-      "suite": "routing_golden",
-      "question": "对比星辰科技和贵州茅台2024年的营业收入",
-      "expected": "multi_intent_unsupported",
-      "actual": "disclosure",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Multi-company disclosure comparison; routes to disclosure then hard-rejects >1 company"
-    },
-    {
-      "sample_id": "R-MUL-07",
-      "suite": "routing_golden",
-      "question": "2024年新能源行业营业收入排名第一的公司2025年营收同比增速是多少？",
-      "expected": "multi_intent_unsupported",
-      "actual": "retrieve",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "2-hop query: aggregate(2024 max) -> retrieve(2025 yoy); detect_aggregate hijacks to 2024 max"
-    },
-    {
-      "sample_id": "R-MUL-08",
-      "suite": "routing_golden",
-      "question": "贵州茅台2025年营收是多少，同时总结其行业竞争格局和主要风险？",
-      "expected": "multi_intent_unsupported",
-      "actual": "disclosure",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Hybrid numeric + open qualitative summary; disclosure cannot answer qualitative summary"
-    },
-    {
-      "sample_id": "R-MUL-09",
-      "suite": "routing_golden",
-      "question": "在2024年银行行业营收最高的公司里，零售金融业务收入占比多少？",
-      "expected": "multi_intent_unsupported",
-      "actual": "aggregate",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "2-hop aggregate -> segment table lookup; aggregate hijacks and ignores segment share"
-    },
-    {
-      "sample_id": "R-MUL-10",
-      "suite": "routing_golden",
-      "question": "为什么食品饮料行业2024年营业收入最高的公司业绩领先？",
-      "expected": "multi_intent_unsupported",
-      "actual": "aggregate",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Aggregate + causal explanation; aggregate answers only winner name and drops 'why'"
-    },
-    {
-      "sample_id": "R-MUL-11",
-      "suite": "routing_golden",
-      "question": "星辰科技2024年合并营业收入和研发费用率各是多少，哪个行业2024年营收最高？",
-      "expected": "multi_intent_unsupported",
-      "actual": "disclosure",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Dual-intent disclosure + cross-industry aggregate"
-    },
-    {
-      "sample_id": "R-MUL-12",
-      "suite": "routing_golden",
-      "question": "新能源行业和半导体行业2024年营业收入最高的公司分别是哪家？",
-      "expected": "multi_intent_unsupported",
-      "actual": "retrieve",
-      "attribution": "routing_error",
-      "code_location": "app/rag/graph.py:162-168",
-      "root_cause": "Cross-industry aggregate: detect_aggregate only picks first matching industry"
-    },
     {
       "sample_id": "v2-calc-0154",
       "suite": "holdout_v2_retrieval",

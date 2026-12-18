@@ -537,11 +537,11 @@
   "sec_120_latencies_ms": {
     "code_reviewer_live": {
       "n": 120,
-      "mean_ms": 1.32,
-      "p50_ms": 0.79,
-      "p95_ms": 4.07,
-      "p99_ms": 7.39,
-      "max_ms": 8.41
+      "mean_ms": 0.76,
+      "p50_ms": 0.46,
+      "p95_ms": 2.29,
+      "p99_ms": 4.75,
+      "max_ms": 5.22
     },
     "pure_llm_initial_call_v2": {
       "n": 120,
@@ -626,11 +626,11 @@
     },
     "latency_ms": {
       "n": 20,
-      "mean_ms": 0.34,
-      "p50_ms": 0.22,
-      "p95_ms": 0.65,
-      "p99_ms": 1.42,
-      "max_ms": 1.42
+      "mean_ms": 0.2,
+      "p50_ms": 0.13,
+      "p95_ms": 0.37,
+      "p99_ms": 0.82,
+      "max_ms": 0.82
     },
     "details": [
       {

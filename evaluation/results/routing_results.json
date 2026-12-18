@@ -3,45 +3,45 @@
   "n": 60,
   "metrics_4class_with_multi_intent": {
     "n": 60,
-    "correct": 48,
-    "accuracy": 0.8,
-    "macro_f1": 0.6666,
+    "correct": 60,
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
     "per_class": {
       "retrieve": {
         "support": 15,
         "tp": 15,
-        "fp": 5,
+        "fp": 0,
         "fn": 0,
-        "precision": 0.75,
+        "precision": 1.0,
         "recall": 1.0,
-        "f1": 0.8571
+        "f1": 1.0
       },
       "aggregate": {
         "support": 15,
         "tp": 15,
-        "fp": 3,
+        "fp": 0,
         "fn": 0,
-        "precision": 0.8333,
+        "precision": 1.0,
         "recall": 1.0,
-        "f1": 0.9091
+        "f1": 1.0
       },
       "disclosure": {
         "support": 18,
         "tp": 18,
-        "fp": 4,
+        "fp": 0,
         "fn": 0,
-        "precision": 0.8182,
+        "precision": 1.0,
         "recall": 1.0,
-        "f1": 0.9
+        "f1": 1.0
       },
       "multi_intent_unsupported": {
         "support": 12,
-        "tp": 0,
+        "tp": 12,
         "fp": 0,
-        "fn": 12,
-        "precision": 0.0,
-        "recall": 0.0,
-        "f1": 0.0
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
       }
     },
     "confusion_matrix": {
@@ -64,10 +64,10 @@
         "multi_intent_unsupported": 0
       },
       "multi_intent_unsupported": {
-        "retrieve": 5,
-        "aggregate": 3,
-        "disclosure": 4,
-        "multi_intent_unsupported": 0
+        "retrieve": 0,
+        "aggregate": 0,
+        "disclosure": 0,
+        "multi_intent_unsupported": 12
       }
     }
   },
@@ -125,11 +125,11 @@
   },
   "latency_ms": {
     "n": 60,
-    "mean_ms": 0.03,
-    "p50_ms": 0.01,
-    "p95_ms": 0.04,
-    "p99_ms": 1.16,
-    "max_ms": 1.16
+    "mean_ms": 0.07,
+    "p50_ms": 0.03,
+    "p95_ms": 0.14,
+    "p99_ms": 0.97,
+    "max_ms": 0.97
   },
   "details": [
     {
@@ -137,10 +137,11 @@
       "question": "华曜新能2024年的营业收入是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 1.16,
+      "latency_ms": 0.975,
       "notes": ""
     },
     {
@@ -148,10 +149,11 @@
       "question": "青蓝动力2025年归母净利润是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.026,
+      "latency_ms": 0.042,
       "notes": ""
     },
     {
@@ -159,10 +161,11 @@
       "question": "芯澈微电2023年的毛利率水平如何？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.01,
+      "latency_ms": 0.024,
       "notes": ""
     },
     {
@@ -170,10 +173,11 @@
       "question": "康泓生物2024年研发费用率是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.009,
+      "latency_ms": 0.02,
       "notes": ""
     },
     {
@@ -181,10 +185,11 @@
       "question": "禾裕食品2022年经营性现金流净额是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.009,
+      "latency_ms": 0.027,
       "notes": ""
     },
     {
@@ -192,10 +197,11 @@
       "question": "恒通银行2025年营业收入同比增长了多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.191,
+      "latency_ms": 0.226,
       "notes": ""
     },
     {
@@ -203,10 +209,11 @@
       "question": "华新能2024年营收规模是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.01,
+      "latency_ms": 0.022,
       "notes": ""
     },
     {
@@ -214,10 +221,11 @@
       "question": "华曜新能2024年储能系统业务收入占营业收入的比重是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.01,
+      "latency_ms": 0.027,
       "notes": ""
     },
     {
@@ -225,10 +233,11 @@
       "question": "华曜新能2024年和2023年的营业收入差额是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.005,
+      "latency_ms": 0.017,
       "notes": ""
     },
     {
@@ -236,10 +245,11 @@
       "question": "半导体行业的主要风险提示有哪些？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.005,
+      "latency_ms": 0.034,
       "notes": ""
     },
     {
@@ -247,10 +257,11 @@
       "question": "华曜新能2019年的营业收入是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.008,
+      "latency_ms": 0.019,
       "notes": ""
     },
     {
@@ -258,10 +269,11 @@
       "question": "预测华曜新能未来三年的营业收入",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.005,
+      "latency_ms": 0.015,
       "notes": ""
     },
     {
@@ -269,10 +281,11 @@
       "question": "华曜新能2025年的总市值是多少？",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.007,
+      "latency_ms": 0.017,
       "notes": ""
     },
     {
@@ -280,10 +293,11 @@
       "question": "对比华曜新能和青蓝动力2024年的毛利率",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.008,
+      "latency_ms": 0.018,
       "notes": ""
     },
     {
@@ -291,10 +305,11 @@
       "question": "对比新能源行业华曜新能与半导体行业芯澈微电2024年营收",
       "gold_route": "retrieve",
       "pred_route": "retrieve",
+      "raw_pred_route": "retrieve",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.009,
+      "latency_ms": 0.045,
       "notes": ""
     },
     {
@@ -302,6 +317,7 @@
       "question": "新能源行业2024年营业收入最高的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "新能源",
@@ -315,7 +331,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.036,
+      "latency_ms": 0.048,
       "notes": ""
     },
     {
@@ -323,6 +339,7 @@
       "question": "半导体行业2025年归母净利润最大的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "半导体",
@@ -336,7 +353,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.021,
+      "latency_ms": 0.038,
       "notes": ""
     },
     {
@@ -344,6 +361,7 @@
       "question": "医药生物2023年毛利率第一的公司是谁？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "医药生物",
@@ -357,7 +375,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.018,
+      "latency_ms": 0.05,
       "notes": ""
     },
     {
@@ -365,6 +383,7 @@
       "question": "食品饮料2024年营收居首的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "食品饮料",
@@ -378,7 +397,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.017,
+      "latency_ms": 0.056,
       "notes": ""
     },
     {
@@ -386,6 +405,7 @@
       "question": "银行行业2022年经营性现金流榜首的公司是谁？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "银行",
@@ -399,7 +419,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.017,
+      "latency_ms": 0.047,
       "notes": ""
     },
     {
@@ -407,6 +427,7 @@
       "question": "新能源2025年研发费用率最高的企业是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "新能源",
@@ -420,7 +441,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.015,
+      "latency_ms": 0.058,
       "notes": ""
     },
     {
@@ -428,6 +449,7 @@
       "question": "半导体2024年同比增速最高的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "半导体",
@@ -441,7 +463,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.016,
+      "latency_ms": 0.039,
       "notes": ""
     },
     {
@@ -449,6 +471,7 @@
       "question": "食品饮料行业2023年净利润最多的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "食品饮料",
@@ -462,7 +485,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.016,
+      "latency_ms": 0.047,
       "notes": ""
     },
     {
@@ -470,6 +493,7 @@
       "question": "银行2024年营业收入排名第一的是哪家公司？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "银行",
@@ -483,7 +507,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.016,
+      "latency_ms": 0.045,
       "notes": ""
     },
     {
@@ -491,6 +515,7 @@
       "question": "医药生物行业2025年研发投入占比最高的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "医药生物",
@@ -504,7 +529,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.017,
+      "latency_ms": 0.061,
       "notes": ""
     },
     {
@@ -512,6 +537,7 @@
       "question": "新能源行业2024年毛利率最低的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "新能源",
@@ -525,7 +551,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.015,
+      "latency_ms": 0.052,
       "notes": "MIN superlative not in _SUPERLATIVE_WORDS -> falls back to retrieve"
     },
     {
@@ -533,6 +559,7 @@
       "question": "半导体行业2024年营业收入排名前三的公司有哪些？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "半导体",
@@ -546,7 +573,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.022,
+      "latency_ms": 0.065,
       "notes": "Top-N ranking not supported -> falls back to retrieve"
     },
     {
@@ -554,6 +581,7 @@
       "question": "食品饮料行业2024年平均毛利率是多少？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "食品饮料",
@@ -567,7 +595,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.016,
+      "latency_ms": 0.138,
       "notes": "AVG aggregation not supported -> falls back to retrieve"
     },
     {
@@ -575,6 +603,7 @@
       "question": "消费电子行业2024年营业收入最高的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "消费电子",
@@ -588,7 +617,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.061,
+      "latency_ms": 0.114,
       "notes": "Out-of-corpus industry not in corpus.INDUSTRIES -> falls back to retrieve"
     },
     {
@@ -596,6 +625,7 @@
       "question": "2024年所有行业中营业收入最高的公司是哪家？",
       "gold_route": "aggregate",
       "pred_route": "aggregate",
+      "raw_pred_route": "aggregate",
       "correct": true,
       "detected_aggregate": {
         "industry": "所有行业",
@@ -609,7 +639,7 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.017,
+      "latency_ms": 0.046,
       "notes": "Global cross-industry max without industry name -> falls back to retrieve"
     },
     {
@@ -617,12 +647,13 @@
       "question": "星辰科技2024年合并营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.009,
+      "latency_ms": 0.033,
       "notes": ""
     },
     {
@@ -630,12 +661,13 @@
       "question": "星辰2024年归属于母公司股东的净利润是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.009,
+      "latency_ms": 0.035,
       "notes": "via alias"
     },
     {
@@ -643,12 +675,13 @@
       "question": "Alphabet 2024年Q4营收是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "Alphabet"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.03,
       "notes": ""
     },
     {
@@ -656,12 +689,13 @@
       "question": "谷歌母公司2024年营收同比增长多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "Alphabet"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.029,
       "notes": "via alias"
     },
     {
@@ -669,12 +703,13 @@
       "question": "贵州茅台2025年合并营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "贵州茅台"
       ],
-      "latency_ms": 0.007,
+      "latency_ms": 0.027,
       "notes": ""
     },
     {
@@ -682,12 +717,13 @@
       "question": "茅台2025年母公司营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "贵州茅台"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.031,
       "notes": "via alias"
     },
     {
@@ -695,12 +731,13 @@
       "question": "2024年合并营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.009,
+      "latency_ms": 0.021,
       "notes": "pinned document_id"
     },
     {
@@ -708,12 +745,13 @@
       "question": "2024年第四季度营收为什么增长？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "Alphabet"
       ],
-      "latency_ms": 0.006,
+      "latency_ms": 0.017,
       "notes": "pinned document_id"
     },
     {
@@ -721,12 +759,13 @@
       "question": "星辰科技2024年营收同比增减率是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.021,
       "notes": ""
     },
     {
@@ -734,12 +773,13 @@
       "question": "星辰科技2024年和2023年的营业收入差额是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.005,
+      "latency_ms": 0.024,
       "notes": ""
     },
     {
@@ -747,12 +787,13 @@
       "question": "星辰科技2023年年报中归母净利润是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.007,
+      "latency_ms": 0.027,
       "notes": ""
     },
     {
@@ -760,12 +801,13 @@
       "question": "截至2024年4月30日，星辰科技披露的2023年营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.019,
+      "latency_ms": 0.032,
       "notes": ""
     },
     {
@@ -773,12 +815,13 @@
       "question": "alphabet 2024年Q4营收是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "Alphabet"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.019,
       "notes": "Lowercase 'alphabet' misses case-sensitive strpos('Alphabet') -> misrouted to retrieve"
     },
     {
@@ -786,12 +829,13 @@
       "question": "ALPHABET 2024年合并营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "Alphabet"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.019,
       "notes": "Uppercase 'ALPHABET' misses case-sensitive strpos('Alphabet') -> misrouted to retrieve"
     },
     {
@@ -799,12 +843,13 @@
       "question": "请问2025年合并营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "贵州茅台"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.018,
       "notes": "pinned document_id"
     },
     {
@@ -812,12 +857,13 @@
       "question": "星辰科技2025年预计营业收入是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.005,
+      "latency_ms": 0.017,
       "notes": ""
     },
     {
@@ -825,12 +871,13 @@
       "question": "按星辰科技2024年报.html，2024年营收是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.009,
+      "latency_ms": 0.021,
       "notes": "filename match"
     },
     {
@@ -838,53 +885,58 @@
       "question": "贵州茅台2025年营收和净利润之和是多少？",
       "gold_route": "disclosure",
       "pred_route": "disclosure",
+      "raw_pred_route": "disclosure",
       "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "贵州茅台"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.018,
       "notes": ""
     },
     {
       "qid": "R-MUL-01",
       "question": "食品饮料行业2024年营收最高的公司是哪家？该公司的毛利率和研发费用率分别是多少？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "retrieve",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.015,
+      "latency_ms": 0.032,
       "notes": "Multi-hop: aggregate winner -> retrieve winner's other metrics; FinRAG hijacks to aggregate only"
     },
     {
       "qid": "R-MUL-02",
       "question": "新能源行业2024年和2025年营业收入最高的公司分别是哪家？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "retrieve",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.006,
+      "latency_ms": 0.018,
       "notes": "Multi-year aggregate: detect_aggregate grabs only first year (2024) and drops 2025"
     },
     {
       "qid": "R-MUL-03",
       "question": "半导体行业2024年营业收入和归母净利润最高的公司分别是哪家？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "retrieve",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.013,
+      "latency_ms": 0.027,
       "notes": "Multi-metric aggregate: detect_aggregate breaks on first metric (归母净利润) and drops 营业收入"
     },
     {
       "qid": "R-MUL-04",
       "question": "贵州茅台在食品饮料行业2025年营业收入最高吗？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "aggregate",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": {
         "industry": "食品饮料",
         "year": 2025,
@@ -899,66 +951,71 @@
       "matched_disclosure_docs": [
         "贵州茅台"
       ],
-      "latency_ms": 0.016,
+      "latency_ms": 0.033,
       "notes": "Boolean comparison combining disclosure company + industry aggregate; aggregate hijacks"
     },
     {
       "qid": "R-MUL-05",
       "question": "对比贵州茅台2025年营收和禾裕食品2025年营收谁更高？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "disclosure",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "贵州茅台"
       ],
-      "latency_ms": 0.009,
+      "latency_ms": 0.793,
       "notes": "Cross-stack comparison (Stack B disclosure vs Stack A synthetic corpus); disclosure hijacks"
     },
     {
       "qid": "R-MUL-06",
       "question": "对比星辰科技和贵州茅台2024年的营业收入",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "disclosure",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "贵州茅台",
         "星辰科技"
       ],
-      "latency_ms": 0.008,
+      "latency_ms": 0.031,
       "notes": "Multi-company disclosure comparison; routes to disclosure then hard-rejects >1 company"
     },
     {
       "qid": "R-MUL-07",
       "question": "2024年新能源行业营业收入排名第一的公司2025年营收同比增速是多少？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "retrieve",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.006,
+      "latency_ms": 0.024,
       "notes": "2-hop query: aggregate(2024 max) -> retrieve(2025 yoy); detect_aggregate hijacks to 2024 max"
     },
     {
       "qid": "R-MUL-08",
       "question": "贵州茅台2025年营收是多少，同时总结其行业竞争格局和主要风险？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "disclosure",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "贵州茅台"
       ],
-      "latency_ms": 0.015,
+      "latency_ms": 0.034,
       "notes": "Hybrid numeric + open qualitative summary; disclosure cannot answer qualitative summary"
     },
     {
       "qid": "R-MUL-09",
       "question": "在2024年银行行业营收最高的公司里，零售金融业务收入占比多少？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "aggregate",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": {
         "industry": "银行",
         "year": 2024,
@@ -971,15 +1028,16 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.018,
+      "latency_ms": 0.038,
       "notes": "2-hop aggregate -> segment table lookup; aggregate hijacks and ignores segment share"
     },
     {
       "qid": "R-MUL-10",
       "question": "为什么食品饮料行业2024年营业收入最高的公司业绩领先？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "aggregate",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": {
         "industry": "食品饮料",
         "year": 2024,
@@ -992,31 +1050,33 @@
         "companies": []
       },
       "matched_disclosure_docs": [],
-      "latency_ms": 0.017,
+      "latency_ms": 0.034,
       "notes": "Aggregate + causal explanation; aggregate answers only winner name and drops 'why'"
     },
     {
       "qid": "R-MUL-11",
       "question": "星辰科技2024年合并营业收入和研发费用率各是多少，哪个行业2024年营收最高？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "disclosure",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [
         "星辰科技"
       ],
-      "latency_ms": 0.017,
+      "latency_ms": 0.033,
       "notes": "Dual-intent disclosure + cross-industry aggregate"
     },
     {
       "qid": "R-MUL-12",
       "question": "新能源行业和半导体行业2024年营业收入最高的公司分别是哪家？",
       "gold_route": "multi_intent_unsupported",
-      "pred_route": "retrieve",
-      "correct": false,
+      "pred_route": "multi_intent_unsupported",
+      "raw_pred_route": "planner",
+      "correct": true,
       "detected_aggregate": null,
       "matched_disclosure_docs": [],
-      "latency_ms": 0.009,
+      "latency_ms": 0.025,
       "notes": "Cross-industry aggregate: detect_aggregate only picks first matching industry"
     }
   ]

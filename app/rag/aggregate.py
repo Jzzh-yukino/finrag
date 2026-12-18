@@ -20,25 +20,27 @@ def industry_words() -> tuple[str, ...]:
     return tuple(INDUSTRIES)
 
 
-_METRIC_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("归母净利润", ("归母净利润", "净利润", "净利")),
-    ("营业收入", ("营业收入", "营收", "收入", "revenue")),
+METRIC_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("归母净利润", ("归母净利润", "归属于母公司股东的净利润", "净利润", "净利")),
+    ("营业收入", ("营业收入", "营收", "总收入", "收入", "revenue")),
     ("毛利率", ("毛利率",)),
     ("研发费用率", ("研发费用率", "研发投入占比")),
     ("经营性现金流", ("经营性现金流", "经营现金流")),
     ("同比增长", ("同比增长", "同比增速")),
     ("总资产", ("总资产",)),
 )
-_OPERATIONS = {
+AGG_OPERATIONS = {
     "min": r"最低|最小|最少|垫底|\bmin\b",
     "max": r"最高|最大|第一(?!季度)|居首|榜首|最多|\bmax\b",
     "avg": r"平均|均值|\bavg\b",
     "sum": r"合计|总和|加总|总计|\bsum\b",
     "count": r"多少家|几家|家数|公司数量|企业数量|计数|\bcount\b",
 }
-_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
-_TOP = re.compile(r"(?:前|top)\s*([1-9]\d{0,2}(?!\d)|[一二两三四五六七八九十])(?!季|年|月)", re.IGNORECASE)
-_RANKS = dict(zip("一二三四五六七八九十", range(1, 11))) | {"两": 2}
+YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+TOP_N_RE = re.compile(
+    r"(?:前|top)\s*([1-9]\d{0,2}(?!\d)|[一二两三四五六七八九十])(?!季|年|月)", re.IGNORECASE,
+)
+RANK_MAP = dict(zip("一二三四五六七八九十", range(1, 11), strict=True)) | {"两": 2}
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,7 @@ def detect_aggregate(
     question: str, industries: tuple[str, ...] | None = None, *, companies: tuple[str, ...] = (),
 ) -> AggregateSpec | None:
     q = split_cutoff(question)[0].casefold()
-    years = set(_YEAR_RE.findall(q))
+    years = set(YEAR_RE.findall(q))
     if len(years) != 1 or re.search(r"预测|预计|展望|季度|半年|累计|\bq[1-4]", q):
         return None
     vocab = industries or industry_words()
@@ -77,18 +79,18 @@ def detect_aggregate(
         industry = re.sub(r"^(请问|请查询|请查|找出|年)", "", match[1])
     if not industry and not companies:
         return None
-    direction = next((key for key, pattern in _OPERATIONS.items() if re.search(pattern, q)), "")
-    top = _TOP.search(q)
+    direction = next((key for key, pattern in AGG_OPERATIONS.items() if re.search(pattern, q)), "")
+    top = TOP_N_RE.search(q)
     top_n = 1
     if top:
-        top_n = int(top[1]) if top[1].isdigit() else _RANKS[top[1]]
+        top_n = int(top[1]) if top[1].isdigit() else RANK_MAP[top[1]]
         if direction != "min":
             direction = "top"
     if companies and not direction:
         direction = "compare"
     if not direction:
         return None
-    metrics = [name for name, synonyms in _METRIC_PATTERNS if any(s in q for s in synonyms)]
+    metrics = [name for name, synonyms in METRIC_PATTERNS if any(s in q for s in synonyms)]
     if len(metrics) != 1:
         return None
     currencies = {code for name, code in CURRENCIES.items() if name != "元" and name in q}

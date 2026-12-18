@@ -1,0 +1,333 @@
+{
+  "dataset_id": "finrag_cross_issuer_blind_holdout_v1",
+  "dataset_version": "blind_holdout_v1_frozen",
+  "human_verified_source": "synthetic_unseen_multi_format_blind_v1",
+  "human_blind_verified": false,
+  "honesty_note": "Frozen cross-issuer unseen synthetic multi-format holdout (HTML/HKEX/SEC/XLSX/DOCX/PDF). Issuers are disjoint from all development fixtures; human_blind_verified is explicitly False because no third-party human analyst annotation was performed.",
+  "ingested_documents": {
+    "jinjiang_orig": {
+      "id": "631af3aaec6eff1b2ebf75c38e15464a7da9e7303cca93c3f18ab968aa29bf68",
+      "filename": "锦江精密2024年报.html",
+      "company": "锦江精密",
+      "tables": 2,
+      "values": 6,
+      "passages": 0,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    "jinjiang_corr": {
+      "id": "3e8cc3d8825467a0b38cbc49de6cea6030dd56cc16a7f626af1543aba60c3a64",
+      "filename": "锦江精密2024年报更正公告.html",
+      "company": "锦江精密",
+      "tables": 1,
+      "values": 1,
+      "passages": 0,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    "harbour": {
+      "id": "dede88b5783b60e1fb6b50804b3c1ceb5d42caecec068a14c2ce5fcd386d32e2",
+      "filename": "HarbourEnergy_2024_Annual.html",
+      "company": "HarbourEnergy",
+      "tables": 1,
+      "values": 2,
+      "passages": 0,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    "apex": {
+      "id": "5be0a9d2e920e0b361cf19d2e91aea69c82353456db3f73799ada6d36ac083ec",
+      "filename": "ApexRobotics_FY2024_10K.html",
+      "company": "ApexRobotics",
+      "tables": 1,
+      "values": 3,
+      "passages": 0,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    "shenghua": {
+      "id": "05e5eaff1564e052175a9be93c1ff8a2436161992de48b24a7592eb09f5a6735",
+      "filename": "盛华医药2024年财报.xlsx",
+      "company": "盛华医药",
+      "tables": 2,
+      "values": 8,
+      "passages": 3,
+      "uncertain_values": 1,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    "boya": {
+      "id": "e262be4df24f1388f61e5bb18d12b3fd64512a6a4c4606be78f7cbd10810abb6",
+      "filename": "博雅软件2024年报.docx",
+      "company": "博雅软件",
+      "tables": 1,
+      "values": 4,
+      "passages": 2,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    },
+    "lingyun": {
+      "id": "5390195e3e639c1a97cb49531ad17ea57c9f0436b8e8ab7e8577dc49753ecf5d",
+      "filename": "凌云智造2024年报.pdf",
+      "company": "凌云智造",
+      "tables": 1,
+      "values": 2,
+      "passages": 2,
+      "uncertain_values": 0,
+      "missing_unit_values": 0,
+      "missing_scope_values": 0
+    }
+  },
+  "total": 14,
+  "passed": 14,
+  "failed": 0,
+  "pass_rate": 1.0,
+  "latency_ms": {
+    "n": 14,
+    "mean_ms": 1.18,
+    "p50_ms": 0.9,
+    "p95_ms": 2.77,
+    "p99_ms": 2.77,
+    "max_ms": 2.77
+  },
+  "cases": [
+    {
+      "id": "BLIND-01",
+      "issuer": "锦江精密",
+      "format": "html",
+      "category": "point_in_time_pre_correction",
+      "passed": true,
+      "latency_ms": 2.77,
+      "evidence": {
+        "status": "done",
+        "answer": "2024 年合并营业收入为 48.2亿元 [c1]。"
+      }
+    },
+    {
+      "id": "BLIND-02",
+      "issuer": "锦江精密",
+      "format": "correction_html",
+      "category": "restatement_post_correction_yoy",
+      "passed": true,
+      "latency_ms": 1.01,
+      "evidence": {
+        "status": "done",
+        "answer": "根据披露值计算（采用重述/更正后披露值），2024 年营业收入同比增减率为 11.5476%。(46.85 − 42) ÷ 42 = 11.5476%。本期 46.85亿元 [c1]，上期 42亿元 [c2]。"
+      }
+    },
+    {
+      "id": "BLIND-03",
+      "issuer": "锦江精密",
+      "format": "html",
+      "category": "balance_sheet_stock_summation_refusal",
+      "passed": true,
+      "latency_ms": 1.03,
+      "evidence": {
+        "status": "insufficient",
+        "answer": "无法确认明细互斥，合计可能重复计入重叠项目。"
+      }
+    },
+    {
+      "id": "BLIND-04",
+      "issuer": "HarbourEnergy",
+      "format": "html",
+      "category": "hkex_hkd_million_extraction",
+      "passed": true,
+      "latency_ms": 0.84,
+      "evidence": {
+        "status": "done",
+        "answer": "2024 年合并Revenue为 6420百万港元 [c1]。"
+      }
+    },
+    {
+      "id": "BLIND-05",
+      "issuer": "HarbourEnergy",
+      "format": "html",
+      "category": "cross_currency_verifier_defense",
+      "passed": true,
+      "latency_ms": 0.39,
+      "evidence": {
+        "verify_passed": false,
+        "unsupported": 1
+      }
+    },
+    {
+      "id": "BLIND-06",
+      "issuer": "ApexRobotics",
+      "format": "html",
+      "category": "non_calendar_fy_usd_extraction",
+      "passed": true,
+      "latency_ms": 0.81,
+      "evidence": {
+        "status": "done",
+        "answer": "2024 财年（截至6月30日）合并Revenue为 815百万美元 [c1]。"
+      }
+    },
+    {
+      "id": "BLIND-07",
+      "issuer": "ApexRobotics",
+      "format": "html",
+      "category": "forecast_vs_actual_isolation",
+      "passed": true,
+      "latency_ms": 1.48,
+      "evidence": {
+        "actual_status": "insufficient",
+        "forecast_answer": "ApexRobotics Management于 2024-08-22 披露，预计 2025 年Revenue为 920百万美元 [c1]。"
+      }
+    },
+    {
+      "id": "BLIND-08",
+      "issuer": "盛华医药",
+      "format": "xlsx",
+      "category": "multisheet_excel_unit_fidelity",
+      "passed": true,
+      "latency_ms": 2.04,
+      "evidence": {
+        "rev": "2024 年合并营业收入为 35000万元 [c1]。",
+        "assets": "2024 年合并总资产为 18.5亿元 [c1]。"
+      }
+    },
+    {
+      "id": "BLIND-09",
+      "issuer": "盛华医药",
+      "format": "xlsx",
+      "category": "uncached_excel_formula_fail_closed",
+      "passed": true,
+      "latency_ms": 0.75,
+      "evidence": {
+        "status": "insufficient",
+        "answer": "2024 年利润总额的原文读数待核验。"
+      }
+    },
+    {
+      "id": "BLIND-10",
+      "issuer": "博雅软件",
+      "format": "docx",
+      "category": "negative_prior_yoy_fail_closed",
+      "passed": true,
+      "latency_ms": 0.9,
+      "evidence": {
+        "status": "insufficient",
+        "answer": "上期为负，缺少增长率计算口径。本期 2.4亿元 [c1]，上期 -1.8亿元 [c2]，差额 4.2亿元。"
+      }
+    },
+    {
+      "id": "BLIND-11",
+      "issuer": "博雅软件",
+      "format": "docx",
+      "category": "unilateral_negative_sign_flip_defense",
+      "passed": true,
+      "latency_ms": 0.31,
+      "evidence": {
+        "verify_passed": false,
+        "unsupported": 1
+      }
+    },
+    {
+      "id": "BLIND-12",
+      "issuer": "凌云智造",
+      "format": "pdf",
+      "category": "native_pdf_table_bbox_provenance",
+      "passed": true,
+      "latency_ms": 0.79,
+      "evidence": {
+        "status": "done",
+        "answer": "2024 年合并Revenue为 64亿元 [c1]。",
+        "location": {
+          "kind": "pdf",
+          "page": 1,
+          "bbox": [
+            245.0,
+            120.0,
+            350.0,
+            150.0
+          ],
+          "headers": [
+            {
+              "kind": "pdf",
+              "page": 1,
+              "bbox": [
+                245.0,
+                90.0,
+                350.0,
+                120.0
+              ]
+            },
+            {
+              "kind": "pdf",
+              "page": 1,
+              "bbox": [
+                35.0,
+                120.0,
+                245.0,
+                150.0
+              ]
+            },
+            {
+              "kind": "pdf",
+              "page": 1,
+              "bbox": [
+                63.007999999999996,
+                45.48399999999998,
+                149.02399999999997,
+                57.48399999999998
+              ]
+            },
+            {
+              "kind": "pdf",
+              "page": 1,
+              "bbox": [
+                35.0,
+                22.312000000000012,
+                259.096,
+                38.31200000000001
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "BLIND-13",
+      "issuer": "精密制造行业（跨主体）",
+      "format": "planner_dag",
+      "category": "unseen_multihop_planner_routing_and_dag",
+      "passed": true,
+      "latency_ms": 1.53,
+      "evidence": {
+        "use_planner": true,
+        "ops": [
+          "sql_aggregate",
+          "hybrid_retrieve",
+          "synthesize"
+        ],
+        "steps": [
+          "done",
+          "done",
+          "pending"
+        ]
+      }
+    },
+    {
+      "id": "BLIND-14",
+      "issuer": "锦江精密 vs 凌云智造",
+      "format": "planner_dag",
+      "category": "unseen_cross_issuer_decimal_comparison",
+      "passed": true,
+      "latency_ms": 1.87,
+      "evidence": {
+        "use_planner": true,
+        "notes": [
+          "2024 年合并Revenue为 64亿元 [c1]。",
+          "现有披露包含追溯调整。\n锦江精密2024年报.html的首次披露为 48.2亿元 [c2]。\n锦江精密2024年报更正公告.html的重述值为 46.85亿元 [c3]。",
+          "经同币种确定性比较，凌云智造2024合并Revenue（64亿元）高于锦江精密2024年（重述）合并营业收入（重述）（46.85亿元），高出 17.15亿元。"
+        ]
+      }
+    }
+  ]
+}

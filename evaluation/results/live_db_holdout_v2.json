@@ -1,0 +1,516 @@
+{
+  "eval_database": "finrag_test_eval",
+  "mode": "local",
+  "llm_mode": "mock",
+  "split": "holdout_v2",
+  "corpus_seed": 20261111,
+  "n_companies": 200,
+  "years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025
+  ],
+  "n_reports": 1000,
+  "n_chunks": 8000,
+  "n_questions": 200,
+  "end2end_sample": 160,
+  "end2end": {
+    "n": 200,
+    "refusal_n": 40,
+    "fusion_strategy": "minmax",
+    "avg_ms": 38.985,
+    "p50_ms": 36.721,
+    "p95_ms": 67.912,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0,
+    "llm_calls": 436
+  },
+  "seed_time_s": 84.9,
+  "retrieval": {
+    "vector_only": {
+      "avg_ms": 59.925,
+      "p95_ms": 65.721,
+      "exact": {
+        "n": 80,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.8967
+      },
+      "abbr": {
+        "n": 60,
+        "recall@5": 0.9833,
+        "evidence_hit": 0.95,
+        "mrr": 0.8611
+      },
+      "calculation": {
+        "n": 20,
+        "recall@5": 0.6,
+        "evidence_hit": 0.4,
+        "mrr": 0.575
+      },
+      "refusal": {
+        "n": 0,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      }
+    },
+    "keyword_only": {
+      "avg_ms": 1644.998,
+      "p95_ms": 2463.951,
+      "exact": {
+        "n": 80,
+        "recall@5": 1.0,
+        "evidence_hit": 0.85,
+        "mrr": 1.0
+      },
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 0.8667,
+        "mrr": 1.0
+      },
+      "calculation": {
+        "n": 20,
+        "recall@5": 0.7,
+        "evidence_hit": 0.45,
+        "mrr": 0.7
+      },
+      "refusal": {
+        "n": 0,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      }
+    },
+    "hybrid": {
+      "avg_ms": 1705.256,
+      "p95_ms": 2524.764,
+      "exact": {
+        "n": 80,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.95
+      },
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9667
+      },
+      "calculation": {
+        "n": 20,
+        "recall@5": 0.7,
+        "evidence_hit": 0.4,
+        "mrr": 0.675
+      },
+      "refusal": {
+        "n": 0,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      }
+    },
+    "rrf": {
+      "avg_ms": 1705.246,
+      "p95_ms": 2524.754,
+      "exact": {
+        "n": 80,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9531
+      },
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 0.9833,
+        "mrr": 0.9722
+      },
+      "calculation": {
+        "n": 20,
+        "recall@5": 0.7,
+        "evidence_hit": 0.4,
+        "mrr": 0.675
+      },
+      "refusal": {
+        "n": 0,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      }
+    },
+    "rrf_rerank": {
+      "avg_ms": 1875.748,
+      "p95_ms": 2672.118,
+      "fallback_count": 0,
+      "exact": {
+        "n": 80,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9688
+      },
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9833
+      },
+      "calculation": {
+        "n": 20,
+        "recall@5": 0.7,
+        "evidence_hit": 0.4,
+        "mrr": 0.65
+      },
+      "refusal": {
+        "n": 0,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      }
+    }
+  },
+  "retrieval_by_subtype": {
+    "vector_only": {
+      "abbr": {
+        "n": 60,
+        "recall@5": 0.9833,
+        "evidence_hit": 0.95,
+        "mrr": 0.8611
+      },
+      "industry_max": {
+        "n": 6,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      },
+      "segment_share": {
+        "n": 6,
+        "recall@5": 0.6667,
+        "evidence_hit": 0.0,
+        "mrr": 0.5833
+      },
+      "yoy": {
+        "n": 8,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "同比增长": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9643
+      },
+      "归母净利润": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.8423
+      },
+      "毛利率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.6756
+      },
+      "研发费用率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9615
+      },
+      "经营性现金流": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "营业收入": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9286
+      }
+    },
+    "keyword_only": {
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 0.8667,
+        "mrr": 1.0
+      },
+      "industry_max": {
+        "n": 6,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      },
+      "segment_share": {
+        "n": 6,
+        "recall@5": 1.0,
+        "evidence_hit": 0.3333,
+        "mrr": 1.0
+      },
+      "yoy": {
+        "n": 8,
+        "recall@5": 1.0,
+        "evidence_hit": 0.875,
+        "mrr": 1.0
+      },
+      "同比增长": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 0.7143,
+        "mrr": 1.0
+      },
+      "归母净利润": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "毛利率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "研发费用率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "经营性现金流": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "营业收入": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 0.4286,
+        "mrr": 1.0
+      }
+    },
+    "hybrid": {
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9667
+      },
+      "industry_max": {
+        "n": 6,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      },
+      "segment_share": {
+        "n": 6,
+        "recall@5": 1.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.9167
+      },
+      "yoy": {
+        "n": 8,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "同比增长": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "归母净利润": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.8974
+      },
+      "毛利率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.8718
+      },
+      "研发费用率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "经营性现金流": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "营业收入": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9286
+      }
+    },
+    "rrf": {
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 0.9833,
+        "mrr": 0.9722
+      },
+      "industry_max": {
+        "n": 6,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      },
+      "segment_share": {
+        "n": 6,
+        "recall@5": 1.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.9167
+      },
+      "yoy": {
+        "n": 8,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "同比增长": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "归母净利润": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9423
+      },
+      "毛利率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.8462
+      },
+      "研发费用率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "经营性现金流": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "营业收入": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9286
+      }
+    },
+    "rrf_rerank": {
+      "abbr": {
+        "n": 60,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9833
+      },
+      "industry_max": {
+        "n": 6,
+        "recall@5": 0.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.0
+      },
+      "segment_share": {
+        "n": 6,
+        "recall@5": 1.0,
+        "evidence_hit": 0.0,
+        "mrr": 0.8333
+      },
+      "yoy": {
+        "n": 8,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "同比增长": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9643
+      },
+      "归母净利润": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      },
+      "毛利率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9231
+      },
+      "研发费用率": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9615
+      },
+      "经营性现金流": {
+        "n": 13,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 0.9615
+      },
+      "营业收入": {
+        "n": 14,
+        "recall@5": 1.0,
+        "evidence_hit": 1.0,
+        "mrr": 1.0
+      }
+    }
+  },
+  "answer_accuracy": {
+    "exact": 1.0,
+    "abbr": 1.0,
+    "calculation": 0.7
+  },
+  "answer_accuracy_overall": 0.9625,
+  "refusal_accuracy": {
+    "boundary_metric": 0.0,
+    "future_escaped": 0.0,
+    "future_marked": 0.1111,
+    "shaped_metric": 1.0,
+    "wrong_year": 1.0
+  },
+  "refusal_miss_rate": 0.4,
+  "overall_accuracy": 0.89,
+  "guard_false_reject": {
+    "exact": 0.0,
+    "abbr": 0.0,
+    "calculation": 0.0
+  },
+  "citation_faithfulness": 0.6702,
+  "answer_revision_rate": 0.0,
+  "answer_review_unavailable_rate": 0.0,
+  "latency_ms": {
+    "avg": 39.0,
+    "p50": 36.7,
+    "p95": 67.9
+  },
+  "evaluated_at": "2026-12-18T03:45:46.517885+00:00"
+}

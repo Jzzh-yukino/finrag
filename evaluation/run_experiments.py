@@ -46,6 +46,7 @@ from app.rag.graph import route_after_understand
 from app.rag.llm import get_llm
 from app.rag.retrieve import mentioned
 from app.rag.verify import is_declining_answer, verify_answer
+from evaluation.blind_holdout import export_blind_manifest, run_blind_holdout
 from evaluation.fixtures import (
     build_docx_financial_fixture,
     build_html_mixed_units_and_currency,
@@ -107,19 +108,31 @@ def run_routing_evaluation() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     details: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
 
+    from app.rag.planner import should_use_planner
+
     for item in data["items"]:
         t0 = time.perf_counter()
         q = item["question"]
         doc_id = item.get("document_id")
+        inds = mentioned(q, industry_words())
         spec = detect_aggregate(q)
         docs = catalog.select_documents(q, doc_id)
-        pred = route_after_understand(
+        use_planner = should_use_planner(
+            q,
+            document_id=doc_id,
+            industries=inds,
+            aggregate_spec=spec,
+            disclosure_documents=docs,
+        )
+        raw_pred = route_after_understand(
             {
                 "document_id": doc_id,
                 "aggregate": spec.__dict__ if spec else None,
                 "disclosure_documents": docs,
+                "use_planner": use_planner,
             }
         )
+        pred = "multi_intent_unsupported" if raw_pred == "planner" else raw_pred
         lat_ms = (time.perf_counter() - t0) * 1000.0
         latencies.append(lat_ms)
 
@@ -137,6 +150,7 @@ def run_routing_evaluation() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "question": q,
                 "gold_route": gold,
                 "pred_route": pred,
+                "raw_pred_route": raw_pred,
                 "correct": ok,
                 "detected_aggregate": spec.__dict__ if spec else None,
                 "matched_disclosure_docs": [d["company"] for d in docs],
@@ -1954,12 +1968,31 @@ def check_m3_gates(retrieval: dict, review: dict, faults: dict) -> None:
     print("      M3 PASS " + ", ".join(checks))
 
 
+def check_m4_gates(routing: dict, blind: dict) -> None:
+    m4_cls = routing["metrics_4class_with_multi_intent"]
+    m3_cls = routing["metrics_3class_single_intent_only"]
+    checks = {
+        "routing 4-class Acc>=92%": m4_cls["accuracy"] >= 0.92,
+        "routing 4-class Macro-F1>=0.90": m4_cls["macro_f1"] >= 0.90,
+        "routing 3-class Acc==100%": m3_cls["accuracy"] == 1.0,
+        "blind_holdout_v1 14/14": blind["total"] >= 14 and blind["failed"] == 0,
+        "blind honesty flag": blind["human_blind_verified"] is False,
+    }
+    if failed := [key for key, ok in checks.items() if not ok]:
+        raise AssertionError("M4 failures: " + ", ".join(failed))
+    print(
+        f"      M4 PASS 4cls_Acc={m4_cls['accuracy']:.1%}, Macro-F1={m4_cls['macro_f1']:.4f}, "
+        f"blind={blind['passed']}/{blind['total']} ({blind['human_verified_source']})"
+    )
+
+
 def main() -> None:
     t_all = time.perf_counter()
-    print("[1/5] Exporting Golden Dataset Schema & static datasets...")
+    print("[1/6] Exporting Golden Dataset Schema & static datasets...")
     save_static_datasets(DATASETS_DIR)
+    export_blind_manifest(DATASETS_DIR)
 
-    print("[2/5] Running Routing Evaluation (60 golden cases)...")
+    print("[2/6] Running Routing Evaluation (60 golden cases)...")
     routing_rep, routing_fails = run_routing_evaluation()
     print(
         f"      4-class Acc={routing_rep['metrics_4class_with_multi_intent']['accuracy']:.1%}, "
@@ -1967,7 +2000,7 @@ def main() -> None:
         f"3-class Acc={routing_rep['metrics_3class_single_intent_only']['accuracy']:.1%}"
     )
 
-    print("[3/5] Running Controlled Retrieval Ablations (8,000 chunks, real bge-small-zh-v1.5)...")
+    print("[3/6] Running Controlled Retrieval Ablations (8,000 chunks, real bge-small-zh-v1.5)...")
     ret_rep, ret_fails = run_retrieval_ablations()
     for st in ("bm25_prod", "vector_bge_small_zh", "hybrid_minmax_no_anchor", "hybrid_minmax_prod",
                "hybrid_rrf_prod", "meta_filter_plus_hybrid_prod", "diag_hybrid_fixed_abbr_anchor",
@@ -1981,7 +2014,7 @@ def main() -> None:
             f"MRR={ov['mrr']:.4f} nDCG@5={ov['ndcg@5']:.4f}"
         )
 
-    print("[4/5] Running Controlled Reviewer Ablations (SEC 120 + 20 Adversarial + Resilience)...")
+    print("[4/6] Running Controlled Reviewer Ablations (SEC 120 + 20 Adversarial + Resilience)...")
     rev_rep, rev_fails = run_reviewer_ablations()
     for mode in ("no_reviewer", "code_reviewer_live", "llm_reviewer_only_replay_v2", "code_plus_llm_hybrid_v2"):
         m = rev_rep["sec_120_ablation"][mode]["gate_108_sec_standard"]
@@ -1996,15 +2029,24 @@ def main() -> None:
         f"FKR={adv_m['false_kill_rate']:.1%}"
     )
 
-    print("[5/5] Running Financial Fault-Injection & SSE/State Suite + Error Attribution...")
+    print("[5/6] Running Financial Fault-Injection & SSE/State Suite...")
     fault_rep, fault_fails = run_financial_fault_suite()
     print(f"      Financial faults passed={fault_rep['passed']}/{fault_rep['total']} (failed={fault_rep['failed']})")
+
+    print("[6/6] Running Cross-Issuer Unseen Multi-Format Blind Holdout (14 cases)...")
+    blind_rep, blind_fails = run_blind_holdout()
+    _write_json(RESULTS_DIR / "blind_holdout_results.json", blind_rep)
+    print(
+        f"      Blind holdout passed={blind_rep['passed']}/{blind_rep['total']} "
+        f"(human_blind_verified={blind_rep['human_blind_verified']})"
+    )
 
     all_failures = [
         *routing_fails,
         *ret_fails,
         *rev_fails,
         *fault_fails,
+        *blind_fails,
         *collect_archived_failures(),
     ]
     attribution_rep = {
@@ -2019,6 +2061,7 @@ def main() -> None:
     check_m1_gates(ret_rep, rev_rep, fault_rep)
     check_m2_gates(ret_rep, fault_rep, routing_rep)
     check_m3_gates(ret_rep, rev_rep, fault_rep)
+    check_m4_gates(routing_rep, blind_rep)
     print(
         f"Done in {time.perf_counter() - t_all:.1f}s. "
         f"Total attributed failures={len(all_failures)}. "

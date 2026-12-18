@@ -139,7 +139,7 @@ class MockLLM:
             parts.append(f"{i + 1}. {cited}")
         # 引导语以句号收尾：否则断句会把引导语和第一个论断粘成一句，
         # 引导语被当成必须出现在证据里的词（实测误杀）
-        return "根据检索到的研报内容。" + "".join(parts)
+        return "根据检索到的研报内容。\n" + "\n".join(parts)
 
 
 # 真实模式 LLM 调用策略（最终审查修复）：

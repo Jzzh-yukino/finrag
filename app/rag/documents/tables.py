@@ -58,7 +58,7 @@ _MONTHS = (
     "july", "august", "september", "october", "november", "december",
 )
 _STATEMENT_PERIOD = re.compile(
-    r"(year ended|quarter ended|three months ended|six months ended|year to date|as of)"
+    r"(?:fiscal\s+)?(year ended|quarter ended|three months ended|six months ended|year to date|as of)"
     r"\s+([a-z]+)\s+(\d{1,2})(?:,?\s+((?:19|20)\d{2}))?,?",
     re.IGNORECASE,
 )
@@ -341,10 +341,15 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 explicit_actual = any(c.text.strip() == "实际值" for c in qualifiers)
                 fiscal_end = period_end = period_kind = ""
                 caption_cell = column_periods.get(i)
-                caption = _statement_period(caption_cell.text) if caption_cell is not None else None
+                caption = (
+                    _statement_period(caption_cell.text)
+                    if caption_cell is not None
+                    else _statement_period(period.text)
+                )
                 if caption is not None and period_match:
                     period_kind, period_end = caption
-                    supporting.append(caption_cell.location)
+                    if caption_cell is not None:
+                        supporting.append(caption_cell.location)
                     period_text, fiscal_end = _statement_period_label(period_match[1], caption, year_end)
                 location = {**cell.location, "headers": _unique(supporting)}
                 out.append({

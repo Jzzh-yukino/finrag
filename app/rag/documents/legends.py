@@ -11,7 +11,13 @@ PREFIXES = {
     **{code: code for code in NAMES}, "US$": "USD", "HK$": "HKD", "$": "USD",
     "€": "EUR", "£": "GBP", "¥": "CNY", "RMB": "CNY", "JP¥": "JPY",
 }
-SCALE = {"thousand": "千", "million": "百万", "billion": "十亿", "000,000": "百万"}
+SCALE = {
+    "100 million": "亿",
+    "thousand": "千",
+    "million": "百万",
+    "billion": "十亿",
+    "000,000": "百万",
+}
 _PREFIX = "|".join(map(re.escape, sorted(PREFIXES, key=len, reverse=True)))
 _SCALE = "|".join(SCALE)
 _ENGLISH = re.compile(

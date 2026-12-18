@@ -163,6 +163,7 @@ def test_exported_results_exist_and_parse_json() -> None:
         "retrieval_ablation.json",
         "reviewer_ablation.json",
         "financial_fault_results.json",
+        "blind_holdout_results.json",
         "error_attribution.json",
     ):
         p = results_dir / fname
@@ -170,13 +171,23 @@ def test_exported_results_exist_and_parse_json() -> None:
         json.loads(p.read_text(encoding="utf-8"))
 
 
-def test_m1_exported_gates() -> None:
-    from evaluation.run_experiments import RESULTS_DIR, check_m1_gates
+def test_m1_through_m4_exported_gates() -> None:
+    from evaluation.run_experiments import (
+        RESULTS_DIR,
+        check_m1_gates,
+        check_m2_gates,
+        check_m3_gates,
+        check_m4_gates,
+    )
 
     if not RESULTS_DIR.exists():
         pytest.skip("Run the offline experiment suite first")
-    reports = [
-        json.loads((RESULTS_DIR / f"{name}.json").read_text(encoding="utf-8"))
-        for name in ("retrieval_ablation", "reviewer_ablation", "financial_fault_results")
-    ]
-    check_m1_gates(*reports)
+    retrieval = json.loads((RESULTS_DIR / "retrieval_ablation.json").read_text(encoding="utf-8"))
+    reviewer = json.loads((RESULTS_DIR / "reviewer_ablation.json").read_text(encoding="utf-8"))
+    faults = json.loads((RESULTS_DIR / "financial_fault_results.json").read_text(encoding="utf-8"))
+    routing = json.loads((RESULTS_DIR / "routing_results.json").read_text(encoding="utf-8"))
+    blind = json.loads((RESULTS_DIR / "blind_holdout_results.json").read_text(encoding="utf-8"))
+    check_m1_gates(retrieval, reviewer, faults)
+    check_m2_gates(retrieval, faults, routing)
+    check_m3_gates(retrieval, reviewer, faults)
+    check_m4_gates(routing, blind)

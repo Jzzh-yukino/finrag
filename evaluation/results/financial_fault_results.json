@@ -102,7 +102,7 @@
       "missing_scope_values": 0
     },
     {
-      "id": "583be4ef42d9017abdc6ce23c3ee8963a668a57e93e1b6ab7c67a3b3a90f7a53",
+      "id": "d6a70763b1733ae4b80104be07d449aad54fb2d89eeab5c4adbab6132f8a2a20",
       "filename": "天枢电子2024财报.xlsx",
       "company": "天枢电子",
       "tables": 2,
@@ -113,7 +113,7 @@
       "missing_scope_values": 0
     },
     {
-      "id": "2bc2fbb1c92849afa0dde5ceaf10cd02b7240d40a7b46a51a302f8e78177f7ba",
+      "id": "cf5e18ac92aff10f73f9035f10de0fba7bd753c14beb71a4a4d3a18b0b06ce4c",
       "filename": "明远装备2024年报.docx",
       "company": "明远装备",
       "tables": 1,
@@ -428,7 +428,7 @@
       "name": "/health endpoint omits Redis/PostgreSQL health despite docstrings",
       "question": "GET /health",
       "expected": "Reports redis/postgres dependency health status",
-      "actual": "response={'status': 'degraded', 'service': 'finrag', 'dependencies': {'postgres': {'ok': True, 'latency_ms': 0.07}, 'redis': {'ok': False, 'latency_ms': 0.04}}, 'rate_limiter_mode': 'local_fallback', 'embedding_mode': 'mock'}",
+      "actual": "response={'status': 'degraded', 'service': 'finrag', 'dependencies': {'postgres': {'ok': True, 'latency_ms': 0.05}, 'redis': {'ok': False, 'latency_ms': 0.03}}, 'rate_limiter_mode': 'local_fallback', 'embedding_mode': 'mock'}",
       "passed": true,
       "code_location": "app/api/main.py:106,124-126 & app/infra/cache.py:66,99-103",
       "root_cause": "cache.py::healthcheck() is dead code; /health returns hardcoded {'status':'ok','service':'finrag'} even when PostgreSQL and Redis are both down!"
