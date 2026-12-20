@@ -237,7 +237,7 @@ def image_tables(data: bytes, location: dict, section: str, context: list[Cell],
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         return []
     rows, columns = layout(cells)
-    if columns and any(len(r) > 1 for r in rows):
+    if columns and sum(len(r) > 1 for r in rows) >= 2:
         return [Table(section, rows, list(context))]
     return printed_values(cells, section, context) or chart_values(cells, section, context)
 

@@ -94,8 +94,8 @@ def unit_in_legend(text: str, currency: str = "") -> str:
         return ""
     marker = UNIT.search(raw)
     if marker:
-        tail = raw[marker.end():].strip()
-        chinese = _CN_LEGEND.match(tail)
+        raw = raw[marker.end():].strip()
+        chinese = _CN_LEGEND.match(raw)
         if chinese:
             return chinese[1]
     explicit = {_english_unit(match) for match in _ENGLISH.finditer(raw)}
