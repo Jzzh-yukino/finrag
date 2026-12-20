@@ -46,6 +46,10 @@ class RAGState(TypedDict, total=False):
     disclosure_documents: list[dict]
     narrative: bool
     evidence_gap: str
+    fallback_eligible: bool
+    fallback_block_reason: str
+    fallback_document_id: str | None
+    allowed_document_ids: list[str]
     session_id: str
     industry: str | None
     industries: list[str]
@@ -230,9 +234,69 @@ async def retrieve(state: RAGState) -> dict:
 
 def _filters(state: RAGState) -> dict:
     for step in state.get("trace", []):
-        if step["node"] in {"retrieve", "plan"} and step["detail"].get("filters_applied"):
+        if (step["node"] in {"retrieve", "plan", "disclosure_fallback_rag"}
+                and step["detail"].get("filters_applied")):
             return step["detail"]["filters_applied"]
     return {}
+
+
+async def _search_scoped_documents(
+    query: str,
+    allowed_doc_ids: list[str],
+    *,
+    as_of_date: date | None,
+    top_k: int,
+    detail: dict,
+) -> list[dict]:
+    """Run hybrid retrieval strictly scoped to selected authorized document IDs."""
+    if len(allowed_doc_ids) == 1:
+        return await hybrid_search(
+            query,
+            document_id=allowed_doc_ids[0],
+            industries=[],
+            top_k=top_k,
+            as_of_date=as_of_date,
+            detail=detail,
+        )
+    sub_details: list[dict] = [{} for _ in allowed_doc_ids]
+    groups = await asyncio.gather(*(
+        hybrid_search(
+            query,
+            document_id=doc_id,
+            industries=[],
+            top_k=top_k,
+            as_of_date=as_of_date,
+            detail=sub_detail,
+        )
+        for doc_id, sub_detail in zip(allowed_doc_ids, sub_details, strict=True)
+    ))
+    merged: list[dict] = []
+    seen: set[tuple] = set()
+    for group in groups:
+        for row in group:
+            key = chunk_identity(row)
+            if key not in seen:
+                seen.add(key)
+                merged.append(row)
+    merged.sort(key=lambda r: float(r.get("score", 0.0)), reverse=True)
+    rows = merged[:top_k]
+    for i, item in enumerate(rows, 1):
+        item["citation_id"] = f"c{i}"
+    levels = {d.get("fallback_level") for d in sub_details if d.get("fallback_level")}
+    level = "relaxed_year" if "relaxed_year" in levels else "none"
+    detail.update(
+        filters_applied={
+            "companies": list(dict.fromkeys(
+                c for d in sub_details for c in (d.get("filters_applied") or {}).get("companies", [])
+            )),
+            "industries": [],
+            "years": query_years(query),
+            "as_of_date": as_of_date.isoformat() if as_of_date else None,
+        },
+        fallback_level=level,
+        per_entity_counts={},
+    )
+    return rows
 
 
 async def plan_node(state: RAGState) -> dict:
@@ -319,22 +383,35 @@ async def re_retrieve(state: RAGState) -> dict:
         cues.append(state["question"])
     target = " ".join(cue for cue in cues if cue)
     cutoff = state.get("as_of_date")
+    as_of = date.fromisoformat(cutoff) if cutoff else None
     detail = {
         "filters_applied": {"companies": [requested] if requested else companies,
                             "years": [slot.year] if slot.year else years,
                             "industries": state.get("industries", []), "as_of_date": cutoff},
         "fallback_level": "none", "per_entity_counts": {},
     }
-    rows = await hybrid_search(
-        target, document_id=state.get("document_id"), industries=state.get("industries"),
-        as_of_date=date.fromisoformat(cutoff) if cutoff else None, detail=detail,
-    )
+    pinned_doc_id = state.get("document_id") or state.get("fallback_document_id")
+    allowed_doc_ids = state.get("allowed_document_ids") or ([pinned_doc_id] if pinned_doc_id else [])
+    if state.get("fallback_document_id") or len(state.get("allowed_document_ids") or []) > 1:
+        rows = await _search_scoped_documents(
+            target, allowed_doc_ids, as_of_date=as_of, top_k=get_settings().retrieve_top_k, detail=detail,
+        )
+    else:
+        rows = await hybrid_search(
+            target, document_id=pinned_doc_id, industries=state.get("industries"),
+            as_of_date=as_of, detail=detail,
+        )
+    allowed_set = set(allowed_doc_ids)
     chunks = state["retrieved"]
     seen = {chunk_identity(c) for c in chunks}
     additions = []
     next_id = max(int(c["citation_id"][1:]) for c in chunks) + 1
     for row in rows:
+        if allowed_set and row.get("document_id") not in allowed_set:
+            continue
         if not model_allowed(row):
+            continue
+        if state.get("allowed_document_ids") and row.get("external_text_review", True) is False:
             continue
         key = chunk_identity(row)
         if key not in seen and row["text"].strip():
@@ -366,6 +443,16 @@ def route_after_understand(
     return "disclosure" if state.get("disclosure_documents") and not state.get("narrative") else "retrieve"
 
 
+def route_after_disclosure(
+    state: RAGState,
+) -> Literal["disclosure_fallback_rag", "__end__"]:
+    """仅当已授权原件的结构化查表未命中且未被前置规则拦截时，进入单文档 RAG 回退。"""
+    if (state.get("status") == "insufficient"
+            and state.get("fallback_eligible") is True):
+        return "disclosure_fallback_rag"
+    return END
+
+
 async def disclosure(state: RAGState) -> dict:
     """依据导入的原件作答，计算值和引用均来自已核实的操作数。"""
     from app.rag.documents.query import answer_disclosure
@@ -376,7 +463,10 @@ async def disclosure(state: RAGState) -> dict:
             "status": "insufficient", "refusal_reason": "document_scope_conflict",
             "failure_class": "unanswerable", "answer": "", "retrieved": [], "verdicts": [],
             "evidence_gap": "指定原件无法支持跨报告聚合，请取消原件限定后再查询。",
-            "trace": [_step("disclosure", started, accepted=False)],
+            "fallback_eligible": False, "fallback_block_reason": "document_scope_conflict",
+            "trace": [_step("disclosure", started, accepted=False,
+                            fallback_eligible=False,
+                            fallback_block_reason="document_scope_conflict")],
         }
     options = {"as_of_date": state["as_of_date"]} if state.get("as_of_date") else {}
     result = await answer_disclosure(state["question"], state.get("disclosure_documents", []), **options)
@@ -384,7 +474,150 @@ async def disclosure(state: RAGState) -> dict:
             "trace": [*result.get("trace", []), _step(
         "disclosure", started, accepted=result["status"] == "done",
         gap=result["evidence_gap"],
+        fallback_eligible=bool(result.get("fallback_eligible")),
+        fallback_block_reason=result.get("fallback_block_reason", ""),
     )]}
+
+
+async def disclosure_fallback_rag(state: RAGState) -> dict:
+    """已授权披露原件的条件式单文档 RAG 回退（严禁跨文档召回与未授权外发）。"""
+    started = time.perf_counter()
+    docs = state.get("disclosure_documents") or []
+    pinned = state.get("document_id")
+    authorized_docs = [
+        d for d in docs
+        if d.get("id") and d.get("metadata", {}).get("external_text_review") is True
+    ]
+    all_authorized = bool(docs) and len(authorized_docs) == len(docs)
+    if pinned:
+        pinned_authorized = all_authorized and any(d["id"] == pinned for d in authorized_docs)
+        allowed_doc_ids = [pinned] if pinned_authorized else []
+    else:
+        allowed_doc_ids = (
+            list(dict.fromkeys(d["id"] for d in authorized_docs)) if all_authorized else []
+        )
+    trigger_reason = state.get("refusal_reason") or "disclosure_evidence_missing"
+    evidence_gap = state.get("evidence_gap") or ""
+    if not all_authorized or not allowed_doc_ids:
+        return {
+            "status": "insufficient",
+            "refusal_reason": "text_review_not_authorized",
+            "failure_class": "unanswerable",
+            "answer": "",
+            "retrieved": [],
+            "verdicts": [],
+            "evidence_gap": "相关原件未授权外部文本处理，可改用本地精确查数。",
+            "fallback_eligible": False,
+            "fallback_block_reason": "unauthorized",
+            "trace": [_step(
+                "disclosure_fallback_rag", started,
+                status="blocked",
+                trigger_reason=trigger_reason,
+                refusal_reason=trigger_reason,
+                evidence_gap=evidence_gap,
+                document_id=pinned,
+                document_ids=allowed_doc_ids,
+                n=0,
+            )],
+        }
+    cutoff = state.get("as_of_date")
+    as_of = date.fromisoformat(cutoff) if cutoff else None
+    top_k = get_settings().retrieve_top_k
+    detail: dict = {}
+    rows = await _search_scoped_documents(
+        state["question"], allowed_doc_ids, as_of_date=as_of, top_k=top_k, detail=detail,
+    )
+    allowed_set = set(allowed_doc_ids)
+    scoped_rows = [row for row in rows if row.get("document_id") in allowed_set]
+    hit_count = len(scoped_rows)
+    safe_rows = [
+        row for row in scoped_rows
+        if model_allowed(row) and row.get("external_text_review", True) is not False
+    ]
+    scoped_doc_id = allowed_doc_ids[0] if len(allowed_doc_ids) == 1 else None
+    if hit_count and not safe_rows:
+        return {
+            "status": "insufficient",
+            "refusal_reason": "text_review_not_authorized",
+            "failure_class": "unanswerable",
+            "answer": "",
+            "retrieved": [],
+            "verdicts": [],
+            "evidence_gap": "相关原件未授权外部文本处理，可改用本地精确查数。",
+            "fallback_eligible": False,
+            "fallback_block_reason": "unauthorized",
+            "trace": [_step(
+                "disclosure_fallback_rag", started,
+                status="blocked",
+                trigger_reason=trigger_reason,
+                refusal_reason=trigger_reason,
+                evidence_gap=evidence_gap,
+                document_id=scoped_doc_id,
+                document_ids=allowed_doc_ids,
+                n=0,
+                **detail,
+            )],
+        }
+    if not safe_rows:
+        # Preserve the structured disclosure refusal or verified partial answer when 0 chunks match.
+        return {
+            "fallback_eligible": False,
+            "fallback_block_reason": "fallback_retrieval_empty",
+            "trace": [_step(
+                "disclosure_fallback_rag", started,
+                status="empty",
+                trigger_reason=trigger_reason,
+                refusal_reason=trigger_reason,
+                evidence_gap=evidence_gap,
+                document_id=scoped_doc_id,
+                document_ids=allowed_doc_ids,
+                n=0,
+                strategy=fusion_strategy(),
+                **detail,
+            )],
+        }
+    for i, item in enumerate(safe_rows, 1):
+        item["citation_id"] = f"c{i}"
+    first = safe_rows[0]
+    items = [{
+        "citation_id": row["citation_id"],
+        "source": row.get("source", ""),
+        "section_path": row.get("section_path", ""),
+        "score": float(row.get("score", 0)),
+        "via": list(row.get("via", [])),
+        "anchor_hit": bool(row.get("anchor_hit")),
+    } for row in safe_rows]
+    return {
+        "status": "running",
+        "refusal_reason": "",
+        "evidence_gap": "",
+        "failure_class": None,
+        "answer": "",
+        "verdicts": [],
+        "retrieved": safe_rows,
+        "planner_notes": [],
+        "re_retrieve_count": 0,
+        "new_evidence_count": 0,
+        "fallback_document_id": scoped_doc_id,
+        "allowed_document_ids": allowed_doc_ids,
+        "trace": [_step(
+            "disclosure_fallback_rag", started,
+            status="retrieved",
+            trigger_reason=trigger_reason,
+            refusal_reason=trigger_reason,
+            evidence_gap=evidence_gap,
+            document_id=scoped_doc_id,
+            document_ids=allowed_doc_ids,
+            n=len(safe_rows),
+            retrieval_strategy=first.get("retrieval_strategy", fusion_strategy()),
+            strategy=first.get("retrieval_strategy", fusion_strategy()),
+            vector_hits=sum("vector" in item["via"] for item in items),
+            keyword_hits=sum("keyword" in item["via"] for item in items),
+            both_hits=sum({"vector", "keyword"}.issubset(item["via"]) for item in items),
+            items=items,
+            **detail,
+        )],
+    }
 
 
 async def generate(state: RAGState) -> dict:
@@ -492,6 +725,7 @@ def build_rag_graph() -> CompiledStateGraph:
     builder.add_node("plan", plan_node)
     builder.add_node("aggregate", aggregate_node)
     builder.add_node("disclosure", disclosure)
+    builder.add_node("disclosure_fallback_rag", disclosure_fallback_rag)
     builder.add_node("retrieve", retrieve)
     builder.add_node("re_retrieve", re_retrieve)
     builder.add_node("generate", generate)
@@ -508,7 +742,16 @@ def build_rag_graph() -> CompiledStateGraph:
             "planner": "plan",
         },
     )
-    builder.add_edge("disclosure", END)
+    builder.add_conditional_edges(
+        "disclosure",
+        route_after_disclosure,
+        ["disclosure_fallback_rag", END],
+    )
+    builder.add_conditional_edges(
+        "disclosure_fallback_rag",
+        lambda s: "generate" if s.get("status") == "running" and s.get("retrieved") else END,
+        ["generate", END],
+    )
     builder.add_edge("aggregate", END)
     builder.add_conditional_edges(
         "plan", lambda s: END if s.get("status") == "insufficient" else "generate",

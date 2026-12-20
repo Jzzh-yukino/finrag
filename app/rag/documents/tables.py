@@ -24,6 +24,7 @@ __all__ = [
     "YEAR",
     "Cell",
     "Table",
+    "chinese_year_to_ascii",
     "currency_legend",
     "extract_values",
     "html_unit_legend",
@@ -35,27 +36,98 @@ __all__ = [
 ]
 
 YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+_CN_DIGIT_MAP = str.maketrans("零〇一二三四五六七八九", "00123456789")
+_CHINESE_YEAR = re.compile(r"([一二][零〇一二三四五六七八九]{3})\s*年?")
+_FISCAL_SLASH = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*[/\-–—]\s*(\d{2}|\d{4})(?!\d)")
+_FY_TOKEN = re.compile(r"\bFY\s*'?((?:19|20)?\d{2})\b", re.IGNORECASE)
 _ROW_UNIT = re.compile(r"\s*[（(]\s*(元\s*[/／]\s*股|[%％])\s*[）)]$")
-_RESTATEMENT_LABELS = {"经重述", "重述", "重述后", "追溯调整", "调整后", "restated"}
+_RESTATEMENT_LABELS = {
+    "经重述", "經重述", "重述", "重述后", "重述後", "追溯调整", "追溯調整",
+    "调整后", "調整後", "更正后", "更正後", "restated", "asrestated",
+}
 _RESTATED_PERIOD = re.compile(
-    r"(?<!未)(?<!未经)重述(?!前)|(?<!未)追溯调整(?!前)|调整后|更正后|(?<!not )\brestated\b",
+    r"(?<!未)(?<!未经)重述(?!前)|(?<!未)追溯调整(?!前)|(?<!未)追溯調整(?!前)|"
+    r"调整后|調整後|更正后|更正後|(?<!not )\brestated\b|\bas restated\b",
     re.IGNORECASE,
 )
-_COLUMN_QUALIFIERS = {"实际值", "预算值", "预测值", "本期数", "上期数", "调整前", "重述前", "更正前", "更正后"}
-SCOPES = re.compile(r"合并|母公司(?!股东|所有者)|\bconsolidated\b|\bparent company\b",
-                    re.IGNORECASE)
+_BEFORE_RESTATEMENT = re.compile(
+    r"调整前|調整前|重述前|更正前|\bbefore restatement\b|\bas previously reported\b",
+    re.IGNORECASE,
+)
+_RESTATEMENT_IMPACT = re.compile(
+    r"更正影响|更正影響|影响数|影響數|影响比例|影響比例|调整数|調整數|影响金额|影響金額|差异|差異|"
+    r"\badjustments?\b|\brestatement impact\b",
+    re.IGNORECASE,
+)
+_COLUMN_QUALIFIERS = {
+    "实际值", "實際值", "预算值", "預算值", "预测值", "預測值",
+    "本期数", "本期數", "上期数", "上期數",
+    "调整前", "調整前", "重述前", "更正前", "更正后", "更正後",
+    "调整后", "調整後", "重述后", "重述後",
+    "影响数", "影響數", "调整数", "調整數", "更正影响", "更正影響",
+    "影响比例", "影響比例", "影响金额", "影響金額",
+    "amount", "actual", "budget", "target",
+}
+_AUX_COLUMN = re.compile(
+    r"^(?:notes?|explanations?\s+in\s+note|附注|附註|註|备注|備註|"
+    r"变动|變動|增减|增減|同比|环比|占比|佔比|比例|影响比例|影響比例|"
+    r"yoy(?:\s+in\s*%)?|change(?:\s+over\s+.*|\s+from\s+.*)?|variation|"
+    r"result|unit\s+of\s+measure|单位|單位|%|％|[（）()\s/%％+-])+$",
+    re.IGNORECASE,
+)
+_PERCENT_COLUMN = re.compile(
+    r"[%％]|\bin\s*%|影响比例|影響比例|占比|佔比|比例|变动率|變動率|"
+    r"\bvariation\s*\(\s*%\s*\)|\bchange\s*\(\s*%\s*\)",
+    re.IGNORECASE,
+)
+_NON_LABEL_HEADER = re.compile(r"^(?:notes?|附注|附註|註|unit(?:\s+of\s+measure)?|单位|單位)$", re.IGNORECASE)
+_YEAR_LIKE_HEADER = re.compile(
+    r"^(?:(?:FY\s*'?(?:19|20)?\d{2}|Q[1-4]\s+(?:19|20)\d{2}|"
+    r"(?:19|20)\d{2}\s*[/\-–—]\s*(?:\d{2}|\d{4})|(?:19|20)\d{2})(?:\s*(?:年度?|财年|財年|actual|target|e))?"
+    r"(?:\s*[（(][^）)]{0,16}[）)])?(?:\s*(?:调整后|調整後|调整前|調整前|更正前|更正后|更正後|重述前|重述后|重述後|restated))?)$",
+    re.IGNORECASE,
+)
+_LABEL_HEADERS = {
+    "项目", "項目", "科目", "指标", "指標", "年份", "年度", "期间", "期間",
+    "财务指标", "財務指標", "会计期间", "會計期間", "时间", "時間", "类别", "類別",
+    "item", "items", "unit", "particulars", "metric", "metrics", "indicator", "indicators",
+    "period", "measure", "performance measures",
+}
+SCOPES = re.compile(
+    r"合并|合併|"
+    r"(?<!其他)綜合(?!(?:評估|評分|考慮|利用|毛利率|稅率|成本|治理|管理|分析|水平|實力|能力|影響|因素|方案|指標))|"
+    r"母公司(?!\s*(?:股东|股東|所有者|权益|權益|擁有人|持有人))|"
+    r"本公司(?=\s*(?:財務狀況表|資產負債表|利潤表|損益表|現金流量表|權益變動表|財務報表|報表|口徑|口径))|"
+    r"\bconsolidated\b|\bparent company\b",
+    re.IGNORECASE,
+)
 NUMBER = re.compile(r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?")
 _ROW_PREFIX = re.compile(
     r"^(?:[一二三四五六七八九十]+[、.]|[1-9][0-9]?[.．、](?=\s*[一-龥])"
-    r"|其中[：:]|加[：:]|减[：:])\s*",
+    r"|其中[：:]|加[：:]|減[：:]|减[：:])\s*",
 )
 _NEGATIVE_SIGN_NOTE = re.compile(
-    r"\s*[（(](?:净亏损|亏损总额|亏损|损失)以\s*[“\"]?\s*[－−-]\s*[”\"]?"
+    r"\s*[（(](?:净亏损|淨虧損|亏损总额|虧損總額|亏损|虧損|损失|損失)以\s*[“\"]?\s*[－−-]\s*[”\"]?"
     r"\s*号\s*填\s*列[）)]$",
 )
 _MONTHS = (
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december",
+)
+_MONTH_ABBR = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_MONTH_NAME_PATTERN = "|".join(sorted(_MONTH_ABBR, key=len, reverse=True))
+_DATE_MDY = re.compile(
+    rf"(?:as\s+of\s+)?({_MONTH_NAME_PATTERN})\.?\s+(\d{{1,2}}),?\s+((?:19|20)\d{{2}})",
+    re.IGNORECASE,
+)
+_DATE_DMY = re.compile(
+    rf"(?:as\s+of\s+|at\s+)?(\d{{1,2}})\s+({_MONTH_NAME_PATTERN})\.?,?\s+((?:19|20)\d{{2}})",
+    re.IGNORECASE,
 )
 _STATEMENT_PERIOD = re.compile(
     r"(?:fiscal\s+)?(year ended|quarter ended|three months ended|six months ended|year to date|as of)"
@@ -69,6 +141,85 @@ _PERIOD_GROUP = re.compile(
 _CALENDAR_QUARTERS = {"3月31日": 1, "6月30日": 2, "9月30日": 3, "12月31日": 4}
 _EXCEL_PERIOD = re.compile(r"(?:FY|Q[1-4])\s+(?:19|20)\d{2}", re.IGNORECASE)
 _EXCEL_PERCENT_LABEL = re.compile(r"\s*\(in\s*%\)$", re.IGNORECASE)
+_CLEAN_TRANS = str.maketrans({"\u00a0": " ", "\u00ad": "", "\u200b": "", "\ufeff": ""})
+
+
+def _clean_text(text: str) -> str:
+    return " ".join(re.sub(r"\u00ad\s*", "", text).translate(_CLEAN_TRANS).split())
+
+
+def chinese_year_to_ascii(text: str) -> str:
+    """Convert Chinese numeral years such as 二零二四年 into ASCII digits (2024年)."""
+    def _repl(match: re.Match[str]) -> str:
+        digits = match[1].translate(_CN_DIGIT_MAP)
+        if digits.startswith(("19", "20")):
+            return match[0].replace(match[1], digits)
+        return match[0]
+    return _CHINESE_YEAR.sub(_repl, text)
+
+
+def _extract_year(text: str) -> str | None:
+    normalized = chinese_year_to_ascii(_clean_text(text))
+    match = YEAR.search(normalized)
+    if match:
+        return match[1]
+    fy = _FY_TOKEN.search(normalized)
+    if fy:
+        raw = fy[1]
+        return raw if len(raw) == 4 else f"20{raw}"
+    return None
+
+
+def _is_date_header(text: str) -> bool:
+    clean = _clean_text(text)
+    for pattern, month_group, day_group, year_group in (
+        (_DATE_MDY, 1, 2, 3), (_DATE_DMY, 2, 1, 3),
+    ):
+        match = pattern.fullmatch(clean)
+        if match:
+            try:
+                date(int(match[year_group]), _MONTH_ABBR[match[month_group].lower()], int(match[day_group]))
+                return True
+            except ValueError:
+                return False
+    return False
+
+
+def _is_period_cell(text: str, *, allow_date: bool = True) -> bool:
+    clean = _clean_text(text)
+    if not clean:
+        return False
+    normalized = chinese_year_to_ascii(clean)
+    if _EXCEL_PERIOD.fullmatch(normalized):
+        return True
+    if _YEAR_LIKE_HEADER.fullmatch(normalized):
+        return True
+    if allow_date and _is_date_header(clean):
+        return True
+    return bool(YEAR.search(normalized) and (
+        re.search(r"年|财年|財年|年度|季度|半年度|月\s*\d{1,2}\s*日", normalized)
+        or _STATEMENT_PERIOD.fullmatch(normalized.casefold())
+        or _FISCAL_SLASH.search(normalized)
+    ))
+
+
+def _is_pure_period_label(text: str) -> bool:
+    clean = _clean_text(text).strip("：:")
+    if not clean:
+        return True
+    normalized = chinese_year_to_ascii(clean)
+    return bool(_YEAR_LIKE_HEADER.fullmatch(normalized) or _is_date_header(clean))
+
+
+def _version_tag(qualifiers: list[Cell], *, correction_doc: bool) -> str:
+    joined = " ".join(_clean_text(c.text) for c in qualifiers if c.text)
+    if _RESTATEMENT_IMPACT.search(joined):
+        return "restatement_impact"
+    if _BEFORE_RESTATEMENT.search(joined):
+        return "before_restatement"
+    if any(not c.uncertain and _RESTATED_PERIOD.search(_clean_text(c.text)) for c in qualifiers):
+        return "after_restatement"
+    return "after_restatement" if correction_doc else "original"
 
 
 @dataclass
@@ -88,26 +239,30 @@ class Table:
     infer_scope_from_context: bool = True
     html_index: int | None = None
     is_worksheet: bool = False
+    inherited_context: list[Cell] = field(default_factory=list)
 
 
 def scope_of(text: str) -> str:
-    names = {"consolidated": "合并", "parent company": "母公司"}
+    names = {
+        "consolidated": "合并", "parent company": "母公司",
+        "合併": "合并", "綜合": "合并", "本公司": "母公司",
+    }
     scopes = {names.get(s.lower(), s) for s in SCOPES.findall(text)}
     return next(iter(scopes)) if len(scopes) == 1 else ""
 
 
 def restatement_label(text: str) -> bool:
-    normalized = "".join(text.casefold().split()).strip("()（）")
+    normalized = "".join(_clean_text(text).casefold().split()).strip("()（）")
     return normalized in _RESTATEMENT_LABELS
 
 
 def number_of(text: str) -> tuple[str | None, str]:
-    text = unicodedata.normalize("NFKC", text).strip()
+    text = unicodedata.normalize("NFKC", _clean_text(text)).strip()
     units = INLINE_UNIT.search(text)
     unit = units[0] if units else ""
     raw = text[:units.start()].strip() if units else text
     if raw.startswith("(") and raw.endswith(")"):
-        raw = "-" + raw[1:-1]
+        raw = "-" + raw[1:-1].strip()
     if len(raw) > 32 or not NUMBER.fullmatch(raw):
         return None, unit
     return str(Decimal(raw.replace(",", ""))), unit
@@ -116,22 +271,54 @@ def number_of(text: str) -> tuple[str | None, str]:
 def period_headers(
     row: list[Cell], *, fiscal: bool = False, worksheet: bool = False,
 ) -> dict[int, Cell]:
+    if not row:
+        return {}
     if worksheet:
-        tagged = {i: c for i, c in enumerate(row[1:], 1) if _EXCEL_PERIOD.fullmatch(c.text.strip())}
-        if tagged and all(i in tagged or c.text.strip().casefold() in {"", "yoy in %"}
-                          for i, c in enumerate(row[1:], 1)):
+        tagged = {
+            i: c for i, c in enumerate(row[1:], 1)
+            if _EXCEL_PERIOD.fullmatch(_clean_text(c.text))
+        }
+        if tagged and all(
+            i in tagged or not _clean_text(c.text) or _AUX_COLUMN.fullmatch(_clean_text(c.text))
+            for i, c in enumerate(row[1:], 1)
+        ):
             return tagged
-    found = {i: c for i, c in enumerate(row) if i and YEAR.search(c.text)}
-    label = row[0].text.strip() if row else ""
+    cleaned_label = _clean_text(row[0].text)
+    found = {
+        i: c for i, c in enumerate(row)
+        if i and _extract_year(c.text) and (
+            _is_period_cell(c.text) or not _AUX_COLUMN.fullmatch(_clean_text(c.text))
+        )
+    }
+    # Guard against rows where a stray sentence mentions a year (e.g., "Revenue in 2024 grew").
+    found = {
+        i: c for i, c in found.items()
+        if not re.search(r"[。.!！？?]|(?<![a-z])(?:the|and|for|with|from|to)\s+\w+\s+(?:19|20)\d{2}",
+                         _clean_text(c.text), re.IGNORECASE)
+        or _is_period_cell(c.text)
+    }
     if not found:
         return {}
     if fiscal:
-        return found if all(YEAR.fullmatch(c.text) for c in row[1:] if c.text) else {}
-    if (not label or label in {"项目", "科目", "指标", "年份", "年度", "期间",
-                              "财务指标", "会计期间", "时间", "类别", "Item"}
-            or len(found) == len([c for c in row[1:] if c.text])
-            and all(re.fullmatch(r"(?:19|20)\d{2}年(?:度)?(?:.*调整后)?", c.text)
-                    for c in found.values())):
+        return found if all(
+            _extract_year(c.text) for c in row[1:] if _clean_text(c.text)
+        ) else {}
+    non_empty_rest = [
+        (i, _clean_text(c.text)) for i, c in enumerate(row[1:], 1) if _clean_text(c.text)
+    ]
+    all_period_or_aux = all(i in found or _AUX_COLUMN.fullmatch(txt) for i, txt in non_empty_rest)
+    label_is_header = (
+        not cleaned_label
+        or cleaned_label.casefold() in _LABEL_HEADERS
+        or bool(unit_in_legend(cleaned_label))
+    )
+    if label_is_header and (all_period_or_aux or (len(found) >= 1 and len(found) == len(non_empty_rest))):
+        return found
+    if all_period_or_aux and all(
+        re.search(r"年|财年|財年|\bFY\b|\bQ[1-4]\b|[/\-–—]", chinese_year_to_ascii(_clean_text(c.text)), re.IGNORECASE)
+        or _is_date_header(c.text)
+        for c in found.values()
+    ) and not re.search(r"人数|人數|数量|數量|台|辆|輛|家|个|個|笔|筆|次|件", cleaned_label):
         return found
     return {}
 
@@ -207,18 +394,25 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
         period_captions: dict[int, Cell] | None = None
         column_periods: dict[int, Cell] = {}
         column_context: dict[int, list[Cell]] = {}
+        column_percent: set[int] = set()
         group_label = ""
         group_cell = None
         indented_group = False
         year_end = ""
-        for row in table.rows:
-            label = row[0].text.strip() if row else ""
+        currency = html_info.get("currency") or metadata.get("currency", "")
+        correction = bool(
+            metadata.get("document_type") == "correction"
+            or metadata.get("supersedes_document_id")
+        )
+        for row_idx, row in enumerate(table.rows):
+            label = _clean_text(row[0].text) if row else ""
             inline_years = {}
-            if table.html_index is not None and label.casefold() in {"", "item", "period", "项目"}:
-                groups = {i: c for i, c in enumerate(row[1:], 1) if _PERIOD_GROUP.match(c.text.strip())}
+            if table.html_index is not None and label.casefold() in {"", "item", "period", "项目", "項目"}:
+                groups = {i: c for i, c in enumerate(row[1:], 1)
+                          if _PERIOD_GROUP.match(_clean_text(c.text))}
                 if groups:
                     period_captions = {i: c for i, c in groups.items() if _statement_period(c.text)}
-                    inline_years = {i: c for i, c in period_captions.items() if YEAR.search(c.text)}
+                    inline_years = {i: c for i, c in period_captions.items() if _extract_year(c.text)}
                     if not inline_years:
                         periods = {}
                         continue
@@ -232,6 +426,29 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 periods = found if period_captions is None else {
                     i: c for i, c in found.items() if i in column_periods
                 }
+                # Propagate merged period header cells across trailing empty columns when the
+                # immediately following row provides sub-column qualifiers (e.g., 更正前/影响数/更正后).
+                if (not table.html_index and not table.is_worksheet
+                        and row_idx + 1 < len(table.rows)):
+                    next_row = table.rows[row_idx + 1]
+                    if (len(next_row) >= len(row) and any(_clean_text(c.text) for c in next_row[1:])
+                            and all(not _clean_text(c.text)
+                                    or _clean_text(c.text) in _COLUMN_QUALIFIERS
+                                    or restatement_label(c.text)
+                                    or _PERCENT_COLUMN.search(_clean_text(c.text))
+                                    for c in next_row[1:])
+                            and not any(number_of(c.text)[0] is not None for c in next_row[1:])):
+                        expanded = dict(periods)
+                        for col_i in sorted(periods):
+                            span_cell = periods[col_i]
+                            j = col_i + 1
+                            while j < len(row) and not _clean_text(row[j].text):
+                                if j < len(next_row) and _clean_text(next_row[j].text):
+                                    expanded[j] = span_cell
+                                    j += 1
+                                else:
+                                    break
+                        periods = expanded
                 fiscal_ends = {caption[1] for cell in column_periods.values()
                                if (caption := _statement_period(cell.text)) and caption[0] == "year"}
                 year_end = next(iter(fiscal_ends)) if len(fiscal_ends) == 1 else (
@@ -239,46 +456,97 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 )
                 period_captions = None
                 column_context = {}
+                column_percent = {
+                    i for i, c in periods.items() if _PERCENT_COLUMN.search(_clean_text(c.text))
+                }
+                if label and unit_in_legend(label, currency):
+                    context.append(row[0])
                 for i, cell in enumerate(row):
-                    if i and cell.text:
+                    if i and _clean_text(cell.text):
                         column_context.setdefault(i, []).append(cell)
                 continue
-            if any(c.text for c in row):
+            if any(_clean_text(c.text) for c in row):
                 period_captions = None
-            if periods and any(c.text for c in row[1:]) and all(
-                not c.text or c.text in _COLUMN_QUALIFIERS or restatement_label(c.text)
+            # Column qualifier / restatement sub-header row
+            if periods and any(_clean_text(c.text) for c in row[1:]) and all(
+                not _clean_text(c.text)
+                or _clean_text(c.text) in _COLUMN_QUALIFIERS
+                or restatement_label(c.text)
                 for c in row[1:]
-            ):
+            ) and not any(number_of(c.text)[0] is not None for c in row[1:]):
                 for i, cell in enumerate(row[1:], 1):
-                    if cell.text:
+                    txt = _clean_text(cell.text)
+                    if txt:
                         column_context.setdefault(i, []).append(cell)
+                        if _PERCENT_COLUMN.search(txt):
+                            column_percent.add(i)
                 continue
-            if not periods or len(row) == 1 or not label or not any(c.text for c in row[1:]):
+            # Per-column unit/note sub-header row (e.g., ['', '', 'Notes', 'RMB’000', 'RMB’000'])
+            if (periods and (not label or _NON_LABEL_HEADER.fullmatch(label))
+                    and any(_clean_text(c.text) for c in row[1:])
+                    and not any(number_of(c.text)[0] is not None for c in row[1:])
+                    and all(not _clean_text(c.text)
+                            or _NON_LABEL_HEADER.fullmatch(_clean_text(c.text))
+                            or unit_in_legend(c.text, currency)
+                            or _PERCENT_COLUMN.search(_clean_text(c.text))
+                            or html_unit_legend(_clean_text(c.text))
+                            for c in row[1:])):
+                for i, cell in enumerate(row[1:], 1):
+                    txt = _clean_text(cell.text)
+                    if txt:
+                        column_context.setdefault(i, []).append(cell)
+                        if _PERCENT_COLUMN.search(txt) and not unit_in_legend(txt, currency):
+                            column_percent.add(i)
+                continue
+            # Handle bilingual label rows where col 0 is empty and col 1 holds text label
+            label_cell = row[0] if row else None
+            if not label and periods and len(row) > 1 and 1 not in periods:
+                alt = _clean_text(row[1].text)
+                if alt and not _NON_LABEL_HEADER.fullmatch(alt) and number_of(alt)[0] is None:
+                    label = alt
+                    label_cell = row[1]
+            if not periods or len(row) == 1 or not label or not any(_clean_text(c.text) for c in row[1:]):
                 if (table.html_index is not None and periods and label
                         and not html_unit_legend(label) and not UNIT.search(label)):
                     indented_group = False
                     group_label = label.rstrip(":：").strip().casefold()
-                    group_cell = row[0]
-                context.extend(c for c in row if c.text)
+                    group_cell = label_cell
+                context.extend(c for c in row if _clean_text(c.text))
                 continue
-            if (UNIT.search(" ".join(c.text for c in row)) or html_unit_legend(label)) and not any(
+            if (UNIT.search(" ".join(_clean_text(c.text) for c in row))
+                    or html_unit_legend(label)) and not any(
                 number_of(c.text)[0] is not None for c in row[1:]
             ):
-                context.extend(c for c in row if c.text)
+                context.extend(c for c in row if _clean_text(c.text))
                 continue
-            metric = _ROW_PREFIX.sub("", label)
+            # Bilingual row label: English in col 0 + Chinese in col 1 (e.g., HK annual reports)
+            metric_label = label
+            extra_label_cells: list[Cell] = []
+            if (periods and min(periods) >= 2 and len(row) > 1 and row[0] is label_cell):
+                col1 = _clean_text(row[1].text)
+                if (col1 and number_of(col1)[0] is None
+                        and not _NON_LABEL_HEADER.fullmatch(col1)
+                        and not _AUX_COLUMN.fullmatch(col1)
+                        and not re.fullmatch(r"\d{1,3}(?:\.\d+)?", col1)
+                        and re.search(r"[\u3400-\u9fff]", col1)
+                        and not re.search(r"[\u3400-\u9fff]", label)):
+                    metric_label = f"{label} {col1}"
+                    extra_label_cells.append(row[1])
+            metric = _ROW_PREFIX.sub("", metric_label)
             metric = _NEGATIVE_SIGN_NOTE.sub("", metric)
             metric = _ROW_UNIT.sub("", metric).strip()
             if table.is_worksheet:
                 metric = _EXCEL_PERCENT_LABEL.sub("", metric)
+            if _is_pure_period_label(metric):
+                continue
             if group_cell:
-                deeper = row[0].indent > group_cell.indent
+                deeper = label_cell.indent > group_cell.indent
                 if (indented_group and not deeper) or (not deeper and (
-                    row[0].bold or re.match(r"total\b|合计|小计|总计", metric, re.IGNORECASE)
+                    label_cell.bold or re.match(r"total\b|合计|合計|小计|小計|总计|總計", metric, re.IGNORECASE)
                 )):
                     group_label, group_cell = "", None
                 indented_group = deeper
-            uses_group = bool(group_label and group_cell and group_cell is not row[0])
+            uses_group = bool(group_label and group_cell and group_cell is not label_cell)
             if uses_group:
                 metric = f"{metric} {group_label}"
             cell_periods: dict[int, set[tuple[int, int]]] = {}
@@ -291,54 +559,104 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 if i >= len(row):
                     continue
                 cell = row[i]
+                cell_text = _clean_text(cell.text)
                 key = id(cell), id(period), id(column_periods.get(i))
-                if key in seen or cell.text == "$" or (not cell.text and not cell.uncertain):
+                if key in seen or cell_text == "$" or (not cell_text and not cell.uncertain):
                     continue
                 seen.add(key)
                 value, cell_unit = number_of(cell.text)
                 qualifiers = [period, *column_context.get(i, [])]
-                headers = [period, row[0], *qualifiers[1:], *context]
-                currency = html_info.get("currency") or metadata.get("currency", "")
-                units = [(c, metric_unit(metric, c.text, currency)) for c in headers]
-                if table.is_worksheet and re.search(r"shares \(in m\)$", metric, re.IGNORECASE):
-                    units = [(row[0], "百万股")]
-                unit_options = {unit for _, unit in units if unit}
-                row_unit = _ROW_UNIT.search(label)
+                col_headers = [period, *qualifiers[1:]]
+                headers = [period, label_cell, *extra_label_cells, *qualifiers[1:], *context]
+                is_pct_col = i in column_percent
+                # Hierarchical unit resolution:
+                # cell > row label > column header > table legend / immediate heading
+                # > inherited section-wide / page-header unit declaration.
+                row_unit = _ROW_UNIT.search(metric_label)
                 explicit_unit = "".join(unicodedata.normalize("NFKC", row_unit[1]).split()) \
                     if row_unit else ""
-                unit = cell_unit or explicit_unit or ("%" if "%" in label else "")
-                if not unit and len(unit_options) == 1:
-                    unit = next(iter(unit_options))
+                row_pct = "%" if (not explicit_unit and re.search(r"[%％]", metric_label)) else ""
+                col_units = [(c, metric_unit(metric, c.text, currency)) for c in col_headers]
+                ctx_units = [(c, metric_unit(metric, c.text, currency)) for c in [label_cell, *context]]
+                inherited_units = [
+                    (c, metric_unit(metric, c.text, currency)) for c in table.inherited_context
+                ]
+                used_inherited = False
+                if is_pct_col:
+                    col_units = [(c, "%") for c in col_headers if _PERCENT_COLUMN.search(_clean_text(c.text))]
+                    units = col_units
+                    unit = cell_unit or explicit_unit or row_pct or "%"
+                else:
+                    if table.is_worksheet and re.search(r"shares \(in m\)$", metric, re.IGNORECASE):
+                        ctx_units = [(label_cell, "百万股")]
+                        col_units = []
+                        inherited_units = []
+                    col_unit_opts = {u for _, u in col_units if u and u not in {"%", "％"}}
+                    ctx_unit_opts = {u for _, u in ctx_units if u and u not in {"%", "％"}}
+                    inh_unit_opts = {u for _, u in inherited_units if u and u not in {"%", "％"}}
+                    if cell_unit:
+                        unit = cell_unit
+                        units = []
+                    elif explicit_unit or row_pct:
+                        unit = explicit_unit or row_pct
+                        units = []
+                    elif len(col_unit_opts) == 1:
+                        unit = next(iter(col_unit_opts))
+                        units = [(c, u) for c, u in col_units if u == unit]
+                    elif len(ctx_unit_opts) == 1:
+                        unit = next(iter(ctx_unit_opts))
+                        units = [(c, u) for c, u in ctx_units if u == unit]
+                    elif len(ctx_unit_opts) == 0 and len(inh_unit_opts) == 1:
+                        unit = next(iter(inh_unit_opts))
+                        units = [(c, u) for c, u in inherited_units if u == unit]
+                        used_inherited = True
+                    else:
+                        units = [(c, u) for c, u in [*col_units, *ctx_units] if u]
+                        all_opts = {u for _, u in units if u}
+                        unit = next(iter(all_opts)) if len(all_opts) == 1 else ""
                 if value is None and unit:
                     value, _ = number_of(remove_currency_prefix(cell.text, unit))
                 code = FACT_UNITS.get(unit.removesuffix("/股"), ("", 0))[0]
-                declared = {FACT_UNITS[found][0] for c in headers
-                            if (found := unit_in_legend(c.text, currency)) in FACT_UNITS
-                            and FACT_UNITS[found][0] in MONEY_CODES}
-                if code in MONEY_CODES and ((currency and currency != code)
-                                             or (declared and declared != {code})):
-                    unit = ""
-                nearby = " ".join([table.section, *[c.text for c in headers]])
+                if code in MONEY_CODES:
+                    if col_units and any(u for _, u in col_units):
+                        currency_sources = col_headers
+                    elif used_inherited:
+                        currency_sources = [*col_headers, *table.inherited_context]
+                    else:
+                        currency_sources = [*col_headers, *context]
+                    declared = {
+                        FACT_UNITS[found][0]
+                        for c in currency_sources
+                        if (found := unit_in_legend(c.text, currency)) in FACT_UNITS
+                        and FACT_UNITS[found][0] in MONEY_CODES
+                    }
+                    if (currency and currency != code) or (declared and declared != {code}):
+                        unit = ""
+                nearby = " ".join([table.section, *[_clean_text(c.text) for c in headers]])
                 scope = scope_of(period.text) or scope_of(table.section) or sheet_scope
                 if not scope and table.infer_scope_from_context:
                     scope = scope_of(nearby)
                 scope = scope or html_info.get("scope") or metadata.get("scope", "")
-                period_match = YEAR.search(period.text)
-                supporting = [period.location, row[0].location]
+                period_year = _extract_year(period.text)
+                supporting = [period.location, label_cell.location, *(c.location for c in extra_label_cells)]
                 if uses_group and group_cell is not None:
                     supporting.append(group_cell.location)
                 supporting.extend(c.location for c, match in units if match)
+                supporting.extend(c.location for c in col_headers if c is not period)
                 supporting.extend(c.location for c in headers if SCOPES.search(c.text))
-                restated = [c for c in qualifiers if not c.uncertain and _RESTATED_PERIOD.search(c.text)]
+                version_tag = _version_tag(qualifiers, correction_doc=correction)
+                restated = [
+                    c for c in qualifiers
+                    if not c.uncertain and _RESTATED_PERIOD.search(_clean_text(c.text))
+                ]
                 supporting.extend(c.location for c in restated)
-                original = any(re.search(r"调整前|重述前|更正前", c.text) for c in qualifiers)
-                correction = metadata.get("document_type") == "correction" or metadata.get("supersedes_document_id")
-                period_text = period.text
-                forecast = re.search(r"预计|预测|展望|预算|\b(?:forecast|budget|outlook|guidance)\b",
-                                     " ".join([table.section, *(c.text for c in qualifiers)]),
+                is_restated = version_tag == "after_restatement"
+                period_text = _clean_text(period.text)
+                forecast = re.search(r"预计|預計|预测|預測|展望|预算|預算|\b(?:forecast|budget|outlook|guidance)\b",
+                                     " ".join([table.section, *(_clean_text(c.text) for c in qualifiers)]),
                                      re.IGNORECASE)
                 column_forecast = re.search(r"(?:19|20)\d{2}\s*[Ee](?![a-zA-Z])", period_text)
-                explicit_actual = any(c.text.strip() == "实际值" for c in qualifiers)
+                explicit_actual = any(_clean_text(c.text) in {"实际值", "實際值"} for c in qualifiers)
                 fiscal_end = period_end = period_kind = ""
                 caption_cell = column_periods.get(i)
                 caption = (
@@ -346,23 +664,24 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     if caption_cell is not None
                     else _statement_period(period.text)
                 )
-                if caption is not None and period_match:
+                if caption is not None and period_year:
                     period_kind, period_end = caption
                     if caption_cell is not None:
                         supporting.append(caption_cell.location)
-                    period_text, fiscal_end = _statement_period_label(period_match[1], caption, year_end)
+                    period_text, fiscal_end = _statement_period_label(period_year, caption, year_end)
                 location = {**cell.location, "headers": _unique(supporting)}
                 out.append({
                     "metric": metric, "period": period_text,
                     **({"fiscal_year_end": fiscal_end} if fiscal_end else {}),
                     **({"period_end": period_end, "period_kind": period_kind} if period_end else {}),
-                    "year": int(period_match[1]) if period_match else None,
+                    "year": int(period_year) if period_year else None,
                     "value": value, "raw": cell.text, "unit": unit, "scope": scope,
-                    "uncertain": cell.uncertain or period.uncertain or row[0].uncertain
+                    "uncertain": cell.uncertain or period.uncertain or label_cell.uncertain
                     or any(c.uncertain for c, match in units if match) or value is None
                     or len(cell_periods[id(cell)]) > 1,
                     "prediction": bool((column_forecast or forecast) and not explicit_actual),
-                    "restated": bool(restated or (correction and not original)),
+                    "restated": is_restated,
+                    "version_tag": version_tag,
                     "section": table.section, "location": location,
                 })
     default_scope = metadata.get("scope") or primary_scope(out)

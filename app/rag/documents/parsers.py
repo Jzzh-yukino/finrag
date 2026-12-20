@@ -25,9 +25,16 @@ _PERCENT_FORMAT = re.compile(r"^0(?:\.(0{1,12}))?%")
 _MULTIPLE_FORMAT = re.compile(r'\(?-?0(?:\.(0{1,12}))? *(?:\\[xX×]|"[xX×]")(?:_\)|\))?')
 _LEADING_CAUSE = re.compile(r"主要受|主要由于|主要因为|主要系|主要原因是|归因于")
 _HTML_STATEMENT_HEADING = re.compile(
-    r"consolidated (?:balance sheets?|statements? of (?:income|operations|cash flows?))",
+    r"(?:condensed\s+)?consolidated\s+(?:balance sheets?|statements?\s+of\s+"
+    r"(?:income|operations|earnings|profit or loss|comprehensive income|financial position|cash flows?|changes in equity))"
+    r"|(?:合并|合併|綜合|综合|母公司|本公司)(?:资产负债表|資產負債表|财务状况表|財務狀況表|利润表|利潤表|损益表|損益表|全面收益表|收益表|现金流量表|現金流量表)",
     re.IGNORECASE,
 )
+_CELL_CLEAN = str.maketrans({"\u00a0": " ", "\u200b": "", "\ufeff": ""})
+
+
+def _clean_cell(text: str) -> str:
+    return " ".join(re.sub(r"\u00ad\s*", "", text).translate(_CELL_CLEAN).split())
 _HTML_HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 _HTML_BLOCKS = ("div", "p", "li", "table", *_HTML_HEADINGS)
 _HTML_NONCONTENT = {"nav", "aside", "footer", "script", "style", "template", "noscript"}
@@ -150,9 +157,10 @@ def _docx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
             cells = [Cell("", {}) for _ in range(row.grid_cols_before)]
             for c, item in enumerate(row.cells, row.grid_cols_before + 1):
                 if item._tc not in anchors:
-                    anchors[item._tc] = Cell(item.text.strip(), {
-                        "kind": "word", "table": table_index, "row": r, "column": c,
-                    })
+                    anchors[item._tc] = Cell(
+                        _clean_cell(item.text),
+                        {"kind": "word", "table": table_index, "row": r, "column": c},
+                    )
                 cells.append(anchors[item._tc])
             rows.append(cells)
         tables.append(Table(section, rows, context))
@@ -375,7 +383,10 @@ def _xlsx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                     anchor = merged.get((source.row, source.column), source)
                     value = sheet_cached[anchor.coordinate].value
                     uncertain = anchor.data_type == "f" and value is None
-                    cell = str(value) if value is not None else ("公式结果缺失" if uncertain else "")
+                    cell = (
+                        _clean_cell(str(value))
+                        if value is not None else ("公式结果缺失" if uncertain else "")
+                    )
                     if type(value) in {int, float}:
                         if "%" in anchor.number_format:
                             percentage = Decimal(str(value)) * 100

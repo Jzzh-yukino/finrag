@@ -218,11 +218,14 @@ Recall = Callable[[str | None, list[int]], Awaitable[tuple[list[dict], list[dict
 
 async def constrained_fusion(
     recall: Recall, companies: list[str], years: list[int], top_k: int, strategy: str,
-    vw: float, kw: float,
+    vw: float, kw: float, *, single_document: bool = False,
 ) -> tuple[list[dict], str]:
     """Each issuer contributes its own candidates before global reranking."""
     quota = max(1, top_k // max(1, len(companies)))
     fuse_rows = rrf_fuse if strategy.startswith("rrf") else fuse
+    per_source_cap = max(2, top_k) if single_document and len(companies) <= 1 else (
+        max(2, quota) if len(companies) > 1 else 2
+    )
 
     async def for_company(company: str | None) -> tuple[list[dict], bool]:
         vectors, lexical = await recall(company, years)
@@ -239,7 +242,7 @@ async def constrained_fusion(
             lexical = supplement(lexical, more_k)
         ranked = fuse_rows(
             vectors, lexical, vector_weight=vw, keyword_weight=kw, anchor=company if len(companies) == 1 else None,
-            max_per_source=max(2, quota) if len(companies) > 1 else 2,
+            max_per_source=per_source_cap,
         )
         for r in ranked:
             if company and not r.get("company") and company in r["source"]:
@@ -308,7 +311,9 @@ async def hybrid_search(
 
     vw = 0.0 if settings.embedding_mode == "mock" else settings.vector_weight
     kw = 1.0 if settings.embedding_mode == "mock" else settings.keyword_weight
-    ranked, level = await constrained_fusion(recall, companies, years, top_k, strategy, vw, kw)
+    ranked, level = await constrained_fusion(
+        recall, companies, years, top_k, strategy, vw, kw, single_document=bool(document_id),
+    )
     if strategy == "rrf_rerank":
         from app.rag.rerank import rerank
 

@@ -16,12 +16,13 @@ from app.rag.documents.tables import (
     YEAR,
     Cell,
     Table,
+    chinese_year_to_ascii,
     currency_legend,
     number_of,
     restatement_label,
 )
 
-_NOTE_COLUMN = re.compile(r"附注(?:\s*[一二三四五六七八九十0-9]+)?|notes?", re.IGNORECASE)
+_NOTE_COLUMN = re.compile(r"附[注註](?:\s*[一二三四五六七八九十0-9]+)?|notes?", re.IGNORECASE)
 _NOTE_REFERENCE = re.compile(r"(?:[一二三四五六七八九十]+[、.])?\d{1,3}(?:[.、-]\d{1,3})*")
 
 
@@ -142,15 +143,24 @@ def layout(
                 rows.append([_join(rest)])
             rows.extend([c] for c in legends)
             continue
-        years = [i for i, c in enumerate(line) if YEAR.fullmatch(c.text.strip("年度 "))]
-        if years and years[0] > 0 and years == list(range(years[0], years[-1] + 1)) and all(
-            re.fullmatch(r"(?:同比|环比|增减|变动|占比|增长|比例|变化|率|%|％|[（）()\s])+", c.text)
+        years = [
+            i for i, c in enumerate(line)
+            if YEAR.fullmatch(chinese_year_to_ascii(c.text).strip("年度 "))
+        ]
+        if years and years == list(range(years[0], years[-1] + 1)) and (
+            years[0] > 0 or len(years) >= 2
+        ) and all(
+            re.fullmatch(
+                r"(?:同比|环比|環比|增减|增減|变动|變動|占比|佔比|增长|增長|比例|变化|變化|率|%|％|[（）()\s])+",
+                c.text,
+            )
             for c in line[years[-1] + 1:]
         ):
             leading = line[:years[0]]
             notes = next((c for c in leading if _NOTE_COLUMN.fullmatch(c.text.strip())), None)
             labels = [c for c in leading if c is not notes]
-            label = _join(labels) if labels else Cell("项目", leading[0].location)
+            anchor_origin = leading[0].location if leading else line[years[0]].location
+            label = _join(labels) if labels else Cell("项目", anchor_origin)
             anchors = [center(c, 0) for c in line[years[0]:]]
             rows.append([label, *line[years[0]:]])
         elif anchors and len(line) == 1 and restatement_label(line[0].text):

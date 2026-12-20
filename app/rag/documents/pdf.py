@@ -30,13 +30,65 @@ if TYPE_CHECKING:
     from pdfplumber.page import Page
 
 _STATEMENT_TITLE = re.compile(
-    r"(?:合并|母公司)(?:资产负债表|利润表|损益表|现金流量表|所有者权益变动表)"
-    r"|(?:consolidated|parent company) (?:income statement|balance sheet|cash flow statement)",
+    r"(?:合并|合併|母公司|本公司|(?:簡明|简明)?(?:綜合|综合))?"
+    r"(?:资产负债表|資產負債表|财务状况表|財務狀況表|利润表|利潤表|损益表|損益表|"
+    r"全面收益表|收益表|现金流量表|現金流量表|所有者权益变动表|權益變動表|权益变动表)"
+    r"|(?:condensed\s+)?(?:consolidated|parent company)\s+"
+    r"(?:income statement|statement of (?:income|profit or loss|comprehensive income|"
+    r"financial position|cash flows?|changes in equity)|balance sheet|cash flow statement)",
     re.IGNORECASE,
 )
 _PAGE_COUNTER = re.compile(r"([1-9]\d*)[/／]([1-9]\d*)")
 _CAUSE_LINE = re.compile(r"主要受|主要由于|主要因为|主要系|主要原因是|归因于")
 _MOVEMENT = re.compile(r"下降|下滑|减少|增长|上升|增加")
+_SECTION_UNIT_DECLARATION = re.compile(
+    r"除特别[注说]明外|除特別[註說]明外|若未特别注明|若未特別註明|未特别说明|未特別說明"
+    r"|财务附注中?报表的?单位|財務附註中?報表的?單位|财务报表的?单位|財務報表的?單位"
+    r"|unless otherwise (?:stated|noted|specified)",
+    re.IGNORECASE,
+)
+_FINANCIAL_CHAPTER = re.compile(
+    r"财务报告|財務報告|财务报表|財務報表|审计报告|審計報告|财务附注|財務附註|报表附注|報表附註"
+    r"|financial\s+(?:statements?|reports?)|notes\s+to\s+(?:the\s+)?(?:consolidated\s+)?financial\s+statements?",
+    re.IGNORECASE,
+)
+_TOP_CHAPTER = re.compile(
+    r"^\s*(?:第[一二三四五六七八九十百]+[节章节篇]|section\s+[ivx0-9]+\b|chapter\s+[ivx0-9]+\b)",
+    re.IGNORECASE,
+)
+_TOC_LINE = re.compile(r"(?:…{1,}|[.·]{3,})\s*\d+\s*$")
+
+
+def _page_text_lines(words: list[Cell], origin: dict) -> list[Cell]:
+    lines = []
+    for group in line_groups(words):
+        if not group or any(w.uncertain for w in group):
+            continue
+        boxes = [w.location["bbox"] for w in group]
+        bbox = [min(b[0] for b in boxes), min(b[1] for b in boxes),
+                max(b[2] for b in boxes), max(b[3] for b in boxes)]
+        text = " ".join(w.text for w in group).strip()
+        if text:
+            lines.append(Cell(text, {**origin, "bbox": bbox}))
+    return lines
+
+
+def _update_section_unit(lines: list[Cell], current: Cell | None) -> Cell | None:
+    """Track a section-wide unit declaration across pages, resetting on non-financial chapters."""
+    for line in lines:
+        text = line.text.strip()
+        if len(text) <= 60 and _TOP_CHAPTER.match(text) and not _TOC_LINE.search(text):
+            if not _FINANCIAL_CHAPTER.search(text):
+                current = None
+            continue
+        if _SECTION_UNIT_DECLARATION.search(text) and unit_in_legend(text):
+            current = line
+    return current
+
+
+def _is_multi_column_native(rows: list[list[Cell]]) -> bool:
+    """Reject single-column boxes produced when PDF shading wraps only the current-year column."""
+    return any(sum(1 for c in row if c.location.get("bbox")) >= 2 for row in rows)
 
 
 @dataclass
@@ -55,20 +107,28 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
     scan: Table | None = None
     anchors: list[float] | None = None
     native_tail: _NativeTail | None = None
+    last_native_unit: tuple[int, int, Cell] | None = None  # (page_number, col_count, unit_cell)
+    section_unit: Cell | None = None
     with pdfplumber.open(BytesIO(data)) as pdf:
         for page in pdf.pages:
             origin = {"kind": "pdf", "page": page.page_number}
             words = _words(page, origin)
-            native = page.find_tables() if page.chars else []
+            section_unit = _update_section_unit(_page_text_lines(words, origin), section_unit)
+            inherited = [section_unit] if section_unit is not None and not section_unit.uncertain else []
+            raw_native = page.find_tables() if page.chars else []
+            native = []
+            for tab in raw_native:
+                rows = [
+                    [Cell(value or "", {**origin, "bbox": list(box)}) if box else Cell("", {})
+                     for value, box in zip(values, row.cells)]
+                    for values, row in zip(tab.extract(), tab.rows)
+                ]
+                if _is_multi_column_native(rows):
+                    native.append((tab, rows))
             if native:
                 scan, anchors = None, None
                 previous_bottom = 0.0
-                for tab in native:
-                    rows = [
-                        [Cell(value or "", {**origin, "bbox": list(box)}) if box else Cell("", {})
-                         for value, box in zip(values, row.cells)]
-                        for values, row in zip(tab.extract(), tab.rows)
-                    ]
+                for tab, rows in native:
                     top = tab.bbox[1]
                     above = page.filter(
                         lambda obj, edge=top, floor=previous_bottom:
@@ -76,12 +136,28 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                     )
                     text_above = above.extract_text() or ""
                     contexts, _ = layout(_words(above, origin))
-                    context = [r[0] for r in contexts if r and (unit_in_legend(r[0].text)
-                                                               or SCOPES.search(r[0].text))]
+                    context = [
+                        c for r in contexts for c in r
+                        if c.text and (unit_in_legend(c.text) or SCOPES.search(c.text))
+                    ]
                     title = next(
-                        (line for line in text_above.splitlines() if _STATEMENT_TITLE.fullmatch(line)),
+                        (line.strip() for line in text_above.splitlines()
+                         if _STATEMENT_TITLE.fullmatch(line.strip())),
                         "",
                     )
+                    # Record the latest explicit unit cell above this table for same-width continuations.
+                    col_count = max((len(r) for r in rows), default=0)
+                    unit_cells = [c for c in context if unit_in_legend(c.text)]
+                    if unit_cells:
+                        last_native_unit = (page.page_number, col_count, unit_cells[-1])
+                    elif (last_native_unit is not None
+                          and last_native_unit[0] in {page.page_number, page.page_number - 1}
+                          and last_native_unit[1] == col_count
+                          and not title):
+                        context.insert(0, last_native_unit[2])
+                        last_native_unit = (page.page_number, col_count, last_native_unit[2])
+                    elif title:
+                        last_native_unit = None
                     aligned = _continue_native(
                         native_tail, page, top, text_above, rows,
                     ) if not previous_bottom and not title else []
@@ -93,7 +169,7 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                         section = title or next(
                             (c.text for c in reversed(context) if SCOPES.search(c.text)), "",
                         )
-                        table = Table(section, rows, context[-5:])
+                        table = Table(section, rows, context[-6:], inherited_context=inherited)
                         tables.append(table)
                         header = next((row for row in rows if period_headers(row)), [])
                         grid = [span for cell in header if (span := _x_span(cell))]
@@ -151,8 +227,17 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                         infer_scope_from_context=False,
                     )
                 else:
-                    title = next((c.text for c in words if SCOPES.search(c.text)), "")
-                    scan = Table(title, rows)
+                    page_ctx = [
+                        c for r in rows[:10] for c in r
+                        if c.text and (unit_in_legend(c.text) or _STATEMENT_TITLE.search(c.text))
+                    ]
+                    title = next(
+                        (c.text for c in words if _STATEMENT_TITLE.fullmatch(c.text.strip())),
+                        "",
+                    ) or next(
+                        (c.text for c in words[:12] if SCOPES.search(c.text)), "",
+                    )
+                    scan = Table(title, rows, page_ctx[-5:], inherited_context=inherited)
                 tables.append(scan)
             anchors = columns
     return tables

@@ -1291,14 +1291,38 @@ def test_model_candidate_cannot_substitute_similar_financial_metric(tmp_path, cl
     sheet.append(["单位：万元"])
     sheet.append(["项目", "2024年度"])
     sheet.append(["营业收入", 120])
-    book.save(tmp_path / "寅桐公司年报.xlsx")
-    doc_id = import_directory(tmp_path)[0]["id"]
+    filename = "寅桐公司年报.xlsx"
+    book.save(tmp_path / filename)
+    unauth_doc_id = import_directory(tmp_path)[0]["id"]
     prompts = []
 
     class ModelServer(BaseHTTPRequestHandler):
         def do_POST(self):
-            prompts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            answer = json.dumps({"evidence_ids": [1], "missing": "metric"})
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            prompts.append(payload)
+            prompt_text = payload["messages"][0]["content"]
+            if "财务指标元数据选行器" in prompt_text:
+                # Attempt a disallowed substitution: must not bind similar metric.
+                answer = json.dumps({
+                    "selected_ids": [1],
+                    "match_type": "similar",
+                    "missing": "metric",
+                })
+            elif "财务问答发布前的校验员" in prompt_text:
+                data = json.loads(prompt_text.split("\n", 1)[1])
+                answer = json.dumps({
+                    "coverage": "none",
+                    "failure_class": "unanswerable",
+                    "answers": [],
+                    "checks": [{
+                        "id": item["id"],
+                        "decision": "missing",
+                        "citations": ["c1"],
+                        "reason": "证据仅有营业收入，未披露主营业务收入",
+                    } for item in data["statements"]],
+                }, ensure_ascii=False)
+            else:
+                answer = "现有证据未披露主营业务收入。[c1]"
             content = json.dumps({"choices": [{"message": {"content": answer}}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -1314,17 +1338,38 @@ def test_model_candidate_cannot_substitute_similar_financial_metric(tmp_path, cl
         monkeypatch.setattr(settings, "llm_api_key", "local-test-key")
         try:
             _llm_singleton.cache_clear()
-            result = client.post("/ask/sync", json={
-                "document_id": doc_id, "question": "寅桐公司2024年主营业务收入多少？",
+            # (1) Unauthorized document: 0 outbound LLM calls and NO fallback RAG.
+            unauth_result = client.post("/ask/sync", json={
+                "document_id": unauth_doc_id, "question": "寅桐公司2024年主营业务收入多少？",
+            }).json()
+            assert prompts == []
+            assert unauth_result["status"] == "insufficient", unauth_result
+            assert "120万元" not in unauth_result["answer"]
+            assert "disclosure_fallback_rag" not in [s["node"] for s in unauth_result["trace"]]
+
+            # (2) Authorized document: metadata-only selection runs yet cannot substitute metric.
+            manifest = tmp_path / "manifest.json"
+            manifest.write_text(
+                json.dumps({filename: {"external_text_review": True}}),
+                encoding="utf-8",
+            )
+            auth_doc_id = import_directory(tmp_path, "--manifest", str(manifest), "--reparse")[0]["id"]
+            auth_result = client.post("/ask/sync", json={
+                "document_id": auth_doc_id, "question": "寅桐公司2024年主营业务收入多少？",
             }).json()
         finally:
             _llm_singleton.cache_clear()
             server.shutdown()
             thread.join()
-    assert len(prompts) == 1
-    assert "2024" in prompts[0]["messages"][0]["content"]
-    assert result["status"] == "insufficient", result
-    assert "120万元" not in result["answer"]
+    selector_prompts = [
+        p["messages"][0]["content"] for p in prompts
+        if "财务指标元数据选行器" in p["messages"][0]["content"]
+    ]
+    assert len(selector_prompts) == 1
+    assert "2024" in selector_prompts[0] and "营业收入" in selector_prompts[0]
+    assert "120" not in selector_prompts[0]
+    assert auth_result["status"] == "insufficient", auth_result
+    assert "120万元" not in auth_result["answer"]
 
 
 def test_benchmark_scores_answer_and_source_location_through_qa(tmp_path, client):
