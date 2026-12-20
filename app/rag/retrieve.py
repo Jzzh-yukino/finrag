@@ -274,6 +274,7 @@ async def hybrid_search(
     question: str, industry: str | None = None, top_k: int | None = None,
     *, as_of_date: date | None = None, document_id: str | None = None,
     industries: list[str] | None = None, detail: dict | None = None,
+    target_company: str | None = None,
 ) -> list[dict]:
     from app.rag.ingest import embed_query, embed_query_async
 
@@ -281,7 +282,7 @@ async def hybrid_search(
     settings = get_settings()
     top_k = top_k or settings.retrieve_top_k
     names = await store.company_names()
-    companies = mentioned(question, names)
+    companies = [target_company] if target_company else mentioned(question, names)
     years = query_years(question)
     if industries is None:
         industries = mentioned(question, await store.industry_names())

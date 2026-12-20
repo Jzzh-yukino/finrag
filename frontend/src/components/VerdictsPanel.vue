@@ -15,7 +15,8 @@ import {
 } from '@/services/verdicts'
 import type { Verdict } from '@/types/events'
 
-const props = defineProps<{ verdicts: Verdict[] }>()
+const props = defineProps<{ verdicts: Verdict[]; availableIds?: string[] }>()
+const available = (id: string) => props.availableIds?.includes(id) ?? true
 const emit = defineEmits<{ selectCitation: [citationId: string] }>()
 
 const summary = computed(() => summarizeVerdicts(props.verdicts))
@@ -40,10 +41,11 @@ const allPassed = computed(() => summary.value.allPassed)
               :key="cid"
               type="button"
               class="cid-btn"
-              :title="`定位引用 [${cid}]`"
+              :disabled="!available(cid)"
+              :title="available(cid) ? `定位引用 [${cid}]` : '该证据未发布，无法定位'"
               @click="emit('selectCitation', cid)"
             >
-              [{{ cid }}]
+              [{{ cid }}]{{ available(cid) ? '' : ' 未发布' }}
             </button>
           </template>
           <span v-else class="cid">无引用</span>
@@ -66,7 +68,7 @@ const allPassed = computed(() => summary.value.allPassed)
         <div v-if="v.operands?.length" class="operands-strip" aria-label="计算操作数溯源">
           <template v-for="(op, idx) in v.operands" :key="idx">
             <button
-              v-if="op.citation_id"
+              v-if="op.citation_id && available(op.citation_id)"
               type="button"
               class="operand-chip clickable"
               :title="`定位 [${op.citation_id}] 原文`"
@@ -84,7 +86,7 @@ const allPassed = computed(() => summary.value.allPassed)
         <div v-if="v.evidence_locations?.length" class="locations-strip" aria-label="证据原文位置">
           <template v-for="(loc, idx) in v.evidence_locations" :key="idx">
             <button
-              v-if="loc.citation_id"
+              v-if="loc.citation_id && available(loc.citation_id)"
               type="button"
               class="loc-chip clickable"
               :title="`定位 [${loc.citation_id}] 原页`"
@@ -104,6 +106,7 @@ const allPassed = computed(() => summary.value.allPassed)
 </template>
 
 <style scoped>
+.cid-btn:disabled { cursor: default; color: var(--ink-dim); text-decoration: none; }
 .verdict { display: flex; align-items: flex-start; gap: 12px; padding-top: 15px; }
 .verdict + .verdict { margin-top: 15px; border-top: 1px solid var(--line); }
 .mark {

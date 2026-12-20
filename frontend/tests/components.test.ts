@@ -218,6 +218,16 @@ describe('AskForm 历史时点（PIT）控件', () => {
 })
 
 describe('VerdictsPanel 事实级证据链', () => {
+  it('拒答时未发布的原件引用不提供无效跳转', () => {
+    const verdicts: Verdict[] = [{
+      claim: '第 2 条未通过核验', citation_id: 'c2', supported: false, missing: ['证据不足'],
+      evidence_locations: [{ kind: 'pdf', page: 3, citation_id: 'c2' }],
+    }]
+    const w = mount(VerdictsPanel, { props: { verdicts, availableIds: ['c1'] } })
+    expect(w.find('button.cid-btn').attributes('disabled')).toBeDefined()
+    expect(w.find('button.loc-chip').exists()).toBe(false)
+    expect(w.text()).toContain('未发布')
+  })
   it('渲染操作数、failure_class、reason，点击 [cN] 与操作数芯片触发 selectCitation', async () => {
     const verdicts: Verdict[] = [
       {

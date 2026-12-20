@@ -16,9 +16,9 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import asyncpg
 import numpy as np
@@ -28,6 +28,9 @@ from app.core.logging import get_logger
 from app.rag.accounting_ontology import accounting_kind
 from app.rag.chunker import Chunk
 from app.rag.units import normalize_fact
+
+if TYPE_CHECKING:
+    from app.rag.aggregate import AggregateSpec
 
 log = get_logger("store")
 
@@ -224,7 +227,10 @@ async def _ensure_hnsw_opclass(conn: asyncpg.Connection) -> None:
         f"WITH (m={HNSW_M}, ef_construction={HNSW_EF_CONSTRUCTION})"
     )
 
-async def init_store(dsn: str | None = None) -> asyncpg.Pool:
+async def init_store(
+    dsn: str | None = None, *,
+    connection_check: Callable[[asyncpg.Connection], Awaitable[None]] | None = None,
+) -> asyncpg.Pool:
     """建 schema（幂等）并返回连接池。
 
     dsn 参数（FR-2）：评测进程传入独立评测库 DSN，**同一个进程内所有
@@ -234,7 +240,8 @@ async def init_store(dsn: str | None = None) -> asyncpg.Pool:
     global _pool
     settings = get_settings()
     _pool = await asyncpg.create_pool(
-        dsn or settings.pg_dsn, min_size=settings.pg_pool_min, max_size=settings.pg_pool_max
+        dsn or settings.pg_dsn, min_size=settings.pg_pool_min, max_size=settings.pg_pool_max,
+        init=connection_check,
     )
     async with _pool.acquire() as conn:
         await conn.execute("CREATE SCHEMA IF NOT EXISTS rag")
@@ -395,17 +402,24 @@ async def write_facts(conn: asyncpg.Connection, source: str, facts: list[dict]) 
 
 
 async def aggregate_facts(
-    metric: str, year: int, industry: str | None = None, direction: str = "max",
+    metric: str | AggregateSpec, year: int | None = None, industry: str | None = None,
+    direction: str = "max",
     *, as_of_date: date | None = None, top_n: int = 1, scope: str = "合并",
     period_kind: str = "annual", currency: str | None = None, companies: tuple[str, ...] = (),
 ) -> dict | None:
+    from app.rag.aggregate import AggregateSpec
     from app.rag.sql_aggregate import aggregate
 
+    if isinstance(metric, AggregateSpec):
+        spec = metric
+    else:
+        if year is None:
+            raise ValueError("聚合查询缺少年份")
+        spec = AggregateSpec(industry or "所有行业", year, metric, direction, top_n,
+                             scope, period_kind, currency, companies)
+
     async with get_pool().acquire() as conn:
-        return await aggregate(
-            conn, metric, year, industry, direction, as_of_date=as_of_date, top_n=top_n,
-            scope=scope, period_kind=period_kind, currency=currency, companies=companies,
-        )
+        return await aggregate(conn, spec, as_of_date=as_of_date)
 
 
 async def industry_names() -> tuple[str, ...]:
@@ -588,6 +602,7 @@ def invalidate_company_cache() -> None:
 _SEARCH_FIELDS = """
     c.source, c.section_path, c.chunk_index, c.kind, c.text, c.company_id,
     c.report_year, c.location, d.disclosure_doc_id AS document_id,
+    (d.meta->'external_text_review' = 'true'::jsonb) AS external_text_review,
     d.default_scope AS scope, (d.document_type = 'correction') AS is_restated,
     COALESCE(e.canonical_name,d.meta->>'short') AS company,
     COALESCE(NULLIF(d.meta->>'filing_date','')::date,c.filing_date,d.filing_date,d.report_date) AS filing_date

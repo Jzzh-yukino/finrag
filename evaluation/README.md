@@ -49,6 +49,7 @@ evaluation/
 | 实验维度 | 数据与执行方式 | 边界说明 |
 | --- | --- | --- |
 | 路由评测 | 60 题程序化真值集（单意图 48 + 多意图/多跳 12） | 确定性真值，无模型随机性 |
-| 检索消融 | `holdout_v2` 1,000 篇 / 8,000 块 + 160 题 + 30 题对抗查询，实跑本地 `bge-small-zh-v1.5` 与精确 BM25 镜像 | `BAAI/bge-reranker-base` 未在本地缓存，离线标记 `blocked_offline`，不估算新数 |
+| 检索消融 | `holdout_v2` 1,000 篇 / 8,000 块 + 160 题 + 30 题对抗查询，实跑本地 `bge-small-zh-v1.5` 与精确 BM25 镜像 | 有本地缓存时运行 `BAAI/bge-reranker-base`，缺失时标记 `blocked_offline` |
+| M4 跨发行人合成回归 | 沿用历史标识 `blind_holdout_v1`，含 14 个已用于调优的样例 | 运行后查看 `results/m4_acceptance.json`。离线命令成功仅代表回归通过，独立真实盲测未运行时验收状态为 `pending` |
 | Reviewer 消融 | 120 条冻结 SEC 10-K 草稿（无 Reviewer / 代码实跑 / 纯 LLM 回放 / 代码+LLM 混合）+ 20 条代码校验对抗集 + JSON 容错探针 | SEC 120 题标签由 Codex 判分（非独立人工盲标）；自然错稿仅 1 条；原始存档未记录 API Token，成本仅作字符估算参考 |
 | 金融异常测试 | 实跑 HTML / XLSX / DOCX 解析器、`answer_disclosure`、`fact_extract`、`chunker`、`aggregate_facts`、`FastAPI TestClient` SSE | 覆盖时间、单位/币种、口径、版本/更正、预测/实际、缺失证据、SSE 发布边界 |

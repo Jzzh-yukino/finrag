@@ -34,5 +34,5 @@ npm run dev
 - [同快照消融总表](reports/ablation_summary.md)汇总留出集 v2 检索与问答、SEC 答案审核的效果和耗时，并附复跑命令。
 - [真实模型审核评测](docs/eval/answer-review-sec-v2-results.md)使用 6 家公司的 SEC 年报和 120 条固定证据样本。回归中，6 道差额题的正确交付从 0/6 提升到 6/6。报告附题库、运行结果和逐题判分。
 - [历史检索与问答评测](reports/holdout_v2.md)记录独立留出集上的检索、计算和拒答表现。
-- [生产可靠性评审与 M1–M4 回归](docs/evaluation/PRODUCTION_READINESS.md)及[M4 验收报告](evaluation/results/m4_verification.md)：运行 `python -m evaluation.run_experiments` 可离线复跑 60 题路由、8,000 块检索消融、SEC/对抗审核、29 项金融故障注入与 14 项跨发行人未见多格式盲测（M1–M4 全门禁）。
+- [生产可靠性评审与 M1–M4 回归](docs/evaluation/PRODUCTION_READINESS.md)及[M4 历史报告](evaluation/results/m4_verification.md)。运行 `python -m evaluation.run_experiments` 可离线复跑 60 题路由、8,000 块检索消融、SEC/对抗审核、29 项金融故障注入与 14 项跨发行人合成回归。独立真实财报盲测尚未验收，详见 [SPEC 0020](docs/specs/0020-review-remediation.md)。
 - 运行 `python -m pytest tests/ -q` 执行后端测试，数据库集成测试请使用独立的 PostgreSQL 和 Redis。在 `frontend/` 运行 `npm test` 和 `npm run build`。[贡献指南](AGENTS.md)

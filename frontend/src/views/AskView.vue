@@ -243,7 +243,11 @@ const phaseLabel = computed(() => {
           />
         </div>
         <aside v-if="hasAudit" class="audit-col" aria-label="论断核验明细">
-          <VerdictsPanel :verdicts="state.verdicts" @select-citation="onSelectCitation" />
+          <VerdictsPanel
+            :verdicts="state.verdicts"
+            :available-ids="state.citations.map(c => c.citation_id)"
+            @select-citation="onSelectCitation"
+          />
         </aside>
       </div>
     </template>

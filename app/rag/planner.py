@@ -31,6 +31,7 @@ from app.rag.aggregate import (
     detect_aggregate,
 )
 from app.rag.documents.query import answer_disclosure
+from app.rag.evidence import chunk_identity, model_allowed
 from app.rag.llm import get_llm
 from app.rag.retrieve import hybrid_search, mentioned, query_years
 from app.rag.units import MONEY_CODES, converted_value, normalize_fact
@@ -73,14 +74,22 @@ class ExecutionPlanSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_dag(self) -> ExecutionPlanSpec:
-        seen: set[str] = set()
+        seen: dict[str, PlanOp] = {}
         for step in self.steps:
             if step.step_id in seen:
                 raise ValueError(f"duplicate step_id: {step.step_id}")
             for dep in step.depends_on:
                 if dep not in seen:
                     raise ValueError(f"step {step.step_id} depends on unknown/forward step {dep}")
-            seen.add(step.step_id)
+            if step.op == "financial_calc":
+                ref = step.params.get("operands")
+                if not isinstance(ref, str) or not re.fullmatch(r"\$s[1-3]\.operands", ref):
+                    raise ValueError("financial_calc requires an upstream operands reference")
+                producer = ref[1:3]
+                if (producer not in step.depends_on
+                        or seen.get(producer) not in {"fact_lookup", "sql_aggregate"}):
+                    raise ValueError("operands must come from a declared financial dependency")
+            seen[step.step_id] = step.op
         return self
 
 
@@ -443,6 +452,12 @@ async def build_execution_plan(
         parsed = ExecutionPlanSpec.model_validate_json(cleaned)
         if parsed.mode != "planner" or parsed.steps[-1].op != "synthesize":
             return fallback
+        # fact_lookup 只查已选披露原件。没有原件时由确定性计划按 SQL 赢家检索研报。
+        if not disclosure_documents and any(
+            step.op == "fact_lookup" and not step.params.get("cross_stack")
+            for step in parsed.steps
+        ):
+            return fallback
         return parsed
     except (ValidationError, ValueError, TypeError, RuntimeError) as exc:
         log.warning("planner.llm_fallback", extra={"context": {"error": type(exc).__name__}})
@@ -635,20 +650,13 @@ def effective_operand_chunk(chunks: list[dict[str, Any]]) -> dict[str, Any] | No
     return winners[0][0]
 
 
-def _chunk_identity(chunk: dict[str, Any]) -> tuple[Any, Any]:
-    return (
-        chunk.get("document_id") or chunk.get("source"),
-        chunk.get("chunk_index", chunk.get("text", "")[:80]),
-    )
-
-
 def _dedupe_and_renumber(
     chunks: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[tuple[Any, Any], str]]:
-    key_to_cid: dict[tuple[Any, Any], str] = {}
+) -> tuple[list[dict[str, Any]], dict[tuple, str]]:
+    key_to_cid: dict[tuple, str] = {}
     out: list[dict[str, Any]] = []
     for chunk in chunks:
-        key = _chunk_identity(chunk)
+        key = chunk_identity(chunk)
         if key in key_to_cid:
             continue
         cid = f"c{len(out) + 1}"
@@ -673,14 +681,14 @@ def _single_company_lookup_query(
 def _remap_note_citations(
     note: str,
     local_chunks: list[dict[str, Any]],
-    key_to_cid: dict[tuple[Any, Any], str],
+    key_to_cid: dict[tuple, str],
 ) -> str:
     if not local_chunks or "[" not in note:
         return note
     local_to_global = {
-        str(c["citation_id"]): key_to_cid[_chunk_identity(c)]
+        str(c["citation_id"]): key_to_cid[chunk_identity(c)]
         for c in local_chunks
-        if c.get("citation_id") and _chunk_identity(c) in key_to_cid
+        if c.get("citation_id") and chunk_identity(c) in key_to_cid
     }
     if not local_to_global:
         return note
@@ -719,6 +727,18 @@ async def execute_plan(
     retrieval_detail: dict[str, Any] = {}
     plan_refusal_reason: str = ""
     plan_evidence_gap: str = ""
+    if document_id:
+        disclosure_documents = [d for d in disclosure_documents if d["id"] == document_id]
+        if any(s.op == "sql_aggregate" for s in plan.steps):
+            for record in step_records.values():
+                record["status"] = "skipped"
+            return {
+                "plan": {"mode": plan.mode, "steps": list(step_records.values())},
+                "retrieved": [], "planner_notes": [], "coverage_disclosure": None,
+                "retrieval_detail": {}, "refusal_reason": "document_scope_conflict",
+                "evidence_gap": "指定原件无法支持跨报告聚合，请取消原件限定后再查询。",
+            }
+    search_slots = asyncio.Semaphore(4)
 
     async def run_one(step: PlanStepSpec) -> None:
         nonlocal coverage_disclosure, plan_refusal_reason, plan_evidence_gap
@@ -828,7 +848,8 @@ async def execute_plan(
                     failed_steps.add(step.step_id)
 
             elif step.op == "financial_calc":
-                operands = _resolve_ref(step.params.get("operands", []), outputs)
+                producer = step.params["operands"][1:3]
+                operands = outputs[producer]["operands"]
                 calc = _compare_operands_decimal(operands if isinstance(operands, list) else [])
                 outputs[step.step_id] = calc
                 if calc["conflict"] == "cross_currency":
@@ -859,31 +880,33 @@ async def execute_plan(
 
                 step_added = 0
                 if target_companies:
-                    per_details: list[dict[str, Any]] = [{} for _ in target_companies[:4]]
-                    search_tasks = [
-                        hybrid_search(
-                            f"{comp} {query_text}",
-                            industries=industries or None,
-                            document_id=document_id,
-                            as_of_date=cutoff_date,
-                            detail=per_details[i],
-                        )
-                        for i, comp in enumerate(target_companies[:4])
-                    ]
-                    batches = await asyncio.gather(*search_tasks)
+                    targets = list(dict.fromkeys(target_companies))
+                    per_details: dict[str, dict] = {company: {} for company in targets}
+
+                    async def search_company(company: str) -> list[dict]:
+                        async with search_slots:
+                            return await hybrid_search(
+                                f"{company} {query_text}", industries=industries or None,
+                                document_id=document_id, as_of_date=cutoff_date,
+                                detail=per_details[company], target_company=company,
+                            )
+
+                    batches = await asyncio.gather(*(search_company(c) for c in targets))
                     per_counts: dict[str, int] = {}
-                    for comp, batch in zip(target_companies[:4], batches, strict=True):
+                    for comp, batch in zip(targets, batches, strict=True):
                         per_counts[comp] = len(batch)
                         collected_chunks.extend(batch)
                         step_added += len(batch)
                     retrieval_detail.update({
                         "filters_applied": {
-                            "companies": target_companies[:4],
+                            "companies": targets,
                             "industries": industries,
                             "years": query_years(query_text),
                             "as_of_date": as_of_date,
                         },
-                        "fallback_level": "none",
+                        "fallback_level": "relaxed_year" if any(
+                            d.get("fallback_level") == "relaxed_year" for d in per_details.values()
+                        ) else "none",
                         "per_entity_counts": per_counts,
                     })
                 else:
@@ -933,6 +956,12 @@ async def execute_plan(
             visited.add(s.step_id)
         remaining = [s for s in remaining if s.step_id not in visited]
 
+    # Notes can combine multiple sources. Reject the whole synthesis before
+    # deduplication if even one of its inputs is restricted.
+    if not all(map(model_allowed, collected_chunks)):
+        plan_refusal_reason = "text_review_not_authorized"
+        plan_evidence_gap = "相关原件未授权外部文本处理，可改用本地精确查数。"
+        collected_chunks.clear()
     chunks, key_to_cid = _dedupe_and_renumber(collected_chunks)
     if plan_refusal_reason or not chunks:
         verified_notes: list[str] = []

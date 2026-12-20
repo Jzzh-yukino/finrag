@@ -204,6 +204,15 @@ async def test_build_execution_plan_real_mode_parses_fenced_json_and_falls_back(
     assert [s.op for s in parsed.steps] == ["sql_aggregate", "hybrid_retrieve", "synthesize"]
     assert fake_llm.generate.call_args.kwargs["response_format"] == {"type": "json_object"}
 
+    # Without disclosure documents, fact_lookup cannot resolve an SQL winner.
+    fake_llm.generate.return_value = valid_json.replace("hybrid_retrieve", "fact_lookup")
+    followup = await build_execution_plan(
+        "2024年新能源行业营业收入最高的公司是哪家？它当年的归母净利润是多少？",
+        industries=["新能源"], disclosure_documents=[],
+    )
+    assert [s.op for s in followup.steps] == ["sql_aggregate", "hybrid_retrieve", "synthesize"]
+    assert followup.steps[1].params["companies"] == "$s1.companies"
+
     # Disallowed op from LLM must fall back cleanly to deterministic whitelist plan
     fake_llm.generate.return_value = json.dumps({
         "mode": "planner",

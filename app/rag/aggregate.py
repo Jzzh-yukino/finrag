@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -54,6 +55,10 @@ class AggregateSpec:
     period_kind: str = "annual"
     currency: str | None = None
     companies: tuple[str, ...] = ()
+
+    @property
+    def industry_filter(self) -> str | None:
+        return None if self.industry in {"所有行业", "指定公司"} else self.industry
 
     @property
     def question_label(self) -> str:
@@ -127,6 +132,7 @@ async def _evidence(row: dict, spec: AggregateSpec) -> dict | None:
             or "实际" not in chunk["text"] or not row.get("location")):
         return None
     return {**chunk, "source": row["title"], "document_id": doc_id,
+            "external_text_review": row.get("external_text_review") is True,
             "original_url": f"/documents/{doc_id}/original", "location": json.loads(row["location"])}
 
 
@@ -136,12 +142,8 @@ def _display(value: Decimal) -> str:
 
 
 async def answer_aggregate(spec: AggregateSpec, *, as_of_date: date | None = None) -> dict | None:
-    industry = None if spec.industry in {"所有行业", "指定公司"} else spec.industry
-    result = await store.aggregate_facts(
-        spec.metric, spec.year, industry, direction=spec.direction, top_n=spec.top_n,
-        as_of_date=as_of_date, scope=spec.scope, period_kind=spec.period_kind,
-        currency=spec.currency, companies=spec.companies,
-    )
+    industry = spec.industry_filter
+    result = await store.aggregate_facts(spec, as_of_date=as_of_date)
     if not result:
         return None
     coverage = result.get("coverage_disclosure")
@@ -152,7 +154,9 @@ async def answer_aggregate(spec: AggregateSpec, *, as_of_date: date | None = Non
                 "refusal_reason": "aggregate_low_coverage" if coverage["covered_companies"] else "aggregate_empty",
                 "retrieved": []}
     companies, parts, citations = [], [], []
-    for i, row in enumerate(result.get("winners", [result]), 1):
+    winners = result.get("winners", [result])
+    ranks = Counter(row.get("rank_no") for row in winners)
+    for i, row in enumerate(winners, 1):
         source = row["source"]
         company = row.get("company") or (source.split("-")[2] if source.count("-") >= 2 else row["title"])
         chunk = await _evidence(row, spec)
@@ -167,6 +171,15 @@ async def answer_aggregate(spec: AggregateSpec, *, as_of_date: date | None = Non
             "filing_date": filed.isoformat() if isinstance(filed, date) else filed,
             "is_restated": bool(row.get("is_restated")), "is_forecast": False,
         })
+        # 单份原文只证明指标值。审核排名还需同一条已核实证据对应的 SQL 结果。
+        if coverage and spec.direction in {"max", "min", "top"} and row.get("rank_no"):
+            citations[-1]["sql_rank"] = {
+                "company": company, "industry": "指定公司" if spec.companies else spec.industry,
+                "year": spec.year, "metric": spec.metric, "scope": spec.scope,
+                "direction": spec.direction, "rank": row["rank_no"],
+                "tied": ranks[row["rank_no"]] > 1,
+                "covered": coverage["covered_companies"], "total": coverage["total_companies"],
+            }
         companies.append(company)
         prefix = f"第{row['rank_no']}名 " if spec.top_n > 1 else ""
         parts.append(f"{prefix}{company}（{row['answer']}）[c{i}]")

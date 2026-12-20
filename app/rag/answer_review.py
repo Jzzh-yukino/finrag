@@ -13,6 +13,7 @@ from openai import OpenAIError
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import get_settings
+from app.rag.evidence import model_allowed
 from app.rag.llm import get_llm
 from app.rag.verdicts import verdict
 from app.rag.verify import (
@@ -91,6 +92,8 @@ class ReviewCheck(ReviewConflict):
 
 
 class ReviewPayload(_StrictModel):
+    # DeepSeek 偶尔回显 response_format.type。只接受这一固定值，其他额外字段仍拒绝。
+    type: Literal["json_object"] = "json_object"
     coverage: Literal["complete", "partial", "none"]
     failure_class: Literal["generation_error", "evidence_gap", "unanswerable"] | None = None
     missing_slot: MissingSlot | None = None
@@ -134,17 +137,25 @@ def _unsupported_qualifier(statement: str, evidence: str) -> str:
 
 async def _review(question: str, draft: str, chunks: list[dict],
                   previous: list[str] | None = None) -> DraftReview:
+    if not all(map(model_allowed, chunks)):
+        raise ValueError("原件未授权外部文本审阅")
     statements = [m[0].strip() for m in _STATEMENT.finditer(_inherit_table_units(draft)) if m[0].strip()]
     evidence = {c["citation_id"]: c for c in chunks}
     payload = {
         "question": question,
         "statements": [{"id": i, "text": part} for i, part in enumerate(statements, 1)],
         "evidence": [
-            {k: c[k] for k in ("citation_id", "source", "section_path", "text") if k in c}
+            {k: c[k] for k in ("citation_id", "source", "section_path", "text", "sql_rank") if k in c}
             for c in chunks
         ],
     }
     instructions = _REVIEW_INSTRUCTIONS
+    if any("sql_rank" in c for c in chunks):
+        instructions += (
+            "证据对象的 sql_rank 是已核验的数据库排名，仅支持对应公司、期间、指标、"
+            "口径及覆盖范围内的排名。max 和 top 从高到低，min 从低到高，tied 表示并列。"
+            "金额和原因仍须核对引用原文。"
+        )
     if previous:
         payload["previously_supported"] = [
             {"id": i, "text": part} for i, part in enumerate(previous, 1)
@@ -153,6 +164,7 @@ async def _review(question: str, draft: str, chunks: list[dict],
             "另外检查 previously_supported。仅当原证据明确与该陈述冲突，"
             "或证据口径与提问冲突时，在 previous_conflicts 数组列出该条 id、"
             "citations 和 reason。仅遗漏原陈述时不算冲突。无冲突返回空数组。"
+            "previously_supported 是输入字段，禁止在输出中返回。"
         )
     prompt = instructions + "\n" + json.dumps(payload, ensure_ascii=False)
     async with asyncio.timeout(8):

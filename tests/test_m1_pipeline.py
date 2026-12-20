@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.api import main as api
 from app.core.config import get_settings
 from app.infra import cache
-from app.rag import graph, ingest, rerank, retrieve, store
+from app.rag import answer_review, graph, ingest, rerank, retrieve, store
 from app.rag.aggregate import AggregateSpec, answer_aggregate
 from app.rag.chunker import chunk_document
 from app.rag.documents import catalog
@@ -93,6 +93,22 @@ async def test_winners_all_require_supported_evidence(monkeypatch):
     answer = await answer_aggregate(spec)
     assert "并列" in answer["answer"] and "[c1]" in answer["answer"] and "[c2]" in answer["answer"]
     assert len(answer["retrieved"]) == 2
+    reviewer = Mock()
+    reviewer.generate.return_value = json.dumps({
+        "coverage": "complete",
+        "checks": [{"id": 1, "decision": "supported", "citations": ["c1", "c2"], "reason": "并列"}],
+        "answers": [{"id": 1, "citations": ["c1", "c2"]}],
+    })
+    monkeypatch.setattr(answer_review, "get_llm", lambda: reviewer)
+    await answer_review.finalize_answer(
+        "2024年营业收入最高的是谁？", answer["answer"], answer["retrieved"], "",
+    )
+    evidence = json.loads(reviewer.generate.call_args.args[0].split("\n", 1)[1])["evidence"]
+    for item in evidence:
+        rank = item["sql_rank"]
+        assert rank["company"] in item["source"] and rank["rank"] == 1 and rank["tied"]
+        assert rank["covered"] == rank["total"] == 3 and rank["direction"] == "max"
+        assert item["text"] == chunks[item["source"]][0]["text"]
     chunks[mirror.facts[1]["source"]][0]["text"] = "预计营业收入10000万元"
     assert await answer_aggregate(spec) is None
 

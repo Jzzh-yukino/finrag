@@ -276,6 +276,7 @@ def _present(rows: list[dict], answer: str, *, missing: str = "") -> dict:
             "filing_date": doc["metadata"].get("filing_date") or doc["metadata"].get("report_date"),
             "scope": row["scope"], "period": row["period"],
             "location": row["location"], "document_id": doc["id"],
+            "external_text_review": doc["metadata"].get("external_text_review") is True,
             "original_url": f"/documents/{doc['id']}/original",
         })
     return {
@@ -392,6 +393,7 @@ async def _include_attributed_reason(
         "company": doc["company"],
         "filing_date": doc["metadata"].get("filing_date") or doc["metadata"].get("report_date"),
         "document_id": doc_id, "original_url": f"/documents/{doc_id}/original",
+        "external_text_review": doc["metadata"].get("external_text_review") is True,
     }
     if doc["metadata"].get("external_text_review") is True and get_settings().llm_mode == "real":
         statement = re.sub(r"[。\n]+(?=.)", "，", quote).strip("。，")

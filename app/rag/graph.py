@@ -25,6 +25,7 @@ from app.rag.aggregate import (
 )
 from app.rag.answer_review import DraftReview, MissingSlot, finalize_answer
 from app.rag.as_of import split_cutoff
+from app.rag.evidence import chunk_identity, model_allowed
 from app.rag.llm import get_llm
 from app.rag.planner import (
     build_execution_plan,
@@ -120,6 +121,8 @@ async def understand_query(state: RAGState) -> dict:
         aggregate_spec=spec,
         disclosure_documents=documents,
     )
+    if state.get("document_id") and spec:
+        use_planner = False
     route = route_after_understand({
         "document_id": state.get("document_id"),
         "aggregate": spec.__dict__ if spec else None,
@@ -180,6 +183,13 @@ async def retrieve(state: RAGState) -> dict:
         state["question"], industry=state.get("industry"), industries=state.get("industries"),
         document_id=state.get("document_id"), detail=detail, **options,
     )
+    hit_count = len(rows)
+    rows = [row for row in rows if model_allowed(row)]
+    if hit_count != len(rows) and "per_entity_counts" in detail:
+        detail["per_entity_counts"] = {
+            name: sum(row.get("company") == name for row in rows)
+            for name in detail["per_entity_counts"]
+        }
     first = rows[0] if rows else {}
     items = [{
         "citation_id": row["citation_id"],
@@ -201,7 +211,13 @@ async def retrieve(state: RAGState) -> dict:
             items=items, **detail,
         )],
     }
-    if not rows:
+    if hit_count and not rows:
+        out.update(
+            status="insufficient", refusal_reason="text_review_not_authorized",
+            failure_class="unanswerable", answer="", verdicts=[],
+            evidence_gap="相关原件未授权外部文本处理，可改用本地精确查数。",
+        )
+    elif not rows:
         out.update(
             status="insufficient",
             refusal_reason="retrieval_empty",
@@ -247,7 +263,9 @@ async def plan_node(state: RAGState) -> dict:
     if plan_refusal or not chunks:
         plan_payload = update_plan_step(plan_payload, "synthesize", status="skipped")
         reason = plan_refusal or "retrieval_empty"
-        failure_class = "unanswerable" if reason == "cross_currency_incomparable" else "evidence_gap"
+        failure_class = "unanswerable" if reason in {
+            "cross_currency_incomparable", "text_review_not_authorized", "document_scope_conflict",
+        } else "evidence_gap"
         detail = {
             "mode": plan_payload["mode"],
             "steps": plan_payload["steps"],
@@ -282,13 +300,6 @@ async def plan_node(state: RAGState) -> dict:
     }
 
 
-def _chunk_key(chunk: dict) -> tuple:
-    identity = chunk.get("chunk_index")
-    if identity is None:
-        identity = chunk.get("fact_id") or chunk.get("chunk_id") or chunk["text"].strip()
-    return chunk.get("document_id") or chunk["source"], identity
-
-
 async def re_retrieve(state: RAGState) -> dict:
     """One additional constrained search. A citation renumbering is not new evidence."""
     started = time.perf_counter()
@@ -319,11 +330,13 @@ async def re_retrieve(state: RAGState) -> dict:
         as_of_date=date.fromisoformat(cutoff) if cutoff else None, detail=detail,
     )
     chunks = state["retrieved"]
-    seen = {_chunk_key(c) for c in chunks}
+    seen = {chunk_identity(c) for c in chunks}
     additions = []
     next_id = max(int(c["citation_id"][1:]) for c in chunks) + 1
     for row in rows:
-        key = _chunk_key(row)
+        if not model_allowed(row):
+            continue
+        key = chunk_identity(row)
         if key not in seen and row["text"].strip():
             seen.add(key)
             additions.append({**row, "citation_id": f"c{next_id + len(additions)}"})
@@ -358,6 +371,13 @@ async def disclosure(state: RAGState) -> dict:
     from app.rag.documents.query import answer_disclosure
 
     started = time.perf_counter()
+    if state.get("document_id") and state.get("aggregate"):
+        return {
+            "status": "insufficient", "refusal_reason": "document_scope_conflict",
+            "failure_class": "unanswerable", "answer": "", "retrieved": [], "verdicts": [],
+            "evidence_gap": "指定原件无法支持跨报告聚合，请取消原件限定后再查询。",
+            "trace": [_step("disclosure", started, accepted=False)],
+        }
     options = {"as_of_date": state["as_of_date"]} if state.get("as_of_date") else {}
     result = await answer_disclosure(state["question"], state.get("disclosure_documents", []), **options)
     return {**result, **structured_verdicts(result, state["question"]),
@@ -371,6 +391,13 @@ async def generate(state: RAGState) -> dict:
     """带引用生成：按排名和字符预算选择证据，要求答案带 [cN] 引用编号。"""
     started = time.perf_counter()
     chunks = state.get("retrieved") or []
+    if not all(map(model_allowed, chunks)):
+        return {
+            "status": "insufficient", "refusal_reason": "text_review_not_authorized",
+            "failure_class": "unanswerable", "answer": "", "retrieved": [], "verdicts": [],
+            "evidence_gap": "相关原件未授权外部文本处理，可改用本地精确查数。",
+            "trace": [_step("generate", started, status="skipped")],
+        }
     prompt, stats = _build_prompt_with_stats(
         state["question"], chunks, planner_notes=state.get("planner_notes") or [],
     )
@@ -491,7 +518,10 @@ def build_rag_graph() -> CompiledStateGraph:
         "retrieve", lambda s: END if s.get("status") == "insufficient" else "generate",
         [END, "generate"],
     )
-    builder.add_edge("generate", "review_answer")
+    builder.add_conditional_edges(
+        "generate", lambda s: END if s.get("status") == "insufficient" else "review_answer",
+        [END, "review_answer"],
+    )
     builder.add_conditional_edges(
         "review_answer", lambda s: "re_retrieve" if s.get("pending_review") else END,
         ["re_retrieve", END],

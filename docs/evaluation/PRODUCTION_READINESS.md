@@ -1,10 +1,10 @@
 # FinRAG 生产就绪度评审报告（PRODUCTION_READINESS）
 
-> **M1–M4 加固后最新判定（2026-12-18）**：**CONDITIONAL-GO（核心金融计算、检索、审核与多跳规划离线门禁全部清零，具备准生产/内部试点上线条件；正式对外机构级投研生产上线前仍需补齐独立人工盲标集、真库压力测试与 `LLM_MODE=real` 端到端压测）**。
+> **0020 审查后的验收边界**。以下摘要保留原始 M1–M4 运行数据。M4 独立真实盲测待验收。正式上线前仍需独立人工盲标集、真库压力测试与 `LLM_MODE=real` 端到端压测。
 >
 > - **M1–M4 闭环验证摘要**（详见 [m4_verification.md](../../evaluation/results/m4_verification.md)）：
 >   - **5 类 P0 静默错答全部清零**：金融与 SSE 故障注入集由 **`8/29`** 提升至 **`29/29`**；代码校验对抗 20 题 EDR/FKR 由 **`16.7% / 62.5%`** 改善至 **`91.7% / 0.0%`**。
->   - **统一双时间底座 + 多币种通用解析 + SQL 覆盖率披露**：真实财报入库事务同步至统一向量/倒排/事实表，全链路支持 Point-in-Time `as_of_date` 与 `supersedes_document_id` 追溯版本链；6 币种通用图例、多表 Excel、Word `.docx`、原生 PDF 与中英文指标映射在 14 项跨发行人未见多格式盲测集（`human_blind_verified=false`）中达成 **`14/14`**。
+>   - **统一双时间底座、多币种解析和 SQL 覆盖率披露**。真实财报入库事务同步至统一向量、倒排和事实表，支持 Point-in-Time `as_of_date` 与 `supersedes_document_id` 追溯版本链。多格式合成回归记录为 **14/14**。该集已参与调优，独立真实盲测尚未验收。
 >   - **检索与 HNSW/重排实测落地**：对抗 BM25 Full-Recall@8、跨行业 Full-Recall@8、多公司 Full-Recall@5 与缩写锚定命中率全部升至 **`100.0%`**；pgvector HNSW 经 3 轮真库实测调优（`m=24, ef_construction=128, ef_search=200`）召回由 `71.46%` 升至 `89.38%`；本地离线 `BAAI/bge-reranker-base` 在留出集 v2 上实测 `meta_filter_plus_hybrid_rerank` 达 **`R@5=97.5%, Ev@5=92.5%, MRR=0.9700, nDCG@5=0.9142`**。
 >   - **轻量 DAG Planner + 统一审核与前端 Contract v2.0**：60 题路由 4 类准确率由 **`68.3%`**（Macro-F1 `0.5647`）升至 **`100.0%`**（Macro-F1 **`1.0000`**）；复杂多跳查询经 `<=3` 步白名单 DAG 确定性计算与并行扇出检索后汇入统一三路审核（含 `<=1` 次定向补检与脱敏声明级 `verdicts`），前端 13 个测试文件 83 项测试与构建全部通过。
 > - **剩余正式生产前门槛（诚实保留）**：① 外部金融分析师人工盲标 200+ 真实年报集（当前 `blind_holdout_v1` 为未见合成多格式集）；② 开启 Docker 后对 `finrag_ci_test` 复跑 M4 全量真库集成测试及并发读写压测；③ `LLM_MODE=real` 真实模型端到端压测与前端 Stage 3 实库联调。

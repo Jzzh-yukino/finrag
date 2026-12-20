@@ -22,6 +22,7 @@ import sys
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ os.environ.setdefault("EMBEDDING_MODE", "mock")
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.winloop import ensure_selector_loop
-from app.eval.db import ensure_eval_database
+from app.eval.db import ensure_eval_database, verify_database
 from app.eval.holdout import (
     HOLDOUT_CORPUS_SEED,
     HOLDOUT_V2_CORPUS_SEED,
@@ -71,10 +72,11 @@ async def seed_eval_corpus(
     eval_dsn = settings.resolved_eval_dsn
     eval_db = await ensure_eval_database(settings.pg_dsn, eval_dsn)
     await store.close_store()
-    await store.init_store(dsn=eval_dsn)
+    await store.init_store(dsn=eval_dsn, connection_check=partial(verify_database, expected=eval_db))
     await init_eval_store()
     pool = store.get_pool()
     async with pool.acquire() as conn:
+        await verify_database(conn, eval_db)
         await conn.execute("TRUNCATE rag.documents CASCADE")
     await store.reset_lexical_index()
     reports = build_corpus(n_companies=n_companies, years=years, seed=seed)

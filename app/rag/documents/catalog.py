@@ -143,12 +143,16 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
         # 权限依据本次导入清单重新明确授予，不沿用上次的授权开关。
         preserved = json.loads(previous["metadata"])
         preserved.pop("external_vision", None)
+        preserved.pop("external_text_review", None)
         metadata = {**preserved, **metadata}
     _validate_metadata(metadata)
     parsed = await asyncio.to_thread(parser.parse, data, filename, dict(metadata))
     tables, passages = parsed.tables, parsed.passages
     if parsed.metadata_hints:
-        metadata = {**parsed.metadata_hints, **metadata}
+        # Parser hints describe the source. Only the current manifest can grant access.
+        hints = {k: v for k, v in parsed.metadata_hints.items()
+                 if k not in {"external_vision", "external_text_review"}}
+        metadata = {**hints, **metadata}
         _validate_metadata(metadata)
     company = metadata.get("company", "")
     if not company:

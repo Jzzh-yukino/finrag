@@ -111,6 +111,9 @@ describe('finrag askReducer', () => {
         latency_ms: 35,
         detail: {
           mode: 'planner',
+          fallback_level: 'relaxed_year',
+          filters_applied: { companies: ['公司戊'], years: [2024] },
+          per_entity_counts: { 公司戊: 2 },
           steps: [
             { step_id: 's1', op: 'sql_aggregate', description: '聚合前三', status: 'done', latency_ms: 14 },
             { step_id: 's2', op: 'hybrid_retrieve', description: '检索归因', status: 'running' },
@@ -120,6 +123,9 @@ describe('finrag askReducer', () => {
     })
     expect(s.plan?.mode).toBe('planner')
     expect(s.plan?.steps).toHaveLength(2)
+    expect(s.retrievalMeta?.fallback_level).toBe('relaxed_year')
+    expect(s.retrievalMeta?.per_entity_counts).toEqual({ 公司戊: 2 })
+    expect(s.retrievalMeta?.filters_applied?.years).toEqual([2024])
 
     s = askReducer(s, {
       type: 'event',

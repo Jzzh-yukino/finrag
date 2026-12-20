@@ -1,4 +1,4 @@
-"""Frozen cross-issuer unseen multi-format blind holdout suite (M4.2).
+"""Synthetic cross-issuer regression suite. Historical dataset identifiers are stable.
 
 Every issuer in this module (`锦江精密`, `HarbourEnergy`, `ApexRobotics`, `盛华医药`,
 `博雅软件`, `凌云智造`) is strictly disjoint from all corpus fixtures, unit tests, and
@@ -37,9 +37,8 @@ from evaluation.metrics import latency_summary
 
 BLIND_DATASET_ID = "finrag_cross_issuer_blind_holdout_v1"
 HONESTY_NOTE = (
-    "Frozen cross-issuer unseen synthetic multi-format holdout (HTML/HKEX/SEC/XLSX/DOCX/PDF). "
-    "Issuers are disjoint from all development fixtures; human_blind_verified is explicitly False "
-    "because no third-party human analyst annotation was performed."
+    "Synthetic multi-format regression (HTML/HKEX/SEC/XLSX/DOCX/PDF). "
+    "These cases informed rule changes. Independent human verification is outstanding."
 )
 
 
@@ -367,7 +366,7 @@ def _seed_blind_catalog() -> tuple[InMemoryDisclosureCatalog, dict[str, dict[str
 
 
 def run_blind_holdout() -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Execute all 14 frozen cross-issuer unseen blind holdout checks offline."""
+    """Execute all 14 cross-issuer synthetic regression checks offline."""
     manifest = build_blind_holdout_manifest()
     cat, ingested = _seed_blind_catalog()
     results: list[dict[str, Any]] = []
@@ -645,6 +644,8 @@ def run_blind_holdout() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "dataset_id": manifest["dataset_id"],
         "dataset_version": manifest["dataset_version"],
         "human_verified_source": manifest["human_verified_source"],
+        "evaluation_role": "synthetic_regression",
+        "independent_real_holdout": "not_evaluated",
         "human_blind_verified": False,
         "honesty_note": manifest["honesty_note"],
         "ingested_documents": ingested,

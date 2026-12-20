@@ -3,10 +3,14 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import asyncpg
 
 from app.rag.units import CURRENCIES, FACT_UNITS
+
+if TYPE_CHECKING:
+    from app.rag.aggregate import AggregateSpec
 
 _REAL_CURRENCIES = frozenset(CURRENCIES.values())
 _MULTIPLIER = " ".join(f"WHEN '{unit}' THEN {factor}" for unit, (_, factor) in FACT_UNITS.items())
@@ -50,10 +54,11 @@ def aggregate_result(
 
 
 async def aggregate(
-    conn: asyncpg.Connection, metric: str, year: int, industry: str | None, direction: str,
-    *, as_of_date: date | None = None, top_n: int = 1, scope: str = "合并",
-    period_kind: str = "annual", currency: str | None = None, companies: tuple[str, ...] = (),
+    conn: asyncpg.Connection, spec: AggregateSpec, *, as_of_date: date | None = None,
 ) -> dict | None:
+    metric, year, industry = spec.metric, spec.year, spec.industry_filter
+    direction, top_n = spec.direction, spec.top_n
+    scope, period_kind, currency, companies = spec.scope, spec.period_kind, spec.currency, spec.companies
     if direction not in {"max", "min", "top", "avg", "sum", "count", "compare"} or top_n < 1:
         raise ValueError("unknown aggregation or rank")
     order = "ASC" if direction == "min" else "DESC"
@@ -72,6 +77,7 @@ async def aggregate(
         ), candidates AS (
             SELECT f.source, f.value, f.unit, f.answer, f.metric, f.year, f.chunk_index,
                    d.title, d.industry, d.company, d.issuer, d.disclosure_doc_id, f.location,
+                   (d.meta->'external_text_review' = 'true'::jsonb) AS external_text_review,
                    f.period_start, f.period_end, f.scope, f.is_restated, f.is_forecast,
                    COALESCE(f.filing_date,d.filing_date,d.report_date) AS filing_date,
                    f.currency AS declared_currency, CASE f.unit {_CURRENCY} END AS currency,

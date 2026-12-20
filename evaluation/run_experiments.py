@@ -1968,22 +1968,26 @@ def check_m3_gates(retrieval: dict, review: dict, faults: dict) -> None:
     print("      M3 PASS " + ", ".join(checks))
 
 
-def check_m4_gates(routing: dict, blind: dict) -> None:
+def check_m4_gates(routing: dict, blind: dict) -> dict[str, str]:
+    """Score the historical synthetic suite separately from real holdout acceptance."""
     m4_cls = routing["metrics_4class_with_multi_intent"]
     m3_cls = routing["metrics_3class_single_intent_only"]
     checks = {
         "routing 4-class Acc>=92%": m4_cls["accuracy"] >= 0.92,
         "routing 4-class Macro-F1>=0.90": m4_cls["macro_f1"] >= 0.90,
         "routing 3-class Acc==100%": m3_cls["accuracy"] == 1.0,
-        "blind_holdout_v1 14/14": blind["total"] >= 14 and blind["failed"] == 0,
-        "blind honesty flag": blind["human_blind_verified"] is False,
+        "synthetic regression": blind["passed"] == blind["total"] >= 14 and blind["failed"] == 0,
+        "synthetic provenance": (blind["human_blind_verified"] is False
+                                 and blind["human_verified_source"].startswith("synthetic_")),
     }
     if failed := [key for key, ok in checks.items() if not ok]:
         raise AssertionError("M4 failures: " + ", ".join(failed))
     print(
-        f"      M4 PASS 4cls_Acc={m4_cls['accuracy']:.1%}, Macro-F1={m4_cls['macro_f1']:.4f}, "
-        f"blind={blind['passed']}/{blind['total']} ({blind['human_verified_source']})"
+        f"      M4 regression PASS 4cls_Acc={m4_cls['accuracy']:.1%}, Macro-F1={m4_cls['macro_f1']:.4f}, "
+        f"synthetic={blind['passed']}/{blind['total']}. Independent real holdout: NOT EVALUATED."
     )
+    return {"regression": "passed", "independent_real_holdout": "not_evaluated",
+            "m4_acceptance": "pending"}
 
 
 def main() -> None:
@@ -2033,11 +2037,11 @@ def main() -> None:
     fault_rep, fault_fails = run_financial_fault_suite()
     print(f"      Financial faults passed={fault_rep['passed']}/{fault_rep['total']} (failed={fault_rep['failed']})")
 
-    print("[6/6] Running Cross-Issuer Unseen Multi-Format Blind Holdout (14 cases)...")
+    print("[6/6] Running cross-issuer synthetic regression (14 cases)...")
     blind_rep, blind_fails = run_blind_holdout()
     _write_json(RESULTS_DIR / "blind_holdout_results.json", blind_rep)
     print(
-        f"      Blind holdout passed={blind_rep['passed']}/{blind_rep['total']} "
+        f"      Synthetic regression passed={blind_rep['passed']}/{blind_rep['total']} "
         f"(human_blind_verified={blind_rep['human_blind_verified']})"
     )
 
@@ -2061,7 +2065,7 @@ def main() -> None:
     check_m1_gates(ret_rep, rev_rep, fault_rep)
     check_m2_gates(ret_rep, fault_rep, routing_rep)
     check_m3_gates(ret_rep, rev_rep, fault_rep)
-    check_m4_gates(routing_rep, blind_rep)
+    _write_json(RESULTS_DIR / "m4_acceptance.json", check_m4_gates(routing_rep, blind_rep))
     print(
         f"Done in {time.perf_counter() - t_all:.1f}s. "
         f"Total attributed failures={len(all_failures)}. "

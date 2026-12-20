@@ -190,4 +190,9 @@ def test_m1_through_m4_exported_gates() -> None:
     check_m1_gates(retrieval, reviewer, faults)
     check_m2_gates(retrieval, faults, routing)
     check_m3_gates(retrieval, reviewer, faults)
-    check_m4_gates(routing, blind)
+    gates = check_m4_gates(routing, blind)
+    assert gates["regression"] == "passed"
+    assert gates["m4_acceptance"] == "pending"
+    assert gates["independent_real_holdout"] == "not_evaluated"
+    with pytest.raises(AssertionError, match="provenance"):
+        check_m4_gates(routing, {**blind, "human_blind_verified": True})

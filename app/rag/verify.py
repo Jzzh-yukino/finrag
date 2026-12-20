@@ -613,6 +613,85 @@ def _check_explicit_formulas(
     return remaining, derived, errors
 
 
+_CLAUSE_BREAK = re.compile(r"[，；;。\n、]|,(?!\d{3}(?!\d))|(?<=[元币镑%股倍])(?:和|与|及|以及)")
+_COMPARISON = re.compile(r"较|(?<!同)(?<!环)比(?!例|率)")
+_DIRECTED = re.compile(r"增加|减少|增多|多出|少于|多了|少了|高出|低于|增长|下降|净增|净减")
+_LIST_SEPARATOR = re.compile(r"、|和|与|以及|及|，|,(?!\d{3}(?!\d))")
+
+
+def _fact_clauses(text: str) -> list[str]:
+    """Align parallel label/value lists before separating individual facts."""
+    if "分别" in text:
+        labels, values = re.split(r"分别(?:为|是)?", text, maxsplit=1)
+        names, amounts = _LIST_SEPARATOR.split(labels), _LIST_SEPARATOR.split(values)
+        if len(names) == len(amounts) and len(names) > 1:
+            return [name + amount for name, amount in zip(names, amounts, strict=True)]
+    return _CLAUSE_BREAK.split(text)
+
+
+def _metric_groups(claim: str) -> list[tuple[str, ...]]:
+    return [terms for label, terms in METRIC_GROUPS.items()
+            if label != "同比增长" and any(t in claim for t in terms)]
+
+
+def _directed_difference(
+    claim: str, evidence: str, change: str, result: Quantity, rows: list[list[Quantity]],
+) -> bool:
+    """Bind target and baseline before testing a directional change."""
+    clauses = _fact_clauses(evidence)
+    groups = _metric_groups(claim)
+    if len(groups) == 1:
+        clauses = [part for part in clauses if not _metric_terms_in(part)
+                   or any(t in part for t in groups[0])]
+        evidence = "\n".join(clauses)
+    dated: list[tuple[int, Quantity]] = []
+    periods: dict[str, list[Quantity]] = {"本期": [], "上期": []}
+    for clause in clauses:
+        years = _YEAR_RE.findall(clause)
+        amounts = [n for n in _parse_numbers_ex(_number_text(clause, keep_years=False))
+                   if _compatible(result, n)]
+        if len(years) == len(amounts) == 1:
+            dated.append((int(years[0][:4]), amounts[0]))
+        for period, observations in periods.items():
+            if period in clause:
+                observations.extend(amounts)
+    comparison = _COMPARISON.split(claim, maxsplit=1)
+    if len(comparison) == 2:
+        operands = []
+        for label in comparison:
+            scoped = _literal_scope(label, evidence)
+            matches = [n for n in _parse_numbers_ex(_number_text(scoped, keep_years=False))
+                       if _compatible(n, result)]
+            if len(matches) != 1:
+                return False
+            operands.append(matches[0])
+        target, base = operands
+    elif len(dated) == 2 and dated[0][0] != dated[1][0]:
+        (_, base), (_, target) = sorted(dated, key=lambda item: item[0])
+    elif all(len(values) == 1 for values in periods.values()):
+        target, base = periods["本期"][0], periods["上期"][0]
+    elif re.search(r"(?:从|由).*(?:至|到)", claim):
+        stated = [n for n in _parse_numbers_ex(_number_text(claim, keep_years=False))
+                  if _compatible(result, n)]
+        if len(stated) != 2:
+            return False
+        base, target = stated
+    else:
+        # Financial tables list the current period before the comparison column.
+        if dated or not re.search(r"[|｜]", evidence):
+            return False
+        pairs = [[n for n in row if _compatible(result, n)] for row in rows]
+        pairs = [pair for pair in pairs if len(pair) == 2]
+        if len(pairs) != 1:
+            return False
+        target, base = pairs[0]
+    delta = target.value - base.value
+    decreasing = bool(re.search(r"减少|少于|少了|低于|下降|净减", change))
+    return (target.polarity != 0 and base.polarity != 0 and delta != 0
+            and (not result.signed or result.value == delta)
+            and (delta < 0) == decreasing and abs(delta) == abs(result.value))
+
+
 def _check_prose_derived_claims(
     claim: str, evidence: str, literal_evidence: list[Quantity], context: list[Quantity],
 ) -> tuple[str, bool, list[str]]:
@@ -646,6 +725,14 @@ def _check_prose_derived_claims(
         if not parsed:
             continue
         result = parsed[0]
+        directed = result.dimension == "money" and _DIRECTED.search(match[0])
+        if directed and not any(match[0] in line for line in evidence.splitlines()):
+            if _directed_difference(literals, evidence, match[0], result, rows):
+                remaining = remaining[:start] + " " + remaining[end:]
+                derived = True
+            else:
+                errors.append(match[0])
+            continue
         if _operand_matches(result, literal_evidence):
             # Verbatim values stay in the claim for normal literal and scope checks.
             continue
@@ -701,9 +788,7 @@ def _check_calculations(
 
 def _literal_scope(claim: str, evidence: str) -> str:
     """Keep a repeated amount bound to its metric, year and reporting scope when explicit."""
-    if len(_parse_numbers_ex(_number_text(claim, keep_years=False))) != 1:
-        return evidence
-    clauses = re.split(r"[，；;。\n]|,(?!\d{3})", evidence)
+    clauses = _fact_clauses(evidence)
     candidates = [c for c in clauses if _has_data_number(c)]
     if not candidates:
         return evidence
@@ -713,11 +798,10 @@ def _literal_scope(claim: str, evidence: str) -> str:
         wanted = {m[0] for m in pattern.finditer(claim)}
         if len(wanted) == 1 and all(pattern.search(c) for c in candidates):
             candidates = [c for c in candidates if any(m[0] in wanted for m in pattern.finditer(c))]
-    metrics = [terms for label, terms in METRIC_GROUPS.items()
-               if label != "同比增长" and any(t in claim for t in terms)]
+    metrics = _metric_groups(claim)
     if len(metrics) == 1 and any(t in evidence for t in metrics[0]):
         named = [c for c in candidates if any(t in c for t in metrics[0])]
-        if named and all(_metric_terms_in(c) for c in candidates):
+        if all(_metric_terms_in(c) for c in candidates):
             candidates = named
     if "实际" in claim:
         candidates = [c for c in candidates if not re.search("预计|预测|预期|目标|展望", c)]
@@ -743,16 +827,28 @@ def _missing_evidence(
        不是论断内容，逐词要求全中会把正常答案误杀（实测踩坑）。
     """
     normalized, derived, missing = _check_calculations(_number_text(claim), evidence, context or [])
-    scoped = evidence if derived else _literal_scope(normalized, evidence)
-    evidence_numbers = _parse_numbers_ex(_number_text(scoped))
     # All named monetary operands must occur in the evidence for a multi-metric claim.
-    groups = [terms for label, terms in METRIC_GROUPS.items()
-              if label != "同比增长" and any(t in claim for t in terms)]
+    groups = _metric_groups(claim)
     if len(groups) > 1 and re.search(r"[一-龥]", evidence):
         missing.extend(terms[0] for terms in groups if not any(t in evidence for t in terms))
-    for quantity in _parse_numbers_ex(normalized):
-        if not _operand_matches(quantity, evidence_numbers):
-            missing.append(quantity.raw)
+    # A sentence may cite multiple facts. Match each amount against its own
+    # labelled clause instead of matching the whole sentence as a bag of numbers.
+    years = set(_YEAR_RE.findall(normalized))
+    for part in _fact_clauses(normalized):
+        numbers = _parse_numbers_ex(part)
+        if not numbers:
+            continue
+        literals = _parse_numbers_ex(_number_text(part, keep_years=False))
+        label = part
+        if len(years) == 1 and not _YEAR_RE.search(part):
+            label = next(iter(years)) + part
+        if len(literals) > 1 and (len(set(_YEAR_RE.findall(part))) > 1 or len(groups) > 1):
+            missing.append("多项数值缺少逐项对应关系")
+        scoped = _literal_scope(label, evidence) if len(literals) == 1 else evidence
+        evidence_numbers = _parse_numbers_ex(_number_text(scoped))
+        for quantity in numbers:
+            if not _operand_matches(quantity, evidence_numbers):
+                missing.append(quantity.raw)
     if not re.search(r"[一-龥]", evidence) and re.search("[A-Za-z]{3,}", evidence):
         return missing
     bigrams = _content_bigrams(claim)

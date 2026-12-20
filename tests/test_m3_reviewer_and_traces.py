@@ -154,6 +154,28 @@ async def test_review_budget_and_target(
         assert search.await_count == 1
 
 
+@pytest.mark.parametrize(
+    "metadata, accepted",
+    [({"type": "json_object"}, True), ({"type": "text"}, False),
+     ({"type": "json_object", "trust_draft": True}, False)],
+)
+async def test_review_response_format_echo(
+    monkeypatch: pytest.MonkeyPatch, metadata: dict, accepted: bool,
+) -> None:
+    payload = {
+        **metadata, "coverage": "complete", "checks": [_check(1, "supported")],
+        "answers": [{"id": 1, "citations": ["c1"]}],
+    }
+    monkeypatch.setattr(llm.get_llm(), "generate", Mock(return_value=json.dumps(payload)))
+    draft = "2024年营业收入100亿元[c1]。"
+    result = await finalize_answer("2024年营业收入是多少？", draft, [_chunk()], "")
+    if accepted:
+        assert result["status"] == "done" and result["answer"] == draft
+    else:
+        assert result["failure_class"] == "review_unavailable"
+        assert draft not in result["answer"]
+
+
 @pytest.mark.parametrize("mode", ["success", "contradicted", "numeric", "invalid"])
 def test_terminal_verdict_parity(
     isolated: None, monkeypatch: pytest.MonkeyPatch, mode: str,

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from app.rag.corpus import Report
+from app.rag.units import FACT_UNITS, MONEY_CODES
 
 _NUMBER = r"[-−－]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _AMOUNT = r"亿元|万元|元"
@@ -30,7 +31,12 @@ _BODY_PATTERNS = {
         ("经营性现金流", "经营性现金流净额", _AMOUNT),
     )
 }
-_CLAUSE = re.compile(r"[。；;，！？\n]|,(?!\d{3}(?:\D|$))")
+_SENTENCE = re.compile(r"[。；;！？\n]")
+_COMMA = re.compile(r"，|,(?!\d{3}(?:\D|$))")
+_MONEY = "|".join(sorted(
+    (u for u, (code, _) in FACT_UNITS.items() if code in MONEY_CODES), key=len, reverse=True,
+))
+_COLUMN_UNIT = re.compile(rf"(?:[（(]|收入\s*[/：:]?)\s*(?:单位[：:]\s*)?({_MONEY})\s*[）)]?$")
 _NON_ACTUAL = re.compile(r"预计|预期|预测|展望|目标|上年|去年|同期|上期|前年|(?:19|20)\d{2}\s*[EeFf]")
 _NORMALIZE = str.maketrans("−－％", "--%")
 _FACT_VALUE = re.compile(rf"({_NUMBER})\s*({_AMOUNT}|%|％)")
@@ -88,12 +94,15 @@ def _body_matches(text: str, metric: str, year: int | None) -> list[tuple[int, r
     if not pattern:
         return []
     candidates = []
-    for clause in _CLAUSE.split(text):
-        if "|" in clause:
+    for sentence in _SENTENCE.split(text):
+        if "|" in sentence:
             continue
-        priority = _priority(clause, year)
-        if priority >= 0:
-            candidates.extend((priority, match) for match in pattern.finditer(clause))
+        priority = 0
+        for clause in _COMMA.split(sentence):
+            # A comma does not end the preceding forecast or reporting period.
+            priority = _priority(clause, year) or priority
+            if priority >= 0:
+                candidates.extend((priority, match) for match in pattern.finditer(clause))
     return candidates
 
 
@@ -157,14 +166,17 @@ def _segment_facts(doc: IngestDoc, chunks: list) -> list[dict]:
             indices = [i for i, rank in columns if rank == best and rank >= 0]
             layout = None
             if len(labels) == len(indices) == 1:
-                unit = re.search(_AMOUNT, cells[indices[0]])
-                layout = (labels[0], indices[0], unit[0] if unit else None, len(cells))
+                header = cells[indices[0]]
+                unit = _COLUMN_UNIT.search(header)
+                if not unit and re.search(r"[（(]|元|币|镑|单位", header):
+                    continue
+                layout = (labels[0], indices[0], unit[1] if unit else None, len(cells))
             continue
         if not layout or len(cells) != layout[3]:
             continue
         label, index, unit, _ = layout
         segment = cells[label]
-        cell = re.fullmatch(rf"({_NUMBER})\s*({_AMOUNT})?", cells[index])
+        cell = re.fullmatch(rf"({_NUMBER})\s*({_MONEY})?", cells[index])
         if not segment or not cell or not (cell[2] or unit) or (cell[2] and unit and cell[2] != unit):
             continue
         row = _fact(doc, chunks, "分业务收入", segment, cell[1], cell[2] or unit, line)

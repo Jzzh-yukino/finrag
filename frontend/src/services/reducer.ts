@@ -180,6 +180,7 @@ function extractNodeMeta(
       (nested ? asOptionalStr(nested.mode) : undefined) ??
       'planner'
     return {
+      ...extractNodeMeta('retrieve', detail, state),
       plan: {
         mode,
         steps: stepsRaw as PlanStep[],

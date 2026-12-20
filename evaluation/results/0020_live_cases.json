@@ -1,0 +1,343 @@
+[
+  {
+    "case": "sync",
+    "question": "华曜新能2024年的营业收入是多少？",
+    "date": null,
+    "status": "done",
+    "route": "retrieve",
+    "expected": [
+      "642.31亿元"
+    ],
+    "answer": "华曜新能2024年的营业收入为642.31亿元 [c1]。",
+    "refusal": "",
+    "failure": null,
+    "steps": [],
+    "nodes": [
+      "understand_query",
+      "retrieve",
+      "generate",
+      "review_answer"
+    ],
+    "event": null,
+    "refs": [
+      "c1"
+    ],
+    "sources": [
+      "新能源-000-华曜新能-2024"
+    ],
+    "ms": 1059.5,
+    "usage": {
+      "prompt_tokens": 1112,
+      "completion_tokens": 90,
+      "total_tokens": 1202,
+      "llm_calls": 2
+    },
+    "model_calls": [
+      {
+        "stage": "generate",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 286
+      },
+      {
+        "stage": "review",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 916
+      }
+    ],
+    "trace_ok": true,
+    "tokens_ok": true,
+    "passed": true
+  },
+  {
+    "case": "sse",
+    "question": "华曜新能2024年的营业收入是多少？",
+    "date": "2024-12-31",
+    "status": "done",
+    "route": "retrieve",
+    "expected": [
+      "642.31亿元"
+    ],
+    "answer": "华曜新能2024年的营业收入是642.31亿元 [c1]。",
+    "refusal": null,
+    "failure": null,
+    "steps": [],
+    "nodes": [
+      "understand_query",
+      "retrieve",
+      "generate",
+      "review_answer"
+    ],
+    "event": "answer",
+    "refs": [
+      "c1"
+    ],
+    "sources": [
+      "新能源-000-华曜新能-2024"
+    ],
+    "ms": 1174.6,
+    "usage": {
+      "prompt_tokens": 1112,
+      "completion_tokens": 90,
+      "total_tokens": 1202,
+      "llm_calls": 2
+    },
+    "model_calls": [
+      {
+        "stage": "generate",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 286
+      },
+      {
+        "stage": "review",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 916
+      }
+    ],
+    "trace_ok": true,
+    "tokens_ok": true,
+    "passed": true
+  },
+  {
+    "case": "missing",
+    "question": "华曜新能2024年的总市值是多少？",
+    "date": null,
+    "status": "insufficient",
+    "route": "retrieve",
+    "expected": [],
+    "answer": "现有证据无法核实所问结论。",
+    "refusal": "answer_review_insufficient",
+    "failure": "evidence_gap",
+    "steps": [],
+    "nodes": [
+      "understand_query",
+      "retrieve",
+      "generate",
+      "review_answer",
+      "re_retrieve"
+    ],
+    "event": "refuse",
+    "refs": [],
+    "sources": [],
+    "ms": 1416.7,
+    "usage": {
+      "prompt_tokens": 1176,
+      "completion_tokens": 229,
+      "total_tokens": 1405,
+      "llm_calls": 2
+    },
+    "model_calls": [
+      {
+        "stage": "generate",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 339
+      },
+      {
+        "stage": "review",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 1066
+      }
+    ],
+    "trace_ok": true,
+    "tokens_ok": true,
+    "passed": true
+  },
+  {
+    "case": "pit",
+    "question": "华曜新能2024年的营业收入是多少？",
+    "date": "2023-12-31",
+    "status": "insufficient",
+    "route": "retrieve",
+    "expected": [],
+    "answer": "",
+    "refusal": "retrieval_empty",
+    "failure": "evidence_gap",
+    "steps": [],
+    "nodes": [
+      "understand_query",
+      "retrieve"
+    ],
+    "event": null,
+    "refs": [],
+    "sources": [],
+    "ms": 17.9,
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "llm_calls": 0
+    },
+    "model_calls": [],
+    "trace_ok": true,
+    "tokens_ok": true,
+    "passed": true
+  },
+  {
+    "case": "rank",
+    "question": "2024年新能源行业营业收入最高的是哪家公司？",
+    "date": null,
+    "status": "done",
+    "route": "aggregate",
+    "expected": [
+      "华曜能源",
+      "1035.56亿元"
+    ],
+    "answer": "2024年新能源行业合并营业收入最高的公司是华曜能源（1035.56亿元）[c1]。",
+    "refusal": "",
+    "failure": null,
+    "steps": [],
+    "nodes": [
+      "understand_query",
+      "aggregate"
+    ],
+    "event": null,
+    "refs": [
+      "c1"
+    ],
+    "sources": [
+      "新能源-010-华曜能源-2024"
+    ],
+    "ms": 14.5,
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0,
+      "llm_calls": 0
+    },
+    "model_calls": [],
+    "trace_ok": true,
+    "tokens_ok": true,
+    "passed": true
+  },
+  {
+    "case": "plan",
+    "question": "2024年新能源行业营业收入最高的公司是哪家？它当年的归母净利润是多少？",
+    "date": null,
+    "status": "done",
+    "route": "planner",
+    "expected": [
+      "华曜能源",
+      "134.96亿元"
+    ],
+    "answer": "2024年新能源行业营业收入最高的公司是华曜能源，指标为2024年合并营业收入和当年归母净利润[c1]。\n华曜能源2024年合并营业收入为1035.56亿元[c1]，当年归母净利润为134.96亿元[c1]。",
+    "refusal": null,
+    "failure": null,
+    "steps": [
+      [
+        "sql_aggregate",
+        "done"
+      ],
+      [
+        "hybrid_retrieve",
+        "done"
+      ],
+      [
+        "synthesize",
+        "done"
+      ]
+    ],
+    "nodes": [
+      "understand_query",
+      "plan",
+      "generate",
+      "review_answer"
+    ],
+    "event": "answer",
+    "refs": [
+      "c1"
+    ],
+    "sources": [
+      "新能源-010-华曜能源-2024"
+    ],
+    "ms": 2083.6,
+    "usage": {
+      "prompt_tokens": 1647,
+      "completion_tokens": 380,
+      "total_tokens": 2027,
+      "llm_calls": 3
+    },
+    "model_calls": [
+      {
+        "stage": "json",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 478
+      },
+      {
+        "stage": "generate",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 376
+      },
+      {
+        "stage": "review",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 1173
+      }
+    ],
+    "trace_ok": true,
+    "tokens_ok": true,
+    "passed": true
+  },
+  {
+    "case": "REV-ADV-04",
+    "answer": "现有证据无法核实所问结论。",
+    "detail": {
+      "status": "insufficient",
+      "reason": "answer_review_insufficient",
+      "revision_attempts": 0,
+      "initial_publishable": false,
+      "coverage": "none",
+      "revised": false,
+      "verdict_count": 1,
+      "failure_class": "evidence_gap",
+      "re_retrieved": false,
+      "new_evidence_count": 0,
+      "supported_count": 0,
+      "issue_count": 1,
+      "review_incomplete": false
+    },
+    "model_calls": [
+      {
+        "stage": "review",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 775
+      }
+    ],
+    "passed": true
+  },
+  {
+    "case": "web",
+    "trace": {
+      "route": "retrieve",
+      "status": "done",
+      "total_tokens": 1211,
+      "llm_calls": 2,
+      "total_ms": 1234.8,
+      "review_revised": false,
+      "endpoint": "/ask"
+    },
+    "model_calls": [
+      {
+        "stage": "generate",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 290
+      },
+      {
+        "stage": "review",
+        "http": 200,
+        "model": "deepseek-flash",
+        "tokens": 921
+      }
+    ],
+    "passed": true
+  }
+]
