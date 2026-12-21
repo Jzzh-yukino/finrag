@@ -11,6 +11,7 @@ from app.rag.documents.tables import (
     SCOPES,
     Cell,
     Table,
+    is_note_boundary,
     number_of,
     period_headers,
     scope_of,
@@ -138,7 +139,8 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                     contexts, _ = layout(_words(above, origin))
                     context = [
                         c for r in contexts for c in r
-                        if c.text and (unit_in_legend(c.text) or SCOPES.search(c.text))
+                        if c.text and (unit_in_legend(c.text) or SCOPES.search(c.text)
+                                       or is_note_boundary(c.text))
                     ]
                     title = next(
                         (line.strip() for line in text_above.splitlines()
@@ -158,6 +160,12 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                         last_native_unit = (page.page_number, col_count, last_native_unit[2])
                     elif title:
                         last_native_unit = None
+                    if native_tail and not previous_bottom and not title:
+                        rows = _join_correction_prefix(native_tail, page, top, text_above, rows)
+                        if not rows:
+                            native_tail = None
+                            previous_bottom = tab.bbox[3]
+                            continue
                     aligned = _continue_native(
                         native_tail, page, top, text_above, rows,
                     ) if not previous_bottom and not title else []
@@ -210,6 +218,8 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                 )
                 scan, anchors = None, None
                 continue
+            if any(is_note_boundary(c.text) for r in rows[:10] for c in r):
+                continuation = False
             if continuation and scan is not None and anchors and len(anchors) == len(columns):
                 scan.rows.extend(rows)
             else:
@@ -324,10 +334,49 @@ def _scanned_statement(cells: list[Cell], boundary: float) -> Cell | None:
     return None
 
 
+def _join_correction_prefix(
+    previous: _NativeTail, page: Page, top: float, text_above: str, rows: list[list[Cell]],
+) -> list[list[Cell]]:
+    """Move only the continuation before the next period back under its original headers."""
+    if (previous.page.page_number + 1 != page.page_number or top > page.height * 0.16
+            or previous.bottom < previous.page.height * 0.86 or not rows or not rows[0]
+            or not rows[0][0].text or any(c.text.strip() for c in rows[0][1:])):
+        return rows
+    tail = previous.table.rows[-1]
+    label = "".join((tail[0].text + rows[0][0].text).split())
+    if not re.fullmatch(
+        r"(?:其中[：:])?归属于母公司(?:所有者|股东)的?净利润[（(]扣非[前后][）)]", label,
+    ):
+        return rows
+    for row in reversed(previous.table.rows):
+        if period_headers(row):
+            return rows
+        if {"更正前", "更正后"} <= {c.text.strip() for c in row}:
+            break
+    else:
+        return rows
+    prefix = previous.page.filter(lambda obj: obj.get("bottom", top) <= top)
+    if not _same_page_header(prefix.extract_text() or "", text_above):
+        return rows
+    stop = next((i for i, row in enumerate(rows) if period_headers(row)), len(rows))
+    for row in rows[:stop]:
+        if len(row) != len(tail):
+            return rows
+        for cell, ref in zip(row, tail):
+            span, base = _x_span(cell), _x_span(ref)
+            if not span or not base or any(abs(a - b) > 6 for a, b in zip(span, base)):
+                return rows
+    tail[0].text = label
+    tail[0].continuation = rows[0][0].location
+    previous.table.rows.extend(rows[1:stop])
+    return rows[stop:]
+
+
 def _continue_native(
     previous: _NativeTail | None, page: Page, top: float, text_above: str, rows: list[list[Cell]],
 ) -> list[list[Cell]]:
-    if not previous or not previous.grid or previous.page.page_number + 1 != page.page_number:
+    if (not previous or not previous.grid or previous.page.page_number + 1 != page.page_number
+            or is_note_boundary(text_above)):
         return []
     if any(period_headers(row) for row in rows[:4]):
         return []

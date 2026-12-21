@@ -106,6 +106,25 @@ _ROW_PREFIX = re.compile(
     r"^(?:[一二三四五六七八九十]+[、.]|[1-9][0-9]?[.．、](?=\s*[一-龥])"
     r"|其中[：:]|加[：:]|減[：:]|减[：:])\s*",
 )
+_NOTE_TITLE = re.compile(
+    r"(?:财务|財務)?(?:报表附注|報表附註)|notes to (?:the )?(?:consolidated )?financial statements",
+    re.IGNORECASE,
+)
+_OTHER_ENTITY = re.compile(
+    r"(?:子公司|联营企业|聯營企業|合营企业|合營企業|被投资单位).{0,24}"
+    r"(?:财务信息|財務資料|财务报表|財務報表|资产负债表|資產負債表|利润表|利潤表|抵消前)"
+    r"|(?:financial (?:information|statements)|balance sheets?) of .{0,40}"
+    r"(?:subsidiar|associate|joint venture)|(?:subsidiar\w*|associate|joint venture).{0,24}"
+    r"(?:financial statements|balance sheets?|financial information)"
+    r"|(?:集团|集團)内.{0,16}(?:抵消|抵銷)前", re.IGNORECASE,
+)
+
+
+_GROUP_STATEMENT = re.compile(
+    r"(?:\bgroup\s*[-–—:|]?\s*|^)(?:balance sheets?|income statements?|cash flow statements?|"
+    r"statements? of (?:income|comprehensive income|financial position|cash flows?|"
+    r"changes in equity|operations|profit or loss))[a-z]?$", re.IGNORECASE,
+)
 _NEGATIVE_SIGN_NOTE = re.compile(
     r"\s*[（(](?:净亏损|淨虧損|亏损总额|虧損總額|亏损|虧損|损失|損失)以\s*[“\"]?\s*[－−-]\s*[”\"]?"
     r"\s*号\s*填\s*列[）)]$",
@@ -229,6 +248,7 @@ class Cell:
     uncertain: bool = False
     indent: float = 0
     bold: bool = False
+    continuation: dict | None = None
 
 
 @dataclass
@@ -240,6 +260,11 @@ class Table:
     html_index: int | None = None
     is_worksheet: bool = False
     inherited_context: list[Cell] = field(default_factory=list)
+    usd_evidence: list[Cell] = field(default_factory=list)
+
+
+def is_note_boundary(text: str) -> bool:
+    return bool(_NOTE_TITLE.search(text) or _OTHER_ENTITY.search(text))
 
 
 def scope_of(text: str) -> str:
@@ -304,13 +329,14 @@ def period_headers(
             _extract_year(c.text) for c in row[1:] if _clean_text(c.text)
         ) else {}
     non_empty_rest = [
-        (i, _clean_text(c.text)) for i, c in enumerate(row[1:], 1) if _clean_text(c.text)
+        (i, _clean_text(c.text)) for i, c in enumerate(row[1:], 1)
+        if c is not row[0] and _clean_text(c.text)
     ]
     all_period_or_aux = all(i in found or _AUX_COLUMN.fullmatch(txt) for i, txt in non_empty_rest)
     label_is_header = (
         not cleaned_label
         or cleaned_label.casefold() in _LABEL_HEADERS
-        or bool(unit_in_legend(cleaned_label))
+        or html_unit_legend(cleaned_label)
     )
     if label_is_header and (all_period_or_aux or (len(found) >= 1 and len(found) == len(non_empty_rest))):
         return found
@@ -378,13 +404,93 @@ def primary_scope(values: list[dict]) -> str:
     return ""
 
 
+def _group_evidence(tables: list[Table], correction: bool, metadata: dict) -> dict[int, list[Cell]]:
+    """Only sibling statements may inherit a uniquely supported group basis."""
+    evidence: dict[int, list[Cell]] = {}
+    companions = []
+    mixed = metadata.get("scope") == "母公司" or any(
+        info.get("scope") == "母公司" for key in ("excel_sheets", "html_tables")
+        for info in metadata.get(key, {}).values()
+    )
+    for index, table in enumerate(tables):
+        if not table.is_worksheet and not correction:
+            continue
+        headings = [*table.context, *(row[0] for row in table.rows[:8] if row and row[0].text)]
+        titles = [table.section, *(c.text for c in headings)]
+        if any(is_note_boundary(part) for part in titles):
+            continue
+        if any(scope_of(part) == "母公司" for part in titles):
+            mixed = True
+            continue
+        if table.is_worksheet:
+            for c in headings:
+                match = _GROUP_STATEMENT.search(_clean_text(c.text))
+                if match and not c.uncertain:
+                    if match[0].lower().startswith("group"):
+                        evidence[index] = [c]
+                    else:
+                        companions.append(index)
+                    break
+        if not correction:
+            continue
+        # Parent-attributable and minority amounts together identify a group
+        # statement even when the correction notice omits its original title.
+        labels = {re.sub(r"\s+", "", row[0].text): row[0]
+                  for row in table.rows if row and not row[0].uncertain}
+        parent = next((c for name, c in labels.items() if re.search(
+            r"归属于母公司(?:股东|所有者)(?:的)?(?:权益|净利润)", name,
+        )), None)
+        minority = next((c for name, c in labels.items()
+                         if name in {"少数股东权益", "少数股东损益"}), None)
+        if parent and minority:
+            evidence[index] = [parent, minority]
+        elif any({"更正前", "更正后"} <= {c.text.strip() for c in row} for row in table.rows):
+            companions.append(index)
+    if evidence and not mixed:
+        basis = next(iter(evidence.values()))
+        for index in companions:
+            evidence.setdefault(index, basis)
+    return evidence
+
+
+_COLUMN_SCOPE = {
+    "合并": "合并", "合併": "合并", "集团": "合并", "本集团": "合并",
+    "公司": "母公司", "母公司": "母公司", "本公司": "母公司", "本行": "母公司",
+}
+
+
+def _parallel_scopes(row: list[Cell], periods: dict[int, Cell]) -> dict[int, Cell]:
+    """Only interpret standalone 公司 in a paired group/company heading."""
+    cells = [c for c in row if _clean_text(c.text) in _COLUMN_SCOPE]
+    if {_COLUMN_SCOPE[_clean_text(c.text)] for c in cells} != {"合并", "母公司"}:
+        return {}
+    if any(c.uncertain for c in cells):
+        return {}
+    if all(i < len(row) and _clean_text(row[i].text) in _COLUMN_SCOPE for i in periods):
+        return {i: row[i] for i in periods}
+    # PDF layout sometimes places the first right-aligned qualifier in column zero.
+    aligned = {}
+    for i, period in periods.items():
+        box = period.location.get("bbox")
+        matches = [c for c in cells if box and c.location.get("bbox")
+                   and abs(c.location["bbox"][2] - box[2]) <= 5]
+        if len(matches) != 1:
+            return {}
+        aligned[i] = matches[0]
+    return aligned
+
+
 def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
     out = []
     declared_end = ""
     if metadata.get("fiscal_year_end"):
         cutoff = date.fromisoformat("2000-" + metadata["fiscal_year_end"])
         declared_end = f"{cutoff.month}月{cutoff.day}日"
-    for table in tables:
+    correction = bool(
+        metadata.get("document_type") == "correction" or metadata.get("supersedes_document_id")
+    )
+    group_sources = _group_evidence(tables, correction, metadata)
+    for table_idx, table in enumerate(tables):
         html_info = metadata.get("html_tables", {}).get(str(table.html_index), {})
         sheet_scope = metadata.get("excel_sheets", {}).get(table.section, {}).get("scope", "") \
             if table.is_worksheet else ""
@@ -394,24 +500,32 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
         period_captions: dict[int, Cell] | None = None
         column_periods: dict[int, Cell] = {}
         column_context: dict[int, list[Cell]] = {}
+        scope_headers: dict[int, Cell] = {}
         column_percent: set[int] = set()
         group_label = ""
         group_cell = None
         indented_group = False
         year_end = ""
         currency = html_info.get("currency") or metadata.get("currency", "")
-        correction = bool(
-            metadata.get("document_type") == "correction"
-            or metadata.get("supersedes_document_id")
-        )
+        usd_evidence = table.usd_evidence if not currency else []
+        if usd_evidence:
+            currency = "USD"
+        group_evidence = group_sources.get(table_idx, [])
         for row_idx, row in enumerate(table.rows):
             label = _clean_text(row[0].text) if row else ""
             inline_years = {}
-            if table.html_index is not None and label.casefold() in {"", "item", "period", "项目", "項目"}:
+            if table.html_index is not None and (
+                label.casefold() in {"", "item", "period", "项目", "項目"} or html_unit_legend(label)
+            ):
                 groups = {i: c for i, c in enumerate(row[1:], 1)
-                          if _PERIOD_GROUP.match(_clean_text(c.text))}
+                          if c is not row[0] and _PERIOD_GROUP.match(_clean_text(c.text))}
                 if groups:
-                    period_captions = {i: c for i, c in groups.items() if _statement_period(c.text)}
+                    period_captions = {
+                        i: c for i, c in groups.items()
+                        if _statement_period(c.text) or _clean_text(c.text).casefold() == "year ended"
+                    }
+                    if label and html_unit_legend(label):
+                        context.append(row[0])
                     inline_years = {i: c for i, c in period_captions.items() if _extract_year(c.text)}
                     if not inline_years:
                         periods = {}
@@ -426,6 +540,9 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 periods = found if period_captions is None else {
                     i: c for i, c in found.items() if i in column_periods
                 }
+                if (table.html_index is not None and not row[0].uncertain
+                        and re.match(r"^(?:fiscal )?years? ended\b", label, re.IGNORECASE)):
+                    column_periods = dict.fromkeys(periods, row[0])
                 # Propagate merged period header cells across trailing empty columns when the
                 # immediately following row provides sub-column qualifiers (e.g., 更正前/影响数/更正后).
                 if (not table.html_index and not table.is_worksheet
@@ -456,6 +573,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 )
                 period_captions = None
                 column_context = {}
+                scope_headers = _parallel_scopes(table.rows[row_idx - 1], periods) if row_idx else {}
                 column_percent = {
                     i for i, c in periods.items() if _PERCENT_COLUMN.search(_clean_text(c.text))
                 }
@@ -467,6 +585,9 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 continue
             if any(_clean_text(c.text) for c in row):
                 period_captions = None
+            if periods and (paired := _parallel_scopes(row, periods)):
+                scope_headers = paired
+                continue
             # Column qualifier / restatement sub-header row
             if periods and any(_clean_text(c.text) for c in row[1:]) and all(
                 not _clean_text(c.text)
@@ -632,18 +753,45 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     }
                     if (currency and currency != code) or (declared and declared != {code}):
                         unit = ""
-                nearby = " ".join([table.section, *[_clean_text(c.text) for c in headers]])
-                scope = scope_of(period.text) or scope_of(table.section) or sheet_scope
-                if not scope and table.infer_scope_from_context:
-                    scope = scope_of(nearby)
-                scope = scope or html_info.get("scope") or metadata.get("scope", "")
+                # A subsidiary can itself publish consolidated figures. Its scope is
+                # never interchangeable with the filing entity's consolidated scope.
+                nearby = " ".join([table.section, *(_clean_text(c.text) for c in headers)])
+                scope = ""
+                inferred_scope = False
+                isolated_scope = is_note_boundary(nearby)
+                if not _OTHER_ENTITY.search(nearby):
+                    scope = scope_of(period.text)
+                    if not _NOTE_TITLE.search(nearby):
+                        if i in scope_headers:
+                            scope = _COLUMN_SCOPE[_clean_text(scope_headers[i].text)]
+                        elif re.search(r"合[并併]及公司", table.section) and not scope:
+                            isolated_scope = True
+                        else:
+                            scope = scope or scope_of(table.section) or sheet_scope
+                        if not isolated_scope and not scope and table.infer_scope_from_context:
+                            scope = scope_of(nearby)
+                        if not isolated_scope:
+                            scope = scope or html_info.get("scope") or metadata.get("scope", "")
+                        if not isolated_scope and not scope and group_evidence and not SCOPES.search(nearby):
+                            scope = "合并"
+                            inferred_scope = True
                 period_year = _extract_year(period.text)
                 supporting = [period.location, label_cell.location, *(c.location for c in extra_label_cells)]
+                if i in scope_headers:
+                    supporting.append(scope_headers[i].location)
+                if label_cell.continuation:
+                    supporting.append(label_cell.continuation)
                 if uses_group and group_cell is not None:
                     supporting.append(group_cell.location)
                 supporting.extend(c.location for c, match in units if match)
+                if (usd_evidence and unit and any(
+                    match and not unit_in_legend(c.text) for c, match in units
+                )):
+                    supporting.extend(c.location for c in usd_evidence)
                 supporting.extend(c.location for c in col_headers if c is not period)
                 supporting.extend(c.location for c in headers if SCOPES.search(c.text))
+                if inferred_scope:
+                    supporting.extend(c.location for c in group_evidence)
                 version_tag = _version_tag(qualifiers, correction_doc=correction)
                 restated = [
                     c for c in qualifiers
@@ -652,6 +800,13 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 supporting.extend(c.location for c in restated)
                 is_restated = version_tag == "after_restatement"
                 period_text = _clean_text(period.text)
+                if correction:
+                    combined = re.fullmatch(
+                        r"(\d{4})年(?:12月31日|6月30日)[和及]\1年(年?年度|半年度)",
+                        re.sub(r"\s+", "", period_text),
+                    )
+                    if combined:
+                        period_text = combined[1] + ("年上半年" if combined[2] == "半年度" else "年度")
                 forecast = re.search(r"预计|預計|预测|預測|展望|预算|預算|\b(?:forecast|budget|outlook|guidance)\b",
                                      " ".join([table.section, *(_clean_text(c.text) for c in qualifiers)]),
                                      re.IGNORECASE)
@@ -664,6 +819,13 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     if caption_cell is not None
                     else _statement_period(period.text)
                 )
+                if caption_cell and _clean_text(caption_cell.text).casefold() == "year ended":
+                    caption = _statement_period("year ended " + period.text)
+                if (not caption and caption_cell and not caption_cell.uncertain
+                        and re.match(r"^(?:fiscal )?years? ended\b", _clean_text(caption_cell.text), re.IGNORECASE)
+                        and _is_date_header(period.text)
+                        and (mdy := _DATE_MDY.fullmatch(_clean_text(period.text)))):
+                    caption = ("year", f"{_MONTH_ABBR[mdy[1].lower()]}月{int(mdy[2])}日")
                 if caption is not None and period_year:
                     period_kind, period_end = caption
                     if caption_cell is not None:
@@ -676,7 +838,8 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     **({"period_end": period_end, "period_kind": period_kind} if period_end else {}),
                     "year": int(period_year) if period_year else None,
                     "value": value, "raw": cell.text, "unit": unit, "scope": scope,
-                    "uncertain": cell.uncertain or period.uncertain or label_cell.uncertain
+                    "uncertain": len(metric.strip()) < 2 or (isolated_scope and not scope)
+                    or cell.uncertain or period.uncertain or label_cell.uncertain
                     or any(c.uncertain for c, match in units if match) or value is None
                     or len(cell_periods[id(cell)]) > 1,
                     "prediction": bool((column_forecast or forecast) and not explicit_actual),
@@ -686,7 +849,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 })
     default_scope = metadata.get("scope") or primary_scope(out)
     for row in out:
-        if row["prediction"] and not row["scope"]:
+        if row["prediction"] and not row["scope"] and not row["uncertain"]:
             row["scope"] = default_scope
     return out
 

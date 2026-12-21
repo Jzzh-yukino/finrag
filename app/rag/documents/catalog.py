@@ -19,7 +19,7 @@ from app.rag.documents.tables import extract_values, number_of
 from app.rag.documents.unified import sync_disclosure
 from app.rag.units import MONEY_CODES
 
-PARSER_VERSION = 7
+PARSER_VERSION = 9
 parser: DocumentParser = LocalDocumentParser()
 _VALUE_PARSER_VERSION = 1
 _HTML_PERIOD_PARSER_VERSION = 5

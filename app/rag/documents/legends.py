@@ -48,7 +48,10 @@ UNIT = re.compile(
 )
 INLINE_UNIT = re.compile(rf"(?:元/股|{_UNITS})$")
 _AMOUNT_PREFIX = re.compile(rf"^(\(?[+-]?)\s*({_PREFIX})\s*", re.IGNORECASE)
-_UNQUALIFIED = re.compile(r"^in\s+(thousand|million|billion|100 million)s?(?:,.*)?$", re.IGNORECASE)
+_UNQUALIFIED = re.compile(
+    r"(?:years?\s+ended\s+\()?(?:in\s+)?(thousand|million|billion|100 million)s?"
+    r"(?:\s+of dollars)?(?:,\s*(?:except|unless|unaudited|audited)\b.*)?", re.IGNORECASE,
+)
 _QUALIFIED_CN_CURRENCY = re.compile(
     rf"(?:人民币|港元|港币|美元|美金|欧元|日元|英镑)\s*(?:{'|'.join(sorted({'亿', '十亿', '百万', '万', '千', ''}, key=len, reverse=True))})(?:元|港元|港币|美元|美金|欧元|日元|英镑)?$"
 )

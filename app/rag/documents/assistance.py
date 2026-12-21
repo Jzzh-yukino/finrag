@@ -93,6 +93,7 @@ _FULLWIDTH_TABLE = str.maketrans("％／（）［］－−–—，：；　", "
 # Traditional Chinese, and English. Distinct metrics (e.g. 营业收入 vs 主营业务收入,
 # 净利润 vs 归母净利润, 基本每股收益 vs 稀释每股收益) stay in separate groups.
 EXACT_ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("销售收入", "sales revenue"),
     (
         "营业收入", "营收", "总收入",
         "revenue", "revenues", "total revenue", "total revenues",
@@ -162,6 +163,8 @@ EXACT_ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
     ),
     ("总资产", "资产总计", "资产合计", "total assets"),
     ("总负债", "负债合计", "负债总计", "total liabilities"),
+    ("流动资产合计", "流动资产", "流动资产总额", "total current assets", "current assets"),
+    ("流动负债合计", "流动负债", "流动负债总额", "total current liabilities", "current liabilities"),
     (
         "所有者权益合计", "股东权益合计", "权益总额", "总权益", "净资产",
         "total equity", "total shareholders' equity", "total stockholders' equity",
@@ -196,6 +199,7 @@ EXACT_ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
         "cash flows from financing activities",
     ),
     ("存货", "inventory", "inventories"),
+    ("存货变动", "存货变化", "changes in inventories", "change in inventories"),
     ("应收账款", "贸易应收款项", "accounts receivable", "trade receivables"),
     ("应付账款", "贸易应付款项", "accounts payable", "trade payables"),
     (
@@ -257,6 +261,65 @@ def to_simplified(text: str) -> str:
         return ""
     out = text.translate(_FULLWIDTH_TABLE).translate(_T2S_TABLE).casefold()
     return " ".join(out.split())
+
+
+# Search vocabulary only. These phrases may improve recall but cannot establish
+# an exact alias, select a number, or change the question used for verification.
+_SEARCH_ENGLISH = {
+    **{alias: tuple(term for term in group if term.isascii())[:3]
+       for group in EXACT_ALIAS_GROUPS for alias in group if not alias.isascii()},
+    "收入": ("revenue", "sales"),
+    "销售收入": ("sales", "revenue"),
+    "净营收": ("net revenue", "net sales"),
+    "经营收入": ("operating revenue",),
+    "销售及其他经营收入": ("sales and other operating revenue",),
+    "收入及其他收益": ("revenues and other income",),
+    "销售毛利": ("gross profit on sales",),
+    "毛利额": ("gross profit", "gross margin"),
+    "税后收益": ("income after taxes",),
+    "净损益": ("net income", "net loss"),
+    "重组费用": ("restructuring charges",),
+    "重组及其他费用": ("restructuring and other charges",),
+    "流动资产": ("current assets",),
+    "流动负债": ("current liabilities",),
+    "资产总额": ("total assets",),
+    "负债总额": ("total liabilities",),
+    "商誉": ("goodwill",),
+    "受限现金": ("restricted cash",),
+    "现金及存款": ("cash and deposits",),
+    "应收款项": ("receivables",),
+    "不动产": ("property plant and equipment",),
+    "经营活动": ("operating activities", "net cash provided"),
+    "投资活动": ("investing activities",),
+    "筹资活动": ("financing activities",),
+    "现金股利": ("cash dividends",),
+    "员工费用": ("employee expenses", "employee benefits"),
+    "补助收入": ("grants", "grant income"),
+    "交易收入": ("income from transactions",),
+    "交易费用": ("expenses from transactions",),
+    "商品和服务": ("goods and services",),
+    "净经营结余": ("net operating balance",),
+    "净结果": ("net result",),
+    "非控制性权益": ("noncontrolling interests",),
+    "权益法": ("equity affiliates", "equity method"),
+    "原油": ("crude oil",),
+    "采购额": ("purchases",),
+    "勘探费用": ("exploration expenses", "dry holes"),
+    "上游业务": ("upstream earnings",),
+    "分部": ("segment",),
+    "原因": ("due to", "driven by"),
+}
+_SEARCH_PATTERN = re.compile("|".join(map(re.escape, sorted(_SEARCH_ENGLISH, key=len, reverse=True))))
+
+
+def english_search_terms(question: str) -> list[str]:
+    """Match longest Chinese terms first, preserving distinct calculation operands."""
+    normalized = to_simplified(question)
+    terms = dict.fromkeys(
+        phrase for match in _SEARCH_PATTERN.finditer(normalized)
+        for phrase in _SEARCH_ENGLISH[match[0]] if phrase not in normalized
+    )
+    return list(terms)[:12]
 
 
 def is_authorized(documents: list[dict]) -> bool:

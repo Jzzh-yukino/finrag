@@ -31,6 +31,18 @@ _HTML_STATEMENT_HEADING = re.compile(
     re.IGNORECASE,
 )
 _CELL_CLEAN = str.maketrans({"\u00a0": " ", "\u200b": "", "\ufeff": ""})
+_SEC_FORM = re.compile(r"form\s+10\s*[-–‑]\s*[kq](?:/a)?", re.IGNORECASE)
+_USD_DECLARATION = re.compile(
+    r"(?:\b(?:all (?:dollar )?amounts|financial statements|figures|dollar amounts)"
+    r"\s+(?:are |have been )?(?:(?:expressed|presented|reported|stated|shown) )?in\s+"
+    r"|(?:reporting|presentation) currency (?:is |:\s*)?(?:the )?|^)"
+    r"(?:u\.?s\.? dollars?|USD)\b(?=$|[.,;]|\s+(?:unless|except))", re.IGNORECASE,
+)
+_NON_USD = re.compile(
+    r"\b(?:CAD|AUD|NZD|HKD|EUR|GBP|CNY|RMB|JPY|SGD|euros?|"
+    r"(?:Canadian|Australian|Singapore|Hong Kong|New Zealand) dollars?)\b|(?:HK|CA|AU|C|A)\$|[€£¥]",
+    re.IGNORECASE,
+)
 
 
 def _clean_cell(text: str) -> str:
@@ -205,6 +217,34 @@ def _html_narrative_heading(node: Tag, text: str) -> bool:
     return bold is not None and _html_text(bold) == text
 
 
+def _apply_usd_evidence(tables: list[Table], blocks: list[Cell]) -> None:
+    form = next((c for c in blocks if _SEC_FORM.fullmatch(c.text)), None)
+    declaration = next((c for c in blocks if _USD_DECLARATION.search(c.text)), None)
+    if not (form or declaration) or any(
+        _NON_USD.search(c.text) and re.search(
+            r"reporting currency|presentation currency|(?:all amounts|financial statements).{0,40}\bin\b",
+            c.text, re.IGNORECASE,
+        ) for c in blocks
+    ):
+        return
+    for table in tables:
+        if table.html_index is None:
+            continue
+        cells = [*table.context, *(c for row in table.rows for c in row if c.text)]
+        if any(_NON_USD.search(c.text) for c in cells):
+            continue
+        if declaration:
+            table.usd_evidence = [declaration]
+        elif form:
+            # A form identifies the jurisdiction, not a scale or even a currency.
+            # Require a dollar marker on this table in addition to the cover.
+            marker = next((c for c in cells if re.search(
+                r"^(?:\(?\s*)?(?:US)?\$|(?:thousands|millions|billions) of dollars\b", c.text, re.IGNORECASE,
+            )), None)
+            if marker:
+                table.usd_evidence = [form, marker]
+
+
 def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell]) -> list[Table]:
     from bs4 import BeautifulSoup
 
@@ -216,6 +256,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
         raw = data
     soup = BeautifulSoup(raw, "html.parser")
     tables = []
+    blocks: list[Cell] = []
     section = ""
     narrative = _ParagraphContext()
     context = []
@@ -248,6 +289,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                 continue
             index += 1
             block = Cell(text, _html_block_location(node, index))
+            blocks.append(block)
             if node.name == "div" and _HTML_STATEMENT_HEADING.fullmatch(text):
                 section = text
                 start_narrative(block, node.parent)
@@ -282,6 +324,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                 continue
             section = _html_text(node)
             heading = Cell(section, _html_block_location(node, index))
+            blocks.append(heading)
             start_narrative(heading, node.parent)
             context = [heading]
             inferred_heading = False
@@ -290,6 +333,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
             if not _html_visible(node):
                 continue
             paragraph = Cell(_html_text(node), _html_block_location(node, index))
+            blocks.append(paragraph)
             context.append(paragraph)
             if _html_narrative_heading(node, paragraph.text):
                 start_narrative(paragraph, node.parent)
@@ -330,10 +374,21 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
             rows.append([grid.get((r, c), Cell("", {})) for c in range(1, width + 1)])
         tables.append(Table(table_section, rows, context, html_index=ordinal))
         context = []
+        # SEC filings sometimes place the statement heading in a one-cell
+        # layout table. Preserve its original coordinates and consume it once.
+        unique = {id(c): c for row in rows for c in row if c.text}
+        if len(unique) == 1 and _html_visible(node):
+            title = next(iter(unique.values()))
+            if _HTML_STATEMENT_HEADING.fullmatch(_clean_cell(title.text)):
+                section = title.text
+                context = [title]
+                inferred_heading = True
+                continue
         if inferred_heading:
             section = ""
             start_narrative()
             inferred_heading = False
+    _apply_usd_evidence(tables, blocks)
     return tables
 
 

@@ -278,6 +278,7 @@ async def hybrid_search(
     *, as_of_date: date | None = None, document_id: str | None = None,
     industries: list[str] | None = None, detail: dict | None = None,
     target_company: str | None = None,
+    english_terms: list[str] | None = None,
 ) -> list[dict]:
     from app.rag.ingest import embed_query, embed_query_async
 
@@ -295,6 +296,10 @@ async def hybrid_search(
     strategy = fusion_strategy()
     candidates = settings.rerank_candidates if strategy == "rrf_rerank" else 0
     weights = await keyword_weights(question)
+    # A document filter already pins the issuer. Search the translations alone
+    # so repeated company/year tokens cannot overwhelm the English BM25 hits.
+    phrases = english_terms if document_id else None
+    translated: list[dict] = []
 
     async def recall(company: str | None, target: list[int]) -> tuple[list[dict], list[dict]]:
         filters = {
@@ -302,11 +307,16 @@ async def hybrid_search(
             "document_id": document_id, "company": company, "years": target,
             "industries": industries,
         }
-        vector, keyword = await asyncio.gather(
+        k = max(settings.retrieve_keyword_k, candidates)
+        searches = [
             store.vector_search(qv, top_k=max(top_k, settings.retrieve_top_k, candidates), **filters),
-            store.keyword_search(question, top_k=max(settings.retrieve_keyword_k, candidates),
-                                 weights=weights, **filters),
-        )
+            store.keyword_search(question, top_k=k, weights=weights, **filters),
+        ]
+        if phrases:
+            searches.append(store.keyword_search(" ".join(phrases), top_k=k, **filters))
+        vector, keyword, *extra = await asyncio.gather(*searches)
+        if extra:
+            translated.extend(extra[0])
         return vector, keyword
 
     vw = 0.0 if settings.embedding_mode == "mock" else settings.vector_weight
@@ -322,6 +332,8 @@ async def hybrid_search(
             strategy = "rrf"
         ranked = balance(ranked, companies, top_k)
     rows = ranked[:top_k]
+    if phrases and translated:
+        rows = _include_english_hits(rows, translated, phrases, years, top_k)
     for i, item in enumerate(rows, 1):
         item["citation_id"] = f"c{i}"
         item["anchor"] = companies[0] if len(companies) == 1 else None
@@ -335,3 +347,37 @@ async def hybrid_search(
             per_entity_counts={c: sum(r.get("company") == c for r in rows) for c in companies},
         )
     return rows
+
+
+def _include_english_hits(
+    rows: list[dict], translated: list[dict], phrases: list[str], years: list[int], top_k: int,
+) -> list[dict]:
+    """Reserve up to a third of the context for distinct English phrase hits."""
+    pattern = re.compile(r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, phrases)) + r")(?![a-z0-9])",
+                         re.IGNORECASE)
+    matches = [row for row in translated if pattern.search(" ".join(row["text"].split()))]
+    if not matches:
+        return rows
+    # Prefer rows citing the requested year over a bare heading or comparative.
+    matches.sort(key=lambda r: not any(str(y) in r["text"] for y in years))
+    chosen = {}
+    for row in matches:
+        key = row["source"], row["chunk_index"]
+        chosen.setdefault(key, row)
+        if len(chosen) >= max(1, top_k // 3):
+            break
+    # Preserve the order of existing hits, including any already ranked first.
+    remaining = top_k - len(chosen)
+    kept = []
+    for row in rows:
+        key = row["source"], row["chunk_index"]
+        if key in chosen:
+            chosen.pop(key)
+        elif remaining:
+            remaining -= 1
+        else:
+            continue
+        kept.append(row)
+    # Raw BM25 scores are not comparable to fused scores.
+    floor = rows[-1]["score"] if rows else 0.0
+    return kept + [{**r, "via": ["keyword"], "score": floor} for r in chosen.values()]

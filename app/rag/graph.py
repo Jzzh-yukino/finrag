@@ -25,6 +25,7 @@ from app.rag.aggregate import (
 )
 from app.rag.answer_review import DraftReview, MissingSlot, finalize_answer
 from app.rag.as_of import split_cutoff
+from app.rag.documents.assistance import english_search_terms
 from app.rag.evidence import chunk_identity, model_allowed
 from app.rag.llm import get_llm
 from app.rag.planner import (
@@ -249,10 +250,14 @@ async def _search_scoped_documents(
     detail: dict,
 ) -> list[dict]:
     """Run hybrid retrieval strictly scoped to selected authorized document IDs."""
+    terms = english_search_terms(query)
+    if terms:
+        detail["english_search_terms"] = terms
     if len(allowed_doc_ids) == 1:
         return await hybrid_search(
             query,
             document_id=allowed_doc_ids[0],
+            english_terms=terms,
             industries=[],
             top_k=top_k,
             as_of_date=as_of_date,
@@ -263,6 +268,7 @@ async def _search_scoped_documents(
         hybrid_search(
             query,
             document_id=doc_id,
+            english_terms=terms,
             industries=[],
             top_k=top_k,
             as_of_date=as_of_date,

@@ -1497,12 +1497,15 @@ BT /F1 12 Tf 365 260 Td (100) Tj ET"""
     assert location["bbox"] == [245, 120, 350, 150]
 
 
-def _native_pdf(*streams: bytes) -> bytes:
+def _native_pdf(*streams: bytes, chinese: bool = False) -> bytes:
     pages = " ".join(f"{4 + 2*i} 0 R" for i in range(len(streams)))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         f"<< /Type /Pages /Kids [{pages}] /Count {len(streams)} >>".encode(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        (b"<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H "
+         b"/DescendantFonts [<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light "
+         b"/CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>] >>"
+         if chinese else b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
     ]
     for i, operators in enumerate(streams):
         objects.extend([
@@ -1523,6 +1526,44 @@ def _native_pdf(*streams: bytes) -> bytes:
     return raw + (
         f"trailer\n<< /Root 1 0 R /Size {len(objects)+1} >>\nstartxref\n{xref}\n%%EOF\n"
     ).encode()
+
+
+@pytest.mark.parametrize("boundary", [240, 270])
+def test_split_correction_keeps_previous_period_only_for_aligned_columns(boundary):
+    from evaluation.harness import InMemoryDisclosureCatalog
+
+    def grid(top, edge, rows):
+        bottom = top - 30 * len(rows)
+        lines = [f"{x} {bottom} m {x} {top} l S" for x in (30, edge, 350, 470)]
+        for i in range(len(rows) + 1):
+            y = top - 30 * i
+            lines.append(f"30 {y} m 470 {y} l S")
+        for i, row in enumerate(rows):
+            for x, text in zip((35, edge + 5, 355), row):
+                if text:
+                    raw = text.encode("utf-16-be").hex()
+                    lines.append(f"BT /F1 10 Tf {x} {top - 20 - i*30} Td <{raw}> Tj ET")
+        return "\n".join(lines).encode()
+
+    original = _native_pdf(
+        grid(120, 240, [("项目", "2022年", "2022年"), ("", "更正前", "更正后"),
+                        ("归属于母公司所有者的净利润（扣非", "80", "81")]),
+        grid(360, boundary, [("前）", "", ""), ("归属于母公司所有者的净利润（扣非后）", "70", "71"),
+                             ("项目", "2021年", "2021年"), ("", "更正前", "更正后"),
+                             ("净利润", "60", "61")]),
+        chinese=True,
+    )
+    catalog = InMemoryDisclosureCatalog()
+    catalog.import_bytes("correction.pdf", original, {})
+    assert any(v["year"] == 2021 and v["value"] == "61" for v in catalog.values)
+    matches = [v for v in catalog.values if v["value"] == "71"]
+    if boundary != 240:
+        assert not matches
+        return
+    row, = matches
+    assert row["year"] == 2022 and row["version_tag"] == "after_restatement"
+    assert row["location"]["page"] == 2
+    assert 1 in {h["page"] for h in row["location"]["headers"]}
 
 
 def test_native_pdf_continues_only_the_matching_statement(tmp_path, client):

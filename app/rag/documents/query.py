@@ -218,20 +218,39 @@ def _distinct(rows: list[dict]) -> list[dict]:
     return list(unique.values())
 
 
+def _adjacent_week_years(a: dict, b: dict) -> bool:
+    if (a["document"]["id"] != b["document"]["id"]
+            or a.get("period_kind") != "year" or b.get("period_kind") != "year"
+            or abs(a["year"] - b["year"]) != 1
+            or a["location"].get("kind") != "html" or b["location"].get("kind") != "html"
+            or a["location"].get("table") is None
+            or a["location"]["table"] != b["location"].get("table")):
+        return False
+    ends = []
+    for row in (a, b):
+        match = re.fullmatch(r"(\d+)月(\d+)日", row.get("fiscal_year_end", ""))
+        if not match:
+            return False
+        ends.append(date(row["year"], int(match[1]), int(match[2])))
+    return abs((ends[0] - ends[1]).days) in {364, 371}
+
+
 def _comparable(a: dict, b: dict, *, cross_quarter: bool = False) -> bool:
     company = a["document"]["company"]
     return (
         a["scope"] == b["scope"] and comparable_units(a["unit"], b["unit"])
         and (a["document"]["id"] == b["document"]["id"]
              or bool(company and company.casefold() == b["document"]["company"].casefold()))
-        and (a.get("fiscal_year_end") or "12月31日") == (b.get("fiscal_year_end") or "12月31日")
-        and (cross_quarter or _period_type(a["period"]) == _period_type(b["period"]))
+        and (_adjacent_week_years(a, b) or (
+            (a.get("fiscal_year_end") or "12月31日") == (b.get("fiscal_year_end") or "12月31日")
+            and (cross_quarter or _period_type(a["period"]) == _period_type(b["period"]))
+        ))
     )
 
 
 def _period_type(period: str) -> str:
     period = re.sub(r"追溯调整|调整[前后]|更正[前后]|经?重述[前后]?|restated", "", period, flags=re.IGNORECASE)
-    return YEAR.sub("", period).strip(" 年度()（）")
+    return YEAR.sub("", chinese_year_to_ascii(period)).strip(" 年度()（）")
 
 
 def _granularity(text: str) -> str:
@@ -293,7 +312,7 @@ def _matches_period(row: dict, granularity: str) -> bool:
 
 _DIRECTED_CHANGE = re.compile(
     r"较.{0,24}(?:变动|變化|变化|增加|减少|減少|增长|增長|下降|增减|增減)(?:了)?多少"
-    r"|比.{0,24}(?:增加或减少|减少或增加|增减|增減|增加|减少|減少|变动|變化|变化|增长|增長|下降)(?:了)?多少"
+    r"|(?:比|相对(?:于)?).{0,24}(?:多或少|增加或减少|减少或增加|增减|增減|增加|减少|減少|变动|變化|变化|增长|增長|下降)(?:了)?多少"
     r"|增减额|增減額|变动额|變動額|变化额|變化額",
 )
 _PURE_PERIOD_METRIC = re.compile(
@@ -352,16 +371,96 @@ _NARROWING_ALIAS_PREFIX = re.compile(
 )
 
 
+def _clean_metric(label: str) -> str:
+    # A PDF note column can be joined to the row label. Do not strip numeric
+    # qualifiers such as share classes or a year in the name of an instrument.
+    label = re.sub(r"\s+[一二三四五六七八九十]+[（(]\d+[）)](?:\([a-z]\))?$", "", label)
+    duplicate = re.fullmatch(r"([A-Za-z][A-Za-z /&-]*?) \1 ([一-龥]+) \2(?: (\d+) \3)?", label)
+    if duplicate:
+        label = f"{duplicate[1]} {duplicate[2]}"
+    bilingual = re.fullmatch(r"([A-Za-z][A-Za-z /&-]*) ([一-龥]+)", label)
+    if bilingual:
+        en, zh = bilingual[1].casefold(), to_simplified(bilingual[2])
+        if any(en in group and zh in group for group in EXACT_ALIAS_GROUPS):
+            return bilingual[2]
+    return label
+
+
+def _same_selected_fact(rows: list[dict], keys: set[str]) -> bool:
+    """A model translation alone cannot merge different amounts or bases."""
+    if not any(keys <= set(group) for group in EXACT_ALIAS_GROUPS):
+        return False
+    usable = [r for r in rows if _usable(r)]
+    if {to_simplified(r["metric"]) for r in usable} != keys:
+        return False
+    return len({(r["document"]["id"], r["year"], r["period"], r.get("fiscal_year_end"),
+                 r["scope"], r.get("version_tag"), r["restated"], r["unit"], Decimal(r["value"]))
+                for r in usable}) == 1
+
+
+def _metric_key(label: str) -> str:
+    key = to_simplified(label)
+    compact = key.replace(" ", "")
+    parent = re.fullmatch(
+        r"(?:归属于母公司(?:所有者|股东)的?|归母)净利润\(扣非([前后])\)", compact,
+    )
+    return f"扣非{parent[1]}归母净利润" if parent else key
+
+
+def _statement_kind(text: str) -> str:
+    text = to_simplified(text)
+    if re.search(r"附注|附註|notes? to|分部|segment", text):
+        return ""
+    if re.search(r"现金流量表|現金流量表|statements? of cash flows?|cash flow statements?", text):
+        return "cash"
+    if re.search(r"资产负债表|财务状况表|財務狀況表|balance sheets?|statements? of financial position", text):
+        return "balance"
+    if re.search(r"利润表|损益表|收益表|income statements?|statements? of (?:operations|income|profit)", text):
+        return "income"
+    return ""
+
+
+def _statement_rows(question: str, rows: list[dict]) -> list[dict]:
+    """Bind a primary-statement request before matching aliases or selecting operands."""
+    q = to_simplified(question)
+    if re.search(r"附注|附註|分部|部门|分类|子公司|业务的|原因|非国际财务报告准则", q):
+        return rows
+    kind = _statement_kind(q)
+    if not kind:
+        if re.search(r"现金流|存货变动|存货变化", q):
+            kind = "cash"
+        elif _YEAR_END.search(q) and re.search(r"存货|资产|负债|权益|货币资金|现金及|应收|应付|商誉", q):
+            kind = "balance"
+        elif re.search(r"净营收|营业收入|营业利润|销售成本|重组.*费用|管理费用|营业成本|所得税费用|毛利额|研发费用", q):
+            kind = "income"
+    if not kind:
+        return rows
+    primary = [r for r in rows if _statement_kind(r["section"]) == kind]
+    if not primary:
+        return rows
+    # Do not discard evidence from other filings or scopes, including corrections.
+    def key(row: dict) -> tuple:
+        return (row["document"]["id"], row["year"], row["scope"], row["prediction"],
+                row.get("version_tag"), _granularity(row["period"]))
+
+    covered = {key(r) for r in primary}
+    return [r for r in rows if key(r) not in covered or _statement_kind(r["section"]) == kind]
+
+
 def _metrics(question: str, rows: list[dict]) -> list[str]:
     variants: dict[str, str] = {}
     literal_keys: set[str] = set()
+    requested_scope = scope_of(question)
+    scoped_keys: set[str] = set()
     for r in rows:
         raw_metric = r["metric"]
         if raw_metric.strip() and not _PURE_PERIOD_METRIC.fullmatch(
             chinese_year_to_ascii(raw_metric.strip())
         ):
-            norm_key = to_simplified(raw_metric)
-            if norm_key and norm_key not in variants:
+            norm_key = _metric_key(raw_metric)
+            if requested_scope and r["scope"] == requested_scope:
+                scoped_keys.add(norm_key)
+            if len(norm_key) >= 2 and norm_key not in {"合计", "总计", "小计"} and norm_key not in variants:
                 variants[norm_key] = raw_metric
                 literal_keys.add(norm_key)
     # 优先保留原表指标名称。例如“主营业务收入”应完整匹配。
@@ -370,7 +469,10 @@ def _metrics(question: str, rows: list[dict]) -> list[str]:
         *(tuple(to_simplified(a) for a in group) for group in EXACT_ALIAS_GROUPS),
     ]
     for aliases in alias_groups:
-        actual_name = next((variants[label] for label in aliases if label in variants), "")
+        actual_name = next((variants[label] for label in aliases
+                            if label in scoped_keys and label in variants), "")
+        if not actual_name:
+            actual_name = next((variants[label] for label in aliases if label in variants), "")
         if not actual_name:
             continue
         for alias in aliases:
@@ -378,6 +480,9 @@ def _metrics(question: str, rows: list[dict]) -> list[str]:
                 variants.setdefault(alias, actual_name)
     hits: list[str] = []
     if variants:
+        # Consume the entire qualified term even when the requested row is absent.
+        for term in ("扣非前归母净利润", "扣非后归母净利润", "存货变动", "存货变化"):
+            variants.setdefault(term, "")
         norm_q = to_simplified(question)
         pattern = "|".join(
             rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])" if v.isascii() else re.escape(v)
@@ -385,6 +490,8 @@ def _metrics(question: str, rows: list[dict]) -> list[str]:
         )
         for match in re.finditer(pattern, norm_q):
             matched_term = match[0]
+            if not variants[matched_term]:
+                continue
             if (matched_term not in literal_keys and not matched_term.isascii()
                     and _NARROWING_ALIAS_PREFIX.search(norm_q[:match.start()])):
                 continue
@@ -470,14 +577,15 @@ def _operands(question: str, years: list[int], metrics: list[str], rows: list[di
         if len(metrics) != 1 or any(len(labels) > 1 for labels in bindings):
             return []
         bindings = [metrics for _ in clauses]
+    shared_scope = _scope(question, metrics) if len(metrics) == 1 else ""
     result = [Operand(int(mention[0]), metrics[0] if shared else labels[0],
                       _granularity(clauses[-1] if shared else clause),
-                      _scope(clauses[-1] if shared else clause, metrics),
+                      _scope(clause, metrics) or shared_scope,
                       _calendar_year(clauses[-1] if shared else clause),
                       _requested_version(clause))
               for mention, clause, labels in zip(mentions, clauses, bindings)]
     # Directed change ordering: "较2023年，2024年变动多少" => target (2024) - base (2023).
-    if len(result) == 2 and re.match(r"^\s*(?:较|比)\s*", normalized_q[:mentions[0].start()]):
+    if len(result) == 2 and normalized_q[:mentions[0].start()].strip() in {"较", "較", "比", "相对", "相对于"}:
         return [result[1], result[0]]
     return result
 
@@ -757,7 +865,13 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     yoy = operation == "yoy"
     search_years = list(range(1900, year)) if own_forecast else [year, year - 1] if yoy else years
     rows = await select_values(documents, search_years, anchor_year=year if yoy else None)
-    rows = [r for r in rows if _in_source(r, section, worksheet)]
+    # Broken line wraps can leave a lone character such as “额”. Exclude it
+    # before either local operand matching or sending candidate IDs to the model.
+    rows = [r for r in rows if _in_source(r, section, worksheet)
+            and len(r["metric"].strip()) >= 2]
+    if not section and not worksheet:
+        rows = _statement_rows(question_without_source, rows)
+    rows = [{**r, "metric": _clean_metric(r["metric"])} for r in rows]
     authorized = is_authorized(documents)
     max_year = _max_report_year(documents, rows)
     future_out_of_range = bool(
@@ -765,6 +879,10 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
         and max_year is not None and max(years) > max_year
     )
     metrics = _metrics(question_without_source, rows)
+    if (operation == "sum" and len(years) == 1 and len(metrics) == 1
+            and re.search(r"(?:资产|负债|权益|收入|费用)合计", to_simplified(question_without_source))
+            and not re.search(r"之和|加总|与|和|、", question_without_source)):
+        operation = ""
     # Single disclosed % metric matching "占比" (e.g. "2024年研发投入占比是多少")
     if (operation == "share" and len(metrics) == 1 and len(years) == 1
             and any(_unit_dimension(r.get("unit", "")) == "ratio"
@@ -823,6 +941,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
             r for r in rows
             if r["year"] in year_set
             and r["prediction"] == disclosed_prediction
+            and _usable(r) and (not scope or r["scope"] == scope)
             and (not calendar_only or r.get("fiscal_year_end", "") in {"", "12月31日"})
             and _matches_dimension(r, dimension)
         ]
@@ -839,8 +958,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
             len(operands) >= 2
             and (operation == "sum" or len(operands) == 2)
             and all(
-                any(_usable(r) and op.matches(r) and _matches_dimension(r, dimension)
-                    for r in operand_pool)
+                any(op.matches(r) for r in operand_pool)
                 for op in operands
             )
         )
@@ -881,6 +999,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
             return _finish(_present([], "请明确是逐年计算，还是跨年合计。", missing=gap))
         return _finish(_calculate(
             operation, operands, [r for r in rows if r["prediction"] == disclosed_prediction],
+            question_without_source,
         ))
 
     year_set = set(search_years)
@@ -970,10 +1089,10 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
         eligible = [
             r for r in matching_scope if _balance_sheet(r) and _granularity(r["period"]) == "Q4"
         ]
-    if len(metrics) > 1 and not llm_selected:
-        return _finish(_present([], "请指定一个指标或说明计算关系。", missing="目标指标不唯一"))
     if len({to_simplified(m) for m in metrics}) > 1:
-        return _finish(_present([], "请指定一个指标或说明计算关系。", missing="目标指标不唯一"))
+        if not llm_selected or not _same_selected_fact(eligible, metric_keys):
+            return _finish(_present([], "请指定一个指标或说明计算关系。", missing="目标指标不唯一"))
+        eligible = [r for r in eligible if r["metric"] == metrics[0]]
     metric = metrics[0] if metrics else ""
     candidates = rows
     rows = eligible
@@ -997,6 +1116,8 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
         elif model_gap == "scope" and rows and all(not r["scope"] for r in rows):
             gap = f"缺少 {period_label}{metric}的报表口径"
         return _finish(_present(rows[:2], gap + "。", missing=gap))
+    if _same_document_conflict(current):
+        return _finish(_conflict_refusal(current))
     if yoy:
         r = _resolve_effective_version(current)
         prior = [p for p in rows if p["year"] == year - 1 and _usable(p)
@@ -1018,6 +1139,8 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
                 and _matches_dimension(p, dimension)
                 and _in_source(p, section, worksheet)
             )
+        if _same_document_conflict(prior):
+            return _finish(_conflict_refusal(prior))
         p = _resolve_effective_version(prior)
         if r and p and _comparable(r, p):
             if r.get("fiscal_year_end"):
@@ -1069,8 +1192,8 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
                             f"{_fmt(row['value'])}{row['unit']} [c1]。"))
 
 
-def _percent(a: Decimal, b: Decimal) -> Decimal:
-    return (a / b * 100).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+def _percent(a: Decimal, b: Decimal, places: int = 4) -> Decimal:
+    return (a / b * 100).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
 
 def _balance_sheet(row: dict) -> bool:
@@ -1123,7 +1246,11 @@ def _resolve_operand_version(operand: Operand, rows: list[dict]) -> dict | None:
     return unique[0] if len(unique) == 1 else None
 
 
-def _calculate(operation: str, operands: list[Operand], rows: list[dict]) -> dict:
+def _calculate(operation: str, operands: list[Operand], rows: list[dict], question: str) -> dict:
+    for operand in operands:
+        matches = [r for r in rows if _usable(r) and operand.matches(r)]
+        if _same_document_conflict(matches):
+            return _conflict_refusal(matches)
     options = [_resolve_operand_version(operand, rows) for operand in operands]
     confirmed = [r for r in options if r]
     references = "，".join(
@@ -1151,6 +1278,7 @@ def _calculate(operation: str, operands: list[Operand], rows: list[dict]) -> dic
     nums = [converted_value(r, first["unit"]) for r in confirmed]
     unit = first["unit"]
     suffix = ""
+    fixed_precision = False
     if operation == "sum":
         formula = " + ".join(map(_fmt, nums))
         value = sum(nums)
@@ -1186,11 +1314,19 @@ def _calculate(operation: str, operands: list[Operand], rows: list[dict]) -> dic
             gap = "分母为零，无法计算占比"
             return _present(confirmed, gap + "。", missing=gap)
         formula = f"{_fmt(nums[0])} ÷ {_fmt(nums[1])}"
-        value = _percent(*nums)
+        precision = re.search(r"保留\s*([0-9零一二三四五六七八九两])\s*位小数", question)
+        if precision:
+            digit = precision[1].replace("两", "二")
+            places = int(digit) if digit.isdigit() else "零一二三四五六七八九".index(digit)
+            value = _percent(*nums, places=places)
+            fixed_precision = True
+        else:
+            value = _percent(*nums)
         unit = "%"
         suffix = "（百分比）"
+    display = format(value, "f") if fixed_precision else _fmt(value)
     return _present(confirmed, (
-        f"根据披露值计算{_version_note(confirmed)}，{formula} = {_fmt(value)}{unit}{suffix}。操作数：{references}。"
+        f"根据披露值计算{_version_note(confirmed)}，{formula} = {display}{unit}{suffix}。操作数：{references}。"
     ))
 
 
@@ -1221,6 +1357,27 @@ def _can_sum(metrics: list[str], rows: list[dict]) -> bool:
         return False
     groups = rows[0]["document"]["metadata"].get("additive_groups", [])
     return any(set(metrics) <= set(group) for group in groups)
+
+
+def _same_document_conflict(rows: list[dict]) -> bool:
+    seen = {}
+    for row in rows:
+        key = (row["document"]["id"], to_simplified(row["metric"]), row["year"],
+               row["scope"], _granularity(row["period"]), row.get("fiscal_year_end", ""),
+               row.get("version_tag", ""), row["restated"])
+        prior = seen.setdefault(key, row)
+        if prior is row:
+            continue
+        if not comparable_units(prior["unit"], row["unit"]) or (
+            converted_value(row, prior["unit"]) != Decimal(prior["value"])
+        ):
+            return True
+    return False
+
+
+def _conflict_refusal(rows: list[dict]) -> dict:
+    return _present(_distinct(rows), "同一原件同口径下存在不同数值，请指定表格或核实原文。",
+                    missing="披露口径不唯一")
 
 
 def _report_conflicts(rows: list[dict], prediction: bool) -> dict:
