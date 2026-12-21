@@ -663,6 +663,34 @@ describe('SPEC 0023 DocumentsView 文档与索引管理页', () => {
     await vi.waitFor(() => expect(w.text()).toContain('重解析任务已完成'))
     expect(w.text()).toContain('5 / 5（100%）')
     expect(listCalls).toBeGreaterThan(initialListCalls)
+    expect(w.find('input[type="number"]').attributes('max')).toBe('2099')
+    w.unmount()
+  })
+
+  it('直连 /?document_id= 未带文件名时自动反查原件文件名并展示', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: AskView }],
+    })
+    await router.push(`/?document_id=${VALID_DOC_ID}`)
+    await router.isReady()
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/health')) return { ok: true }
+        if (url.includes('/api/documents?')) {
+          return { ok: true, status: 200, json: async () => SAMPLE_DOC_LIST }
+        }
+        return { ok: false, status: 404 }
+      }),
+    )
+
+    const w = mount(AskView, { global: { plugins: [router] } })
+    await vi.waitFor(() =>
+      expect(w.find('.pinned-banner').text()).toContain('星辰科技 · 2025_annual_report.pdf'),
+    )
     w.unmount()
   })
 })

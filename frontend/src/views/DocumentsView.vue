@@ -6,6 +6,7 @@ import { useDocuments } from '@/composables/useDocuments'
 import {
   ALLOWED_DOCUMENT_EXTENSIONS,
   DOCUMENTS_PAGE_SIZE,
+  coveragePercent,
   documentTypeLabel,
   formatDocTime,
   formatShortDocId,
@@ -14,7 +15,6 @@ import {
   jobKindLabel,
   jobProgressPercent,
   jobStatusLabel,
-  sparseCoveragePercent,
   type DocumentItem,
 } from '@/services/documents'
 import { lexicalModeLabel } from '@/services/reducer'
@@ -60,12 +60,12 @@ const acceptAttr = ALLOWED_DOCUMENT_EXTENSIONS.join(',')
 
 const globalSparsePct = computed(() => {
   if (!indexStatus.value) return 0
-  return sparseCoveragePercent(indexStatus.value.sparse_chunks, indexStatus.value.total_chunks)
+  return coveragePercent(indexStatus.value.sparse_chunks, indexStatus.value.total_chunks)
 })
 
 const globalBm25Pct = computed(() => {
   if (!indexStatus.value) return 0
-  return sparseCoveragePercent(indexStatus.value.bm25_chunks, indexStatus.value.total_chunks)
+  return coveragePercent(indexStatus.value.bm25_chunks, indexStatus.value.total_chunks)
 })
 
 const activeJobPct = computed(() => jobProgressPercent(activeJob.value?.progress))
@@ -354,8 +354,8 @@ onMounted(() => {
             <input
               v-model="uploadReportYear"
               type="number"
-              min="1990"
-              max="2100"
+              min="1900"
+              max="2099"
               placeholder="2025"
               :disabled="submittingUpload || hasActiveJob"
             />
@@ -468,7 +468,7 @@ onMounted(() => {
                 <div class="num-main">{{ formatCount(doc.chunks_count) }} 块</div>
                 <div class="doc-meta">
                   Sparse {{ formatCount(doc.sparse_chunks_count) }}（{{
-                    sparseCoveragePercent(doc.sparse_chunks_count, doc.chunks_count)
+                    coveragePercent(doc.sparse_chunks_count, doc.chunks_count)
                   }}%）
                 </div>
               </td>

@@ -4,7 +4,8 @@
 //   1. 答案抽出 AnswerCard（流式光标/复制按钮）；
 //   2. 面向普通用户的简洁阅读布局（不暴露内部耗时遥测）；
 //   3. 健康门控与报头灯共用 useHealth 单例，附"立即重试"。
-import { computed, getCurrentInstance, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onUnmounted, ref, watch } from 'vue'
+import { routeLocationKey, routerKey } from 'vue-router'
 import AskForm from '@/components/AskForm.vue'
 import AnswerCard from '@/components/AnswerCard.vue'
 import CitationsPanel from '@/components/CitationsPanel.vue'
@@ -12,7 +13,14 @@ import PdfPreviewDrawer from '@/components/PdfPreviewDrawer.vue'
 import RetrievalInspectorDrawer from '@/components/RetrievalInspectorDrawer.vue'
 import VerdictsPanel from '@/components/VerdictsPanel.vue'
 import { useAsk } from '@/composables/useAsk'
-import { formatShortDocId, isValidDocumentId } from '@/services/documents'
+import {
+  formatPinnedDocumentLabel,
+  formatShortDocId,
+  lookupDocumentSummary,
+  parsePinnedDocumentFromQuery,
+  stripPinnedDocumentQuery,
+  type PinnedDocument,
+} from '@/services/documents'
 import { isPdfCitation } from '@/services/pdf'
 import {
   coveragePercent,
@@ -28,74 +36,53 @@ const {
   ask, cancel, reset,
 } = useAsk()
 
-interface PinnedDocumentInfo {
-  id: string
-  filename: string
-  company: string
-}
+const route = inject(routeLocationKey, null)
+const router = inject(routerKey, null)
+const pinnedDoc = ref<PinnedDocument | null>(null)
+let lookupSeq = 0
 
-const instance = getCurrentInstance()
-const pinnedDoc = ref<PinnedDocumentInfo | null>(null)
-
-function readSingleQueryValue(value: unknown): string {
-  if (typeof value === 'string') return value.trim()
-  if (Array.isArray(value) && typeof value[0] === 'string') return value[0].trim()
-  return ''
-}
-
-const routeQuerySnapshot = computed(() => {
-  const routerRoute = instance?.proxy?.$route
-  if (routerRoute?.query) {
-    return {
-      document_id: readSingleQueryValue(routerRoute.query.document_id),
-      filename: readSingleQueryValue(routerRoute.query.filename),
-      company: readSingleQueryValue(routerRoute.query.company),
-    }
-  }
-  const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
-  return {
-    document_id: params?.get('document_id')?.trim() ?? '',
-    filename: params?.get('filename')?.trim() ?? '',
-    company: params?.get('company')?.trim() ?? '',
-  }
-})
+const pinnedFromRoute = computed(() =>
+  parsePinnedDocumentFromQuery(
+    route?.query ?? (typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null),
+  ),
+)
 
 watch(
-  routeQuerySnapshot,
-  (q) => {
-    if (isValidDocumentId(q.document_id)) {
-      documentId.value = q.document_id
-      pinnedDoc.value = {
-        id: q.document_id,
-        filename: q.filename,
-        company: q.company,
-      }
-    } else if (!q.document_id) {
+  pinnedFromRoute,
+  (parsed) => {
+    lookupSeq += 1
+    const seq = lookupSeq
+    if (!parsed) {
       documentId.value = ''
       pinnedDoc.value = null
+      return
+    }
+    documentId.value = parsed.id
+    pinnedDoc.value = parsed
+    if (!parsed.filename) {
+      void lookupDocumentSummary(parsed.id).then((resolved) => {
+        if (seq !== lookupSeq || !resolved || pinnedDoc.value?.id !== parsed.id) return
+        pinnedDoc.value = {
+          id: parsed.id,
+          filename: resolved.filename || parsed.filename,
+          company: parsed.company || resolved.company,
+        }
+      })
     }
   },
   { immediate: true },
 )
 
-const pinnedLabel = computed(() => {
-  const info = pinnedDoc.value
-  if (!info) return ''
-  if (info.company && info.filename) return `${info.company} · ${info.filename}`
-  return info.company || info.filename || formatShortDocId(info.id)
-})
+const pinnedLabel = computed(() => formatPinnedDocumentLabel(pinnedDoc.value))
 
 function clearPinnedDocument() {
+  lookupSeq += 1
   documentId.value = ''
   pinnedDoc.value = null
-  const router = instance?.proxy?.$router
-  const route = instance?.proxy?.$route
   if (router && route?.query?.document_id !== undefined) {
-    const nextQuery = { ...route.query }
-    delete nextQuery.document_id
-    delete nextQuery.filename
-    delete nextQuery.company
-    void router.replace({ query: nextQuery })
+    void router.replace({
+      query: stripPinnedDocumentQuery(route.query as Record<string, unknown>) as Record<string, string>,
+    })
   }
 }
 

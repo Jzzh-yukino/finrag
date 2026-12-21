@@ -172,15 +172,17 @@ export function isTerminalJobStatus(status?: string | null): boolean {
   return status === 'done' || status === 'failed'
 }
 
-export function sparseCoveragePercent(sparseChunks: number, totalChunks: number): number {
-  if (!Number.isFinite(totalChunks) || totalChunks <= 0) return 0
-  if (!Number.isFinite(sparseChunks) || sparseChunks <= 0) return 0
-  return Math.max(0, Math.min(100, Math.round((sparseChunks / totalChunks) * 100)))
+export function coveragePercent(covered: number, total: number): number {
+  if (!Number.isFinite(total) || total <= 0) return 0
+  if (!Number.isFinite(covered) || covered <= 0) return 0
+  return Math.max(0, Math.min(100, Math.round((covered / total) * 100)))
 }
 
+export const sparseCoveragePercent = coveragePercent
+
 export function jobProgressPercent(progress?: JobProgress | null): number {
-  if (!progress || !Number.isFinite(progress.total) || progress.total <= 0) return 0
-  return Math.max(0, Math.min(100, Math.round((progress.processed / progress.total) * 100)))
+  if (!progress) return 0
+  return coveragePercent(progress.processed, progress.total)
 }
 
 function extractDetailMessage(raw: string): string {
@@ -330,4 +332,359 @@ export async function deleteDocument(documentId: string): Promise<DeleteDocument
 
 export async function fetchDocumentJob(jobId: string): Promise<DocumentJob> {
   return requestJson<DocumentJob>(`/api/documents/jobs/${encodeURIComponent(jobId)}`)
+}
+
+export interface PinnedDocument {
+  id: string
+  filename: string
+  company: string
+}
+
+function readSingleQueryParam(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0].trim()
+  return ''
+}
+
+export function parsePinnedDocumentFromQuery(
+  source: Record<string, unknown> | URLSearchParams | null | undefined,
+): PinnedDocument | null {
+  if (!source) return null
+  const id =
+    source instanceof URLSearchParams
+      ? (source.get('document_id')?.trim() ?? '')
+      : readSingleQueryParam(source.document_id)
+  if (!isValidDocumentId(id)) return null
+  const filename =
+    source instanceof URLSearchParams
+      ? (source.get('filename')?.trim() ?? '')
+      : readSingleQueryParam(source.filename)
+  const company =
+    source instanceof URLSearchParams
+      ? (source.get('company')?.trim() ?? '')
+      : readSingleQueryParam(source.company)
+  return { id, filename, company }
+}
+
+export function formatPinnedDocumentLabel(info: PinnedDocument | null): string {
+  if (!info) return ''
+  if (info.company && info.filename) return `${info.company} · ${info.filename}`
+  return info.company || info.filename || formatShortDocId(info.id)
+}
+
+export function stripPinnedDocumentQuery(
+  query: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...query }
+  delete next.document_id
+  delete next.filename
+  delete next.company
+  return next
+}
+
+export async function lookupDocumentSummary(documentId: string): Promise<PinnedDocument | null> {
+  if (!isValidDocumentId(documentId)) return null
+  try {
+    const res = await fetchDocuments({ limit: 100, offset: 0, q: '' })
+    const found = res.items.find((item) => item.id === documentId)
+    if (!found) return null
+    return { id: found.id, filename: found.filename, company: found.company }
+  } catch {
+    return null
+  }
+}
+
+export interface DocumentsControllerState {
+  indexStatus: IndexStatus | null
+  list: DocumentListResponse
+  searchQuery: string
+  offset: number
+  loadingStatus: boolean
+  loadingList: boolean
+  submittingUpload: boolean
+  triggeringReindex: boolean
+  reparsingId: string | null
+  deletingId: string | null
+  errorMessage: string
+  actionNotice: string
+  activeJob: DocumentJob | null
+}
+
+export function createInitialDocumentsState(): DocumentsControllerState {
+  return {
+    indexStatus: null,
+    list: { total: 0, limit: DOCUMENTS_PAGE_SIZE, offset: 0, items: [] },
+    searchQuery: '',
+    offset: 0,
+    loadingStatus: false,
+    loadingList: false,
+    submittingUpload: false,
+    triggeringReindex: false,
+    reparsingId: null,
+    deletingId: null,
+    errorMessage: '',
+    actionNotice: '',
+    activeJob: null,
+  }
+}
+
+export interface DocumentsControllerOptions {
+  onStateChange: (state: DocumentsControllerState) => void
+  pollIntervalMs?: number
+}
+
+export function createDocumentsController(options: DocumentsControllerOptions) {
+  const pollIntervalMs = options.pollIntervalMs ?? 1500
+  const state = createInitialDocumentsState()
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
+  let pollGeneration = 0
+
+  function emit() {
+    options.onStateChange({ ...state })
+  }
+
+  function hasActiveJob(): boolean {
+    return Boolean(state.activeJob && !isTerminalJobStatus(state.activeJob.status))
+  }
+
+  function stopPolling() {
+    pollGeneration += 1
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer)
+      pollTimer = undefined
+    }
+  }
+
+  function clearMessages() {
+    state.errorMessage = ''
+    state.actionNotice = ''
+    emit()
+  }
+
+  function dismissJob() {
+    if (!hasActiveJob()) {
+      state.activeJob = null
+      emit()
+    }
+  }
+
+  async function loadStatus() {
+    state.loadingStatus = true
+    emit()
+    try {
+      state.indexStatus = await fetchIndexStatus()
+    } finally {
+      state.loadingStatus = false
+      emit()
+    }
+  }
+
+  async function loadList() {
+    state.loadingList = true
+    emit()
+    try {
+      state.list = await fetchDocuments({
+        limit: DOCUMENTS_PAGE_SIZE,
+        offset: state.offset,
+        q: state.searchQuery.trim(),
+      })
+    } finally {
+      state.loadingList = false
+      emit()
+    }
+  }
+
+  async function loadAll() {
+    state.errorMessage = ''
+    emit()
+    try {
+      await Promise.all([loadStatus(), loadList()])
+      const runningJobId = state.indexStatus?.active_reindex_job_id
+      if (runningJobId && !hasActiveJob()) {
+        void pollJob(runningJobId)
+      }
+    } catch (err) {
+      state.errorMessage = formatDocumentError(err)
+      emit()
+    }
+  }
+
+  async function search(query: string) {
+    state.searchQuery = query
+    state.offset = 0
+    state.errorMessage = ''
+    emit()
+    try {
+      await loadList()
+    } catch (err) {
+      state.errorMessage = formatDocumentError(err)
+      emit()
+    }
+  }
+
+  async function changePage(delta: number) {
+    const next = Math.max(0, state.offset + delta)
+    if (next === state.offset) return
+    state.offset = next
+    state.errorMessage = ''
+    emit()
+    try {
+      await loadList()
+    } catch (err) {
+      state.errorMessage = formatDocumentError(err)
+      emit()
+    }
+  }
+
+  async function pollJob(jobId: string) {
+    stopPolling()
+    const currentGen = pollGeneration
+
+    const tick = async () => {
+      try {
+        const job = await fetchDocumentJob(jobId)
+        if (currentGen !== pollGeneration) return
+        state.activeJob = job
+        emit()
+
+        if (isTerminalJobStatus(job.status)) {
+          pollTimer = undefined
+          if (job.status === 'done') {
+            state.actionNotice = `${jobKindLabel(job.kind)}任务已完成。`
+            emit()
+            await loadAll()
+          } else {
+            state.errorMessage = job.error
+              ? `${jobKindLabel(job.kind)}任务失败：${job.error}`
+              : `${jobKindLabel(job.kind)}任务执行失败。`
+            emit()
+          }
+          return
+        }
+
+        pollTimer = setTimeout(() => {
+          void tick()
+        }, pollIntervalMs)
+      } catch (err) {
+        if (currentGen !== pollGeneration) return
+        pollTimer = undefined
+        state.errorMessage = formatDocumentError(err)
+        emit()
+      }
+    }
+
+    await tick()
+  }
+
+  async function submitJob(
+    request: () => Promise<JobAcceptedResponse>,
+    notice: (accepted: JobAcceptedResponse) => string,
+    fallbackDocumentId: string | null = null,
+    onBusy?: (busy: boolean) => void,
+  ): Promise<boolean> {
+    state.errorMessage = ''
+    state.actionNotice = ''
+    onBusy?.(true)
+    emit()
+    try {
+      const accepted = await request()
+      const now = new Date().toISOString()
+      state.activeJob = {
+        job_id: accepted.job_id,
+        kind: accepted.kind,
+        status: accepted.status,
+        document_id: accepted.document_id ?? fallbackDocumentId,
+        progress: null,
+        result: null,
+        error: null,
+        created_at: now,
+        updated_at: now,
+      }
+      state.actionNotice = notice(accepted)
+      emit()
+      void pollJob(accepted.job_id)
+      return true
+    } catch (err) {
+      state.errorMessage = formatDocumentError(err)
+      emit()
+      return false
+    } finally {
+      onBusy?.(false)
+      emit()
+    }
+  }
+
+  async function uploadDocument(input: ImportDocumentInput): Promise<boolean> {
+    return submitJob(
+      () => importDocument(input),
+      (accepted) => `已提交导入任务（${accepted.job_id.slice(0, 8)}），正在后台解析与建索引…`,
+      null,
+      (busy) => {
+        state.submittingUpload = busy
+      },
+    )
+  }
+
+  async function reparseDocumentAction(documentId: string): Promise<boolean> {
+    return submitJob(
+      () => reparseDocument(documentId),
+      (accepted) => `已提交重解析任务（${accepted.job_id.slice(0, 8)}），正在后台执行…`,
+      documentId,
+      (busy) => {
+        state.reparsingId = busy ? documentId : null
+      },
+    )
+  }
+
+  async function triggerReindex(scope: ReindexScope, documentId?: string | null): Promise<boolean> {
+    return submitJob(
+      () => reindexDocuments({ scope, document_id: documentId }),
+      (accepted) =>
+        `已提交${scope === 'sparse_only' ? ' Sparse 补建' : '全量重建'}任务（${accepted.job_id.slice(0, 8)}）…`,
+      documentId ?? null,
+      (busy) => {
+        state.triggeringReindex = busy
+      },
+    )
+  }
+
+  async function removeDocument(documentId: string): Promise<boolean> {
+    state.errorMessage = ''
+    state.actionNotice = ''
+    state.deletingId = documentId
+    emit()
+    try {
+      await deleteDocument(documentId)
+      state.actionNotice = '已删除原件及其全部衍生索引与结构化记录。'
+      if (state.list.items.length <= 1 && state.offset > 0) {
+        state.offset = Math.max(0, state.offset - DOCUMENTS_PAGE_SIZE)
+      }
+      emit()
+      await loadAll()
+      return true
+    } catch (err) {
+      state.errorMessage = formatDocumentError(err)
+      emit()
+      return false
+    } finally {
+      state.deletingId = null
+      emit()
+    }
+  }
+
+  return {
+    getState: () => ({ ...state }),
+    loadAll,
+    search,
+    changePage,
+    uploadDocument,
+    reparseDocument: reparseDocumentAction,
+    triggerReindex,
+    removeDocument,
+    pollJob,
+    stopPolling,
+    clearMessages,
+    dismissJob,
+    dispose: stopPolling,
+  }
 }
