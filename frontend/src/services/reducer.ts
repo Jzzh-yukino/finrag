@@ -19,6 +19,7 @@ import type {
   CoverageDisclosure,
   ExecutionPlan,
   PlanStep,
+  ReviewUnavailableReason,
 } from '@/types/events'
 
 export type Phase = 'idle' | 'running' | 'streaming' | 'done' | 'refused' | 'error' | 'cancelled'
@@ -47,6 +48,9 @@ export interface RetrievalMeta {
   filters_applied?: RetrievalFiltersApplied
   fallback_level?: 'none' | 'relaxed_year' | (string & {})
   per_entity_counts?: Record<string, number>
+  prose_quota_applied?: boolean
+  prose_chunks?: number
+  table_chunks?: number
 }
 
 export interface ContextMeta {
@@ -63,6 +67,8 @@ export interface ReviewMeta {
   supported_count?: number
   issue_count?: number
   review_incomplete?: boolean
+  review_unavailable_reason?: ReviewUnavailableReason | null
+  review_retries?: number
   failure_class?: FailureClass | null
   re_retrieved?: boolean
   new_evidence_count?: number
@@ -188,7 +194,11 @@ function extractNodeMeta(
     }
   }
 
-  if (node === 'retrieve' || node === 're_retrieve') {
+  if (
+    node === 'retrieve' ||
+    node === 're_retrieve' ||
+    node === 'disclosure_fallback_rag'
+  ) {
     const strategy = asOptionalStr(detail.strategy)
     const anchor = detail.anchor === null ? null : asOptionalStr(detail.anchor)
     const vector_hits = asOptionalNum(detail.vector_hits)
@@ -204,6 +214,9 @@ function extractNodeMeta(
     const per_entity_counts = isPlainRecord(detail.per_entity_counts)
       ? (detail.per_entity_counts as Record<string, number>)
       : undefined
+    const prose_quota_applied = asOptionalBool(detail.prose_quota_applied)
+    const prose_chunks = asOptionalNum(detail.prose_chunks)
+    const table_chunks = asOptionalNum(detail.table_chunks)
 
     if (
       strategy === undefined &&
@@ -214,13 +227,19 @@ function extractNodeMeta(
       items === undefined &&
       filters_applied === undefined &&
       fallback_level === undefined &&
-      per_entity_counts === undefined
+      per_entity_counts === undefined &&
+      prose_quota_applied === undefined &&
+      prose_chunks === undefined &&
+      table_chunks === undefined
     ) {
       return {}
     }
 
+    const mergeExisting =
+      node === 're_retrieve' ||
+      node === 'disclosure_fallback_rag'
     const base: RetrievalMeta =
-      node === 're_retrieve' && state.retrievalMeta ? { ...state.retrievalMeta } : {}
+      mergeExisting && state.retrievalMeta ? { ...state.retrievalMeta } : {}
     if (strategy !== undefined) base.strategy = strategy
     if (anchor !== undefined) base.anchor = anchor
     if (vector_hits !== undefined) base.vector_hits = vector_hits
@@ -230,6 +249,9 @@ function extractNodeMeta(
     if (filters_applied !== undefined) base.filters_applied = filters_applied
     if (fallback_level !== undefined) base.fallback_level = fallback_level
     if (per_entity_counts !== undefined) base.per_entity_counts = per_entity_counts
+    if (prose_quota_applied !== undefined) base.prose_quota_applied = prose_quota_applied
+    if (prose_chunks !== undefined) base.prose_chunks = prose_chunks
+    if (table_chunks !== undefined) base.table_chunks = table_chunks
 
     return { retrievalMeta: base }
   }
@@ -259,6 +281,11 @@ function extractNodeMeta(
     const supported_count = asOptionalNum(detail.supported_count)
     const issue_count = asOptionalNum(detail.issue_count)
     const review_incomplete = asOptionalBool(detail.review_incomplete)
+    const review_unavailable_reason =
+      detail.review_unavailable_reason === null
+        ? null
+        : (asOptionalStr(detail.review_unavailable_reason) as ReviewUnavailableReason | undefined)
+    const review_retries = asOptionalNum(detail.review_retries)
     const failure_class =
       detail.failure_class === null
         ? null
@@ -272,6 +299,8 @@ function extractNodeMeta(
       supported_count === undefined &&
       issue_count === undefined &&
       review_incomplete === undefined &&
+      review_unavailable_reason === undefined &&
+      review_retries === undefined &&
       failure_class === undefined &&
       re_retrieved === undefined &&
       new_evidence_count === undefined
@@ -286,6 +315,10 @@ function extractNodeMeta(
       issue_count,
       review_incomplete,
     }
+    if (review_unavailable_reason !== undefined) {
+      reviewMeta.review_unavailable_reason = review_unavailable_reason
+    }
+    if (review_retries !== undefined) reviewMeta.review_retries = review_retries
     if (failure_class !== undefined) reviewMeta.failure_class = failure_class
     if (re_retrieved !== undefined) reviewMeta.re_retrieved = re_retrieved
     if (new_evidence_count !== undefined) reviewMeta.new_evidence_count = new_evidence_count
@@ -446,4 +479,10 @@ export function hasRetrievalConstraints(meta?: RetrievalMeta): boolean {
   const hasFallback = Boolean(meta.fallback_level && meta.fallback_level !== 'none')
   const hasQuota = Boolean(meta.per_entity_counts && Object.keys(meta.per_entity_counts).length > 0)
   return hasFilters || hasFallback || hasQuota
+}
+
+export function hasProseQuota(meta?: RetrievalMeta): boolean {
+  return Boolean(
+    meta && (meta.prose_quota_applied || meta.prose_chunks != null || meta.table_chunks != null),
+  )
 }

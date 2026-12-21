@@ -33,11 +33,19 @@ export interface Citation {
   // v2 金融治理元数据
   company?: string
   period?: string
+  fiscal_year_label?: string
   scope?: string
   filing_date?: string
   is_restated?: boolean
   is_forecast?: boolean
 }
+
+export type ReviewUnavailableReason =
+  | 'review_timeout'
+  | 'review_schema_error'
+  | 'review_api_error'
+  | 'review_unauthorized'
+  | (string & {})
 
 export type QueryRoute = 'disclosure' | 'aggregate' | 'retrieve' | 'planner'
 

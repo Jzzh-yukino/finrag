@@ -18,7 +18,7 @@ import {
   isReviewIncomplete,
   shouldShowCoverageDisclosure,
 } from '@/services/reducer'
-import { failureClassLabel } from '@/services/traces'
+import { failureClassLabel, reviewUnavailableReasonLabel } from '@/services/traces'
 import type { Citation } from '@/types/events'
 
 const {
@@ -96,6 +96,11 @@ const PHASE_LABEL: Record<string, string> = {
 }
 const hasAudit = computed(() => state.value.verdicts.length > 0)
 const reviewIncomplete = computed(() => isReviewIncomplete(state.value))
+const reviewIncompleteSubReason = computed(() =>
+  reviewIncomplete.value
+    ? reviewUnavailableReasonLabel(state.value.reviewMeta?.review_unavailable_reason)
+    : '',
+)
 const showCoverageDisclosure = computed(() => shouldShowCoverageDisclosure(state.value))
 const coveragePct = computed(() => coveragePercent(state.value))
 const showInspectorButton = computed(
@@ -190,6 +195,9 @@ const phaseLabel = computed(() => {
         <div class="refuse-body">
           <span v-if="state.failureClass" class="failure-badge">{{ failureClassLabel(state.failureClass) }}</span>
           <b>{{ state.refusalReason || '现有证据无法核实所问结论。' }}</b>
+          <span v-if="reviewIncompleteSubReason" class="refuse-subreason">
+            原因：{{ reviewIncompleteSubReason }}
+          </span>
         </div>
       </div>
 
@@ -491,6 +499,10 @@ const phaseLabel = computed(() => {
   transform: rotate(-2deg);
 }
 .refuse-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; line-height: 1.6; }
+.refuse-subreason {
+  color: var(--ink-dim);
+  font-size: var(--text-sm);
+}
 .failure-badge {
   display: inline-flex;
   align-items: center;

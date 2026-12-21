@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue'
 import type { Citation } from '@/types/events'
 import { downloadOriginal } from '@/services/api'
-import { formatSourceLocation } from '@/services/location'
+import { formatSourceLocation, scopeDisplayLabel } from '@/services/location'
 import { isPdfCitation } from '@/services/pdf'
 
 const props = defineProps<{
@@ -17,6 +17,7 @@ const maxScore = computed(() => Math.max(...props.citations.map((c) => c.score),
 const downloadError = ref('')
 
 const position = formatSourceLocation
+const scopeLabel = scopeDisplayLabel
 
 async function download(citation: Citation) {
   if (!citation.document_id) return
@@ -55,12 +56,26 @@ async function download(citation: Citation) {
         </span>
       </div>
       <div
-        v-if="c.company || c.period || c.scope || c.filing_date || c.is_restated || c.is_forecast"
+        v-if="
+          c.company ||
+          c.period ||
+          c.fiscal_year_label ||
+          c.scope ||
+          c.filing_date ||
+          c.is_restated ||
+          c.is_forecast
+        "
         class="cite-gov-meta"
       >
         <span v-if="c.company" class="gov-chip">{{ c.company }}</span>
         <span v-if="c.period" class="gov-chip">{{ c.period }}</span>
-        <span v-if="c.scope" class="gov-chip scope">{{ c.scope }}</span>
+        <span
+          v-if="c.fiscal_year_label && c.fiscal_year_label !== c.period"
+          class="gov-chip fiscal-year"
+        >
+          财年 {{ c.fiscal_year_label }}
+        </span>
+        <span v-if="c.scope" class="gov-chip scope">{{ scopeLabel(c.scope) }}</span>
         <span v-if="c.filing_date" class="gov-chip">披露日 {{ c.filing_date }}</span>
         <span v-if="c.is_restated" class="gov-chip restated">经重述</span>
         <span v-if="c.is_forecast" class="gov-chip forecast">管理层预测</span>

@@ -7,6 +7,7 @@ export const NODE_LABELS: Record<string, string> = {
   understand_query: '查询理解',
   plan: '执行规划',
   disclosure: '财报查数',
+  disclosure_fallback_rag: '单文档回退检索',
   aggregate: '行业聚合',
   sql_aggregate: '规范聚合',
   retrieve: '混合检索',
@@ -21,6 +22,7 @@ export const NODE_TONES: Record<string, string> = {
   understand_query: 'teal',
   plan: 'violet',
   disclosure: 'teal',
+  disclosure_fallback_rag: 'accent',
   aggregate: 'accent',
   sql_aggregate: 'accent',
   retrieve: 'accent',
@@ -73,11 +75,14 @@ export function buildTimelineRows(entries: TimelineEntry[]): TimelineRow[] {
   return entries.map((e) => {
     const n = (seen.get(e.node) ?? 0) + 1
     seen.set(e.node, n)
+    const isNarrativeFallback =
+      e.node === 'disclosure_fallback_rag' &&
+      e.detail?.trigger_reason === 'narrative_attribution'
     return {
       key: e.node + '#' + n,
       node: e.node,
-      label: NODE_LABELS[e.node] ?? e.node,
-      tone: NODE_TONES[e.node] ?? 'accent',
+      label: isNarrativeFallback ? '文字归因' : (NODE_LABELS[e.node] ?? e.node),
+      tone: isNarrativeFallback ? 'violet' : (NODE_TONES[e.node] ?? 'accent'),
       attempt: n,
       latency_ms: e.latency_ms,
       detail: flattenDetail(e.detail),

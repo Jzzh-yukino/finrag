@@ -24,6 +24,8 @@ describe('finrag buildTimelineRows', () => {
       { node: 'understand_query' },
       { node: 'plan' },
       { node: 'disclosure' },
+      { node: 'disclosure_fallback_rag', detail: { trigger_reason: 'narrative_attribution' } },
+      { node: 'disclosure_fallback_rag' },
       { node: 'aggregate' },
       { node: 'sql_aggregate' },
       { node: 'retrieve' },
@@ -36,6 +38,8 @@ describe('finrag buildTimelineRows', () => {
       '查询理解',
       '执行规划',
       '财报查数',
+      '文字归因',
+      '单文档回退检索',
       '行业聚合',
       '规范聚合',
       '混合检索',
@@ -43,6 +47,17 @@ describe('finrag buildTimelineRows', () => {
       '带引用生成',
       '引用校验',
       '答案审核',
+    ])
+  })
+
+  it('SPEC 0022 节点登记：disclosure_fallback_rag 按 trigger_reason 区分文字归因与普通回退', () => {
+    const rows = buildTimelineRows([
+      { node: 'disclosure_fallback_rag', latency_ms: 42, detail: { trigger_reason: 'narrative_attribution' } },
+      { node: 'disclosure_fallback_rag', latency_ms: 58, detail: { trigger_reason: 'disclosure_evidence_missing' } },
+    ])
+    expect(rows.map((r) => ({ node: r.node, label: r.label, tone: r.tone }))).toEqual([
+      { node: 'disclosure_fallback_rag', label: '文字归因', tone: 'violet' },
+      { node: 'disclosure_fallback_rag', label: '单文档回退检索', tone: 'accent' },
     ])
   })
 

@@ -158,6 +158,13 @@ export const REFUSAL_REASON_LABELS: Record<string, string> = {
   '': '引用核验未通过 / 其他',
 }
 
+export const REVIEW_UNAVAILABLE_REASON_LABELS: Record<string, string> = {
+  review_timeout: '审核超时',
+  review_schema_error: '审核格式异常',
+  review_api_error: '审核服务异常',
+  review_unauthorized: '未授权外部文本审阅',
+}
+
 export function routeLabel(route?: RouteValue): string {
   if (!route) return '未确定'
   return ROUTE_LABELS[route as QueryRoute] ?? route
@@ -176,6 +183,11 @@ export function refusalReasonLabel(reason?: string): string {
 export function failureClassLabel(fc?: string | null): string {
   if (!fc) return '—'
   return FAILURE_CLASS_LABELS[fc] ?? fc
+}
+
+export function reviewUnavailableReasonLabel(reason?: string | null): string {
+  if (!reason) return ''
+  return REVIEW_UNAVAILABLE_REASON_LABELS[reason] ?? reason
 }
 
 export interface TraceAttributionSectionItem {

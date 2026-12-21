@@ -3,6 +3,7 @@
 // 混合检索命中明细与答案审核摘要。默认折叠，不打扰普通阅读。
 import { computed, onMounted, onUnmounted } from 'vue'
 import {
+  hasProseQuota as checkProseQuota,
   hasRetrievalConstraints as checkRetrievalConstraints,
   planOpLabel,
   planStatusLabel,
@@ -17,6 +18,7 @@ import {
   failureClassLabel,
   formatCount,
   formatTokenCount,
+  reviewUnavailableReasonLabel,
   routeLabel,
 } from '@/services/traces'
 
@@ -40,11 +42,15 @@ const isMockUsage = computed(() => {
 const hasRetrievalConstraints = computed(() =>
   checkRetrievalConstraints(props.state.retrievalMeta),
 )
+const hasProseQuota = computed(() =>
+  checkProseQuota(props.state.retrievalMeta),
+)
 
 const opLabel = planOpLabel
 const strategyLabel = retrievalStrategyLabel
 const coverageLabel = reviewCoverageLabel
 const viaLabel = retrievalViaLabel
+const reviewReasonLabel = reviewUnavailableReasonLabel
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.open) emit('close')
@@ -184,6 +190,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                     : '未触发实体锚定'
                 }}
               </span>
+              <span v-if="hasProseQuota" class="chip prose-quota-chip">
+                <template
+                  v-if="
+                    state.retrievalMeta.prose_chunks != null ||
+                    state.retrievalMeta.table_chunks != null
+                  "
+                >
+                  正文优先配额：正文 {{ state.retrievalMeta.prose_chunks ?? 0 }} / 表格
+                  {{ state.retrievalMeta.table_chunks ?? 0 }}
+                </template>
+                <template v-else>正文优先配额</template>
+              </span>
             </div>
           </div>
 
@@ -306,6 +324,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                 {{ failureClassLabel(state.reviewMeta.failure_class) }}
               </span>
               <span
+                v-if="state.reviewMeta.review_unavailable_reason"
+                class="chip failure-chip"
+              >
+                {{ reviewReasonLabel(state.reviewMeta.review_unavailable_reason) }}
+              </span>
+              <span
+                v-if="state.reviewMeta.review_retries"
+                class="chip warn"
+              >
+                审核重试 {{ state.reviewMeta.review_retries }} 次
+              </span>
+              <span
                 v-if="state.reviewMeta.re_retrieved"
                 class="chip warn"
               >
@@ -351,7 +381,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             </div>
           </div>
           <p v-if="state.reviewMeta.review_incomplete" class="review-incomplete-note">
-            注：答案校验未完成，部分论断待人工复核。
+            注：答案校验未完成，部分论断待人工复核<template v-if="state.reviewMeta.review_unavailable_reason">（原因：{{ reviewReasonLabel(state.reviewMeta.review_unavailable_reason) }}）</template><template v-if="state.reviewMeta.review_retries">，已重试 {{ state.reviewMeta.review_retries }} 次</template>。
           </p>
         </section>
       </div>
@@ -532,6 +562,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: var(--red-soft);
   color: var(--red);
   border: 1px solid var(--red-border);
+}
+.chip.prose-quota-chip {
+  background: rgba(109, 40, 217, 0.08);
+  color: #6d28d9;
+  border: 1px solid rgba(109, 40, 217, 0.24);
 }
 
 .overview-grid, .review-grid {

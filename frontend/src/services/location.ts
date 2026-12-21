@@ -1,8 +1,18 @@
-// 原文位置格式化（纯函数）：供 CitationsPanel 与 VerdictsPanel 共用。
+// 原文位置与口径格式化（纯函数）：供 CitationsPanel 与 VerdictsPanel 共用。
 import type { SourceLocation } from '@/types/events'
+
+export const SCOPE_DISPLAY_LABELS: Record<string, string> = {
+  single_entity: '单主体口径',
+}
+
+export function scopeDisplayLabel(scope?: string | null): string {
+  if (!scope) return ''
+  return SCOPE_DISPLAY_LABELS[scope] ?? scope
+}
 
 export function formatSourceLocation(loc: SourceLocation): string {
   const parts: string[] = []
+  if (loc.kind === 'currency_declaration') parts.push('币种声明')
   if (loc.page) parts.push('第 ' + loc.page + ' 页')
   if (loc.sheet) parts.push(loc.sheet + (loc.cell ? '!' + loc.cell : ''))
   if (loc.table) parts.push('第 ' + loc.table + ' 张表')

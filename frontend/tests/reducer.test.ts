@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askReducer, initialState } from '@/services/reducer'
+import { askReducer, initialState, isReviewIncomplete } from '@/services/reducer'
 
 // 帧序按后端 app/api/main.py + app/rag/graph.py 的真实产出构造：
 // answer 中继帧（每次 generate 后一份全量快照）与终态帧（全量 + citations）
@@ -252,5 +252,93 @@ describe('finrag askReducer', () => {
     expect(r.phase).toBe('refused')
     expect(r.failureClass).toBe('evidence_gap')
     expect(r.verdicts[0].failure_class).toBe('evidence_gap')
+  })
+
+  it('SPEC 0022：提取 prose_quota 与 review_unavailable_reason / review_retries，且保持 Fail-Closed 语义', () => {
+    let s = askReducer(initialState, { type: 'start', question: '管理层如何解释毛利率变动？' })
+    s = askReducer(s, {
+      type: 'event',
+      ev: {
+        event: 'node',
+        node: 'disclosure_fallback_rag',
+        latency_ms: 30,
+        detail: {
+          trigger_reason: 'narrative_attribution',
+          strategy: 'rrf',
+          prose_quota_applied: true,
+          prose_chunks: 6,
+          table_chunks: 2,
+        },
+      },
+    })
+    expect(s.retrievalMeta?.prose_quota_applied).toBe(true)
+    expect(s.retrievalMeta?.prose_chunks).toBe(6)
+    expect(s.retrievalMeta?.table_chunks).toBe(2)
+    expect(s.retrievalMeta?.strategy).toBe('rrf')
+
+    s = askReducer(s, {
+      type: 'event',
+      ev: {
+        event: 'node',
+        node: 'disclosure_fallback_rag',
+        latency_ms: 25,
+        detail: {
+          vector_hits: 5,
+          prose_quota_applied: true,
+          prose_chunks: 5,
+          table_chunks: 1,
+        },
+      },
+    })
+    expect(s.retrievalMeta?.strategy).toBe('rrf')
+    expect(s.retrievalMeta?.vector_hits).toBe(5)
+    expect(s.retrievalMeta?.prose_quota_applied).toBe(true)
+    expect(s.retrievalMeta?.prose_chunks).toBe(5)
+    expect(s.retrievalMeta?.table_chunks).toBe(1)
+
+    s = askReducer(s, {
+      type: 'event',
+      ev: {
+        event: 'node',
+        node: 'review_answer',
+        latency_ms: 12000,
+        detail: {
+          review_incomplete: true,
+          review_unavailable_reason: 'review_timeout',
+          review_retries: 1,
+          failure_class: 'review_unavailable',
+        },
+      },
+    })
+    expect(s.reviewMeta?.review_incomplete).toBe(true)
+    expect(s.reviewMeta?.review_unavailable_reason).toBe('review_timeout')
+    expect(s.reviewMeta?.review_retries).toBe(1)
+    expect(s.reviewMeta?.failure_class).toBe('review_unavailable')
+    // 未进入 refused + answer_review_unavailable 前不判定为 reviewIncomplete
+    expect(isReviewIncomplete(s)).toBe(false)
+
+    s = askReducer(s, {
+      type: 'event',
+      ev: {
+        event: 'refuse',
+        reason: '答案校验未完成，暂不展示结论。',
+        refusal_reason: 'answer_review_unavailable',
+        failure_class: 'review_unavailable',
+        verdicts: [],
+      },
+    })
+    expect(isReviewIncomplete(s)).toBe(true)
+
+    // 即使 reviewMeta 带了 review_unavailable_reason，只要 refusalCode 不是 answer_review_unavailable 仍严格为 false
+    const otherRefusal = askReducer(s, {
+      type: 'event',
+      ev: {
+        event: 'refuse',
+        reason: '证据不足',
+        refusal_reason: 'answer_review_insufficient',
+        verdicts: [],
+      },
+    })
+    expect(isReviewIncomplete(otherRefusal)).toBe(false)
   })
 })
