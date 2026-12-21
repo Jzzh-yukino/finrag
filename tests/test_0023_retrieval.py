@@ -120,6 +120,8 @@ def test_optional_multilingual_reranker(monkeypatch: pytest.MonkeyPatch, backend
     assert result[0] == {"text": "two", "rerank_score": 0.9, "via": ["rerank"]}
     monkeypatch.setattr(rerank, "_encoder", None)
     monkeypatch.setitem(sys.modules, "FlagEmbedding", None)
+    if backend == "auto":
+        monkeypatch.setitem(sys.modules, "fastembed.rerank.cross_encoder", None)
     assert rerank.rerank("q", rows) == rows
 
 
