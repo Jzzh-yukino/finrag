@@ -76,6 +76,9 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
     llm_review_model: str = ""
+    review_short_timeout: float = 8
+    review_long_timeout: float = 12
+    review_total_timeout: float = 20
     llm_prompt_usd_per_million: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     llm_completion_usd_per_million: float = Field(default=0.0, ge=0, allow_inf_nan=False)
 

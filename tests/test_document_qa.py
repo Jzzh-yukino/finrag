@@ -942,7 +942,7 @@ def test_disclosure_reason_uses_attributed_passage_or_reports_gap(tmp_path, clie
     <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
     <tr><td>营业收入</td><td>92</td><td>100</td></tr></table>""", encoding="utf-8")
     doc_id = import_directory(tmp_path)[0]["id"]
-    request = {"question": "为什么2024年营业收入同比下降", "document_id": doc_id}
+    request = {"question": "2024年营业收入同比下降多少，为什么下降", "document_id": doc_id}
     result = client.post("/ask/sync", json=request).json()
     stream = client.post("/ask", json=request)
     final = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")][-1]
@@ -972,7 +972,7 @@ def test_disclosure_reason_matches_the_verified_change(tmp_path, client, heading
     <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
     <tr><td>营业收入</td><td>92</td><td>100</td></tr></table>""", encoding="utf-8")
     doc_id = import_directory(tmp_path, "--reparse")[0]["id"]
-    request = {"question": "为什么2024年合并营业收入同比下降？", "document_id": doc_id}
+    request = {"question": "2024年合并营业收入同比下降多少，为什么下降？", "document_id": doc_id}
     sync = client.post("/ask/sync", json=request).json()
     final = [json.loads(line[6:]) for line in client.post("/ask", json=request).text.splitlines()
              if line.startswith("data: ")][-1]
@@ -1002,7 +1002,7 @@ def test_html_div_reason_links_its_heading_and_adjacent_paragraph(tmp_path, clie
     <table><tr><th>项目</th><th>2024年</th><th>2023年</th></tr>
     <tr><td>营业收入</td><td>92</td><td>100</td></tr></table></body></html>""", encoding="utf-8")
     doc_id = import_directory(tmp_path, "--reparse")[0]["id"]
-    request = {"question": "为什么2024年合并营业收入同比下降？", "document_id": doc_id}
+    request = {"question": "2024年合并营业收入同比下降多少，为什么下降？", "document_id": doc_id}
     sync = client.post("/ask/sync", json=request).json()
     final = [json.loads(line[6:]) for line in client.post("/ask", json=request).text.splitlines()
              if line.startswith("data: ")][-1]
@@ -1041,7 +1041,7 @@ def test_html_english_div_reason_checks_subject_and_disclosed_rounding(
                         encoding="utf-8")
     doc_id = import_directory(tmp_path, "--manifest", str(manifest), "--reparse")[0]["id"]
     result = client.post("/ask/sync", json={"document_id": doc_id, "question":
-        "为什么2024年第4季度合并Revenues同比增长？"}).json()
+        "2024年第4季度合并Revenues同比增长多少，为什么增长？"}).json()
     assert result["status"] == expected and "12.49%" in result["answer"], result
     assert ("higher unit sales" in result["answer"]) == (expected == "done")
 
@@ -1062,7 +1062,7 @@ def test_word_reason_can_inherit_scope_from_a_locatable_heading(tmp_path, client
     report.save(tmp_path / "文字归因公司.docx")
     doc = import_directory(tmp_path, "--reparse")[0]
     reply = client.post("/ask/sync", json={
-        "question": "为什么2024年合并营业收入同比下降？", "document_id": doc["id"],
+        "question": "2024年合并营业收入同比下降多少，为什么下降？", "document_id": doc["id"],
     }).json()
     assert reply["status"] == "done" and "销量下滑" in reply["answer"], reply
     cause = reply["citations"][-1]["location"]
@@ -1090,7 +1090,7 @@ def test_scanned_reason_preserves_two_adjacent_lines_in_one_citation(tmp_path, c
     image.save(tmp_path / "扫描归因公司.pdf")
     doc = import_directory(tmp_path, "--reparse")[0]
     result = client.post("/ask/sync", json={
-        "question": "为什么2024年合并营业收入同比下降？", "document_id": doc["id"],
+        "question": "2024年合并营业收入同比下降多少，为什么下降？", "document_id": doc["id"],
     }).json()
     assert result["status"] == "done", (doc, result)
     assert "销量下滑" in result["answer"]

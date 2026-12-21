@@ -22,6 +22,7 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.rag import store
 from app.rag.as_of import split_cutoff
+from app.rag.documents.tables import explanatory_table_text, normalize_fiscal_years
 
 log = get_logger("retrieve")
 
@@ -210,6 +211,7 @@ def mentioned(question: str, names: Iterable[str] | dict[str, str]) -> list[str]
 
 
 def query_years(question: str) -> list[int]:
+    question, _ = normalize_fiscal_years(question)
     return list(dict.fromkeys(map(int, re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", question))))
 
 
@@ -273,12 +275,27 @@ def balance(rows: list[dict], companies: list[str], top_k: int) -> list[dict]:
     return [bucket[i] for i in range(quota) for bucket in buckets.values() if i < len(bucket)] + rest
 
 
+def prose_first(rows: list[dict], top_k: int, detail: dict) -> list[dict]:
+    """Reserve prose slots even when there are too few passages to fill the window."""
+    prose, tables = [], []
+    for row in rows:
+        if row.get("kind") != "table":
+            prose.append(row)
+        elif explanatory_table_text(row["text"]):
+            tables.append(row)
+    tables = tables[:top_k // 4]
+    prose = prose[:top_k - len(tables)]
+    detail.update(prose_quota_applied=True, prose_chunks=len(prose), table_chunks=len(tables))
+    return prose + tables
+
+
 async def hybrid_search(
     question: str, industry: str | None = None, top_k: int | None = None,
     *, as_of_date: date | None = None, document_id: str | None = None,
     industries: list[str] | None = None, detail: dict | None = None,
     target_company: str | None = None,
     english_terms: list[str] | None = None,
+    prose_only: bool = False,
 ) -> list[dict]:
     from app.rag.ingest import embed_query, embed_query_async
 
@@ -307,7 +324,9 @@ async def hybrid_search(
             "document_id": document_id, "company": company, "years": target,
             "industries": industries,
         }
-        k = max(settings.retrieve_keyword_k, candidates)
+        if prose_only:
+            filters["prose_only"] = True
+        k = max(settings.retrieve_keyword_k, candidates, top_k if prose_only else 0)
         searches = [
             store.vector_search(qv, top_k=max(top_k, settings.retrieve_top_k, candidates), **filters),
             store.keyword_search(question, top_k=k, weights=weights, **filters),

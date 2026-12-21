@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 
 CURRENCIES = {"元": "CNY", "美元": "USD", "港元": "HKD", "欧元": "EUR", "日元": "JPY",
-              "英镑": "GBP", "美金": "USD", "港币": "HKD"}
+              "英镑": "GBP", "澳元": "AUD", "美金": "USD", "港币": "HKD"}
 SCALES = {"": 1, "千": 1000, "万": 10000, "百万": 1000000, "亿": 100000000, "十亿": 10**9}
 # (currency or non-monetary dimension, base-unit factor)
 FACT_UNITS = {

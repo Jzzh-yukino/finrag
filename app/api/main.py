@@ -464,7 +464,7 @@ def _citations(final: dict) -> list[dict]:
             "score": round(c["score"], 4),
             **{key: c[key] for key in (
                 "document_id", "location", "original_url", "company", "period", "scope",
-                "filing_date", "is_restated", "is_forecast",
+                "filing_date", "is_restated", "is_forecast", "fiscal_year_label",
             ) if c.get(key) is not None},
         }
         for c in (final.get("retrieved") or [])

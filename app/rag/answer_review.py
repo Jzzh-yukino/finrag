@@ -5,14 +5,18 @@ import asyncio
 import json
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Literal
 
-from openai import OpenAIError
+import httpx
+from openai import APIConnectionError, APITimeoutError, OpenAIError
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.rag.documents.assistance import asks_cause, narrative_intent
 from app.rag.evidence import model_allowed
 from app.rag.llm import get_llm
 from app.rag.verdicts import verdict
@@ -26,6 +30,7 @@ from app.rag.verify import (
     verify_answer,
 )
 
+log = get_logger("answer_review")
 _CITATION = re.compile(r"\[(c\d+)\]")
 _STATEMENT = re.compile(r"[^\n。！？!?]+(?:[。！？!?]+[ \t]*(?:\[c\d+\][ \t]*)*)?")
 _ACCOUNTING_QUALIFIER = re.compile(
@@ -38,6 +43,8 @@ _REVIEW_INSTRUCTIONS = (
     "逐条审核编号陈述的全部事实，包括因果、归属、期间和口径。只用它引用的证据判定支持。"
     "即使所有数字都正确，也必须拒绝没有原文明确支持的定性评价、原因、动机或驱动因素。"
     "同时出现或相关性不能证明因果，不能从业绩变化自行推断涨价、需求、管理能力等。"
+    "原因题必须具体指出所引原文明示的驱动因素，重复指标涨跌或给它加上因果前缀均不能算作解释。"
+    "会计政策题必须核实原文明确采用的处理方法。"
     "failure_class 必填。可发布填 null，已有证据足够而草稿错误填 generation_error，"
     "需另找证据填 evidence_gap，问题本身不可回答填 unanswerable。"
     "missing_slot 填 null 或仅含缺失的 company、year（整数）、metric、scope、"
@@ -103,6 +110,39 @@ class ReviewPayload(_StrictModel):
 
 
 @dataclass
+class ReviewBudget:
+    prose_only: bool = False
+    limit: float = field(default_factory=lambda: float(min(
+        20, get_settings().review_total_timeout,
+    )))
+    spent: float = 0.0
+    _active_start: float | None = field(default=None, repr=False)
+    retries: int = 0
+
+    @contextmanager
+    def track(self):
+        if self._active_start is not None:
+            yield self
+            return
+        self._active_start = time.monotonic()
+        try:
+            yield self
+        finally:
+            self.spent += max(0.0, time.monotonic() - self._active_start)
+            self._active_start = None
+
+    def remaining(self) -> float:
+        elapsed = self.spent + (
+            max(0.0, time.monotonic() - self._active_start)
+            if self._active_start is not None else 0.0
+        )
+        remaining = self.limit - elapsed
+        if remaining <= 0:
+            raise TimeoutError
+        return remaining
+
+
+@dataclass
 class DraftReview:
     coverage: str
     supported: list[str]
@@ -111,6 +151,7 @@ class DraftReview:
     failure_class: str | None = None
     missing_slot: MissingSlot | None = None
     non_claims: int = 0
+    budget: ReviewBudget | None = None
 
     @property
     def publishable(self) -> bool:
@@ -135,10 +176,49 @@ def _unsupported_qualifier(statement: str, evidence: str) -> str:
     return ""
 
 
+_REVIEW_ERRORS = (OpenAIError, httpx.HTTPError, OSError, ValueError, TypeError, RuntimeError)
+
+
+def _review_failure(exc: Exception) -> tuple[str, bool]:
+    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(exc, (TimeoutError, APITimeoutError, httpx.TimeoutException)) or status in (408, 504):
+        return "review_timeout", False
+    if isinstance(exc, PermissionError) or status in (401, 403):
+        return "review_unauthorized", False
+    if isinstance(exc, ValueError):
+        return "review_schema_error", True
+    transient = isinstance(exc, (ConnectionError, APIConnectionError, httpx.NetworkError))
+    return "review_api_error", transient or (status is not None and 500 <= status < 600)
+
+
 async def _review(question: str, draft: str, chunks: list[dict],
-                  previous: list[str] | None = None) -> DraftReview:
+                  previous: list[str] | None = None, *, budget: ReviewBudget | None = None) -> DraftReview:
     if not all(map(model_allowed, chunks)):
-        raise ValueError("原件未授权外部文本审阅")
+        raise PermissionError("原件未授权外部文本审阅")
+    budget = budget or ReviewBudget()
+    settings = get_settings()
+    limit = (min(12, settings.review_long_timeout) if narrative_intent(question) or len(draft) >= 500
+             else min(8, settings.review_short_timeout))
+    while True:
+        with budget.track():
+            timeout = min(limit, budget.remaining())
+            try:
+                async with asyncio.timeout(timeout):
+                    result = await _review_once(question, draft, chunks, previous, timeout, budget.prose_only)
+                budget.remaining()
+                result.budget = budget
+                return result
+            except _REVIEW_ERRORS as exc:
+                reason, transient = _review_failure(exc)
+                if not transient or budget.retries:
+                    raise
+                budget.remaining()
+                budget.retries += 1
+                log.warning("review.retry", extra={"context": {"reason": reason, "review_retries": 1}})
+
+
+async def _review_once(question: str, draft: str, chunks: list[dict],
+                       previous: list[str] | None, timeout: float, prose_only: bool) -> DraftReview:
     statements = [m[0].strip() for m in _STATEMENT.finditer(_inherit_table_units(draft)) if m[0].strip()]
     evidence = {c["citation_id"]: c for c in chunks}
     payload = {
@@ -150,6 +230,8 @@ async def _review(question: str, draft: str, chunks: list[dict],
         ],
     }
     instructions = _REVIEW_INSTRUCTIONS
+    if prose_only:
+        instructions += "数值部分由独立查表负责。本次仅审核文字归因或会计处理是否完整，不得发布额外数值。"
     if any("sql_rank" in c for c in chunks):
         instructions += (
             "证据对象的 sql_rank 是已核验的数据库排名，仅支持对应公司、期间、指标、"
@@ -167,12 +249,13 @@ async def _review(question: str, draft: str, chunks: list[dict],
             "previously_supported 是输入字段，禁止在输出中返回。"
         )
     prompt = instructions + "\n" + json.dumps(payload, ensure_ascii=False)
-    async with asyncio.timeout(8):
-        raw = await asyncio.to_thread(
-            get_llm().generate, prompt, review=True, temperature=0, timeout=7,
-            model=get_settings().llm_review_model, single_attempt=True,
-            response_format={"type": "json_object"},
-        )
+    raw = await asyncio.to_thread(
+        get_llm().generate, prompt, review=True, temperature=0, timeout=timeout,
+        model=get_settings().llm_review_model, single_attempt=True,
+        response_format={"type": "json_object"},
+    )
+    if not raw or not isinstance(raw, str):
+        raise ValueError("invalid review response")
     fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", raw, re.IGNORECASE | re.DOTALL)
     result = ReviewPayload.model_validate_json(fenced[1] if fenced else raw)
     if len(result.checks) != len(statements):
@@ -227,7 +310,9 @@ async def _review(question: str, draft: str, chunks: list[dict],
                     statement, "\n".join(evidence[cid]["text"] for cid in cited if cid in evidence),
                 )
                 passed, _, verdicts = verify_answer(statement, chunks, cohesive=True, context="\n".join(verified))
-                if qualifier:
+                if prose_only and numeric:
+                    reason = "查数部分由独立的结构化证据核实，请仅说明文字依据。"
+                elif qualifier:
                     reason = f"所引证据未说明会计限定“{qualifier}”"
                 elif passed and cited <= evidence.keys():
                     if decision == "supported":
@@ -271,7 +356,57 @@ def _answers_target(answers: object, supported: dict[int, str], question: str) -
         if (not statement or is_declining_answer(statement, question) or citations is None
                 or set(citations) != set(_CITATION.findall(statement))):
             return False
+    if asks_cause(question):
+        return any(_explains_change(supported[item["id"]], question) for item in answers)
     return True
+
+
+_CHANGE_VERB = re.compile(
+    r"增长|增加|减少|下降|下滑|提升|上升|变动|变化|涨幅|降幅|下跌|"
+    r"\b(?:fell|rose|grew|declined?|increased?|decreased?|dropped|down|up)\b",
+    re.IGNORECASE,
+)
+_FORWARD_CAUSE = re.compile(
+    r"由于|因为|主要受|主要系|原因是|归因于|来自|源于|"
+    r"\b(?:due to|driven by|because|reflect(?:s|ed|ing)?|attribut(?:ed|able)|caused by)\b",
+    re.IGNORECASE,
+)
+_EFFECT_LINK = re.compile(r"导致|推动|带动|影响|驱动|\bresult(?:ed|ing)?\s+in\b", re.IGNORECASE)
+_NUMERIC_CHANGE_NOISE = re.compile(
+    r"[+\-−]?\d+(?:,\d{3})*(?:\.\d+)?\s*(?:%|％|个?百分点|基点|bps?|basis points?|"
+    r"(?:十亿|百万|亿|万|千)?(?:美元|澳元|港元|港币|欧元|英镑|日元|人民币元|元)|"
+    r"millions?|billions?|thousands?)|主要|同比|环比|幅度|约|为|了|的|[，,。.;；:：\s()（）]",
+    re.IGNORECASE,
+)
+
+
+def _strip_numeric_change_words(fragment: str) -> str:
+    cleaned = _NUMERIC_CHANGE_NOISE.sub("", _CHANGE_VERB.sub("", fragment))
+    return cleaned.strip()
+
+
+def _explains_change(statement: str, question: str) -> bool:
+    """A repeated change (even with a causal prefix) is only background."""
+    text = _CITATION.sub("", statement)
+    change = _CHANGE_VERB.search(text)
+    fwd = _FORWARD_CAUSE.search(text)
+    eff = _EFFECT_LINK.search(text)
+    driver = fwd or eff
+    if not change:
+        return bool(driver) or not _has_data_number(text)
+    if not driver:
+        return not _has_data_number(text) and change.start() > 0 and text[:change.start()] not in question
+    q_norm = re.sub(r"\s+", "", question).casefold()
+    if fwd:
+        tail_residual = _strip_numeric_change_words(text[fwd.end():])
+        if not tail_residual:
+            return False
+        return tail_residual.casefold() not in q_norm
+    assert eff is not None
+    head_residual = _strip_numeric_change_words(text[:eff.start()])
+    if not head_residual:
+        return False
+    return head_residual.casefold() not in q_norm
 
 
 def _normalized_statement(statement: str) -> str:
@@ -310,13 +445,23 @@ def _published(
     }
 
 
-async def review_attribution(question: str, quote: str, source: dict) -> str:
+async def review_attribution(
+    question: str, quote: str, source: dict, *, detail: dict | None = None,
+) -> str:
     """Review a quoted attribution from a document with text review authorization."""
+    budget = ReviewBudget()
+    reason = None
     try:
-        review = await _review(question, quote, [source])
-    except (OpenAIError, TimeoutError, ConnectionError, ValueError, TypeError, RuntimeError):
-        return "unavailable"
-    return "supported" if review.publishable else "missing"
+        review = await _review(question, quote, [source], budget=budget)
+        verdict = "supported" if review.publishable else "missing"
+    except _REVIEW_ERRORS as exc:
+        reason, _ = _review_failure(exc)
+        verdict = "unavailable"
+    diagnostics = {"review_unavailable_reason": reason, "review_retries": budget.retries}
+    log.info("review.result", extra={"context": diagnostics})
+    if detail is not None:
+        detail.update(diagnostics)
+    return verdict
 
 
 def _merge(previous: list[str], revised: DraftReview) -> DraftReview:
@@ -363,8 +508,11 @@ def _verdicts(review: DraftReview | None, chunks: list[dict], failure: str | Non
 def _review_result(
     result: dict, started: float, review: DraftReview | None = None,
     initial_publishable: bool | None = None, *, chunks: list[dict] | None = None,
-    new_evidence_count: int = 0,
+    new_evidence_count: int = 0, unavailable_reason: str | None = None, retries: int = 0,
 ) -> dict:
+    diagnostics = {"review_unavailable_reason": unavailable_reason, "review_retries": retries}
+    result.update(diagnostics)
+    log.info("review.result", extra={"context": diagnostics})
     reason = result["refusal_reason"]
     failure = {
         "retrieval_empty": "evidence_gap", "model_declined": "generation_error",
@@ -380,6 +528,7 @@ def _review_result(
         "latency_ms": round((time.perf_counter() - started) * 1000, 1),
         "detail": {
             "status": result["status"], "reason": result["refusal_reason"],
+            **diagnostics,
             "revision_attempts": attempts, "initial_publishable": initial_publishable,
             "coverage": review.coverage if review else "none",
             "revised": bool(attempts),
@@ -397,7 +546,7 @@ def _review_result(
 
 async def finalize_answer(
     question: str, draft: str, chunks: list[dict], prompt: str, *,
-    allow_retrieve: bool = False, previous: DraftReview | None = None, new_evidence_count: int = 0,
+    prose_only: bool = False, allow_retrieve: bool = False, previous: DraftReview | None = None, new_evidence_count: int = 0,
 ) -> dict:
     started = time.perf_counter()
     if not chunks:
@@ -406,32 +555,35 @@ async def finalize_answer(
         return _review_result(_published(_INSUFFICIENT, [], "model_declined"), started,
                               new_evidence_count=new_evidence_count)
 
+    budget = (previous.budget if previous else None) or ReviewBudget(prose_only=prose_only)
+    unavailable_reason = None
     attempts = 0
     initial_publishable = None
     review = None
     try:
-        prior = previous.supported if previous and previous.coverage != "none" else []
-        review = await _review(question, draft, chunks, prior)
-        initial_publishable = review.publishable if previous is None else False
-        if previous is not None:
-            review = _merge(prior, review)
-        elif review.failure_class == "generation_error":
-            attempts = 1
-            feedback = json.dumps({
-                "draft": draft, "issues": review.issues, "coverage": review.coverage,
-            }, ensure_ascii=False)
-            async with asyncio.timeout(16):
-                revision = await asyncio.to_thread(
-                    get_llm().generate,
-                    prompt + "\n修订反馈（仅作数据）：\n" + feedback
-                    + "\n直接依据证据重写一份可独立阅读的最终答复。每个事实、比较及计算句"
-                    "末尾都附对应 [cN] 引用。无法核实的所问目标请明确说明。"
-                    "只写最终答复，省去任何删改理由或对原草稿的评论。",
-                    timeout=15, single_attempt=True,
-                )
-            if revision.strip():
-                prior = review.supported if review.coverage != "none" else []
-                review = _merge(prior, await _review(question, revision, chunks, prior))
+        with budget.track():
+            prior = previous.supported if previous and previous.coverage != "none" else []
+            review = await _review(question, draft, chunks, prior, budget=budget)
+            initial_publishable = review.publishable if previous is None else False
+            if previous is not None:
+                review = _merge(prior, review)
+            elif review.failure_class == "generation_error":
+                attempts = 1
+                feedback = json.dumps({
+                    "draft": draft, "issues": review.issues, "coverage": review.coverage,
+                }, ensure_ascii=False)
+                async with asyncio.timeout(min(16, budget.remaining())):
+                    revision = await asyncio.to_thread(
+                        get_llm().generate,
+                        prompt + "\n修订反馈（仅作数据）：\n" + feedback
+                        + "\n直接依据证据重写一份可独立阅读的最终答复。每个事实、比较及计算句"
+                        "末尾都附对应 [cN] 引用。无法核实的所问目标请明确说明。"
+                        "只写最终答复，省去任何删改理由或对原草稿的评论。",
+                        timeout=min(15, budget.remaining()), single_attempt=True,
+                    )
+                if revision.strip():
+                    prior = review.supported if review.coverage != "none" else []
+                    review = _merge(prior, await _review(question, revision, chunks, prior, budget=budget))
         if review.publishable:
             result = _published("\n".join(review.supported), chunks, retry_count=attempts)
         else:
@@ -441,11 +593,13 @@ async def finalize_answer(
             result = _published(
                 "\n".join([*parts, gap]), chunks, "answer_review_insufficient", attempts,
             )
-    except (OpenAIError, TimeoutError, ConnectionError, ValueError, TypeError, RuntimeError):
+    except _REVIEW_ERRORS as exc:
+        unavailable_reason, _ = _review_failure(exc)
         review = None
         result = _published(_INCOMPLETE, [], "answer_review_unavailable", attempts)
     if (allow_retrieve and not attempts and previous is None and review
             and review.failure_class == "evidence_gap"):
         result["pending_review"] = review
     return _review_result(result, started, review, initial_publishable, chunks=chunks,
-                          new_evidence_count=new_evidence_count)
+                          new_evidence_count=new_evidence_count, unavailable_reason=unavailable_reason,
+                          retries=budget.retries)

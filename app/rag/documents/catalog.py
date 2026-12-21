@@ -19,7 +19,7 @@ from app.rag.documents.tables import extract_values, number_of
 from app.rag.documents.unified import sync_disclosure
 from app.rag.units import MONEY_CODES
 
-PARSER_VERSION = 9
+PARSER_VERSION = 10
 parser: DocumentParser = LocalDocumentParser()
 _VALUE_PARSER_VERSION = 1
 _HTML_PERIOD_PARSER_VERSION = 5
@@ -377,25 +377,25 @@ def _validate_metadata(metadata: dict) -> None:
         if not re.fullmatch(r"\d{2}-\d{2}", metadata["fiscal_year_end"]):
             raise ValueError("fiscal_year_end 使用 MM-DD 格式")
         date.fromisoformat("2000-" + metadata["fiscal_year_end"])
-    if metadata.get("scope") not in {None, "", "合并", "母公司"}:
-        raise ValueError("scope 只能是合并或母公司")
+    if metadata.get("scope") not in {None, "", "合并", "母公司", "single_entity"}:
+        raise ValueError("scope 只能是合并、母公司或 single_entity")
     html_tables = metadata.get("html_tables", {})
     if not isinstance(html_tables, dict) or any(
         not re.fullmatch(r"[1-9][0-9]*", index)
         or not isinstance(info, dict)
         or set(info) - {"scope", "currency"}
-        or info.get("scope", "") not in ("", "合并", "母公司")
+        or info.get("scope", "") not in ("", "合并", "母公司", "single_entity")
         or info.get("currency", "") not in ("", *MONEY_CODES)
         for index, info in html_tables.items()
     ):
-        raise ValueError("html_tables 按表序号配置，scope 为合并或母公司，currency 支持 CNY/USD/HKD/EUR/JPY/GBP")
+        raise ValueError("html_tables 按表序号配置，scope 为合并、母公司或 single_entity，currency 支持 CNY/USD/HKD/EUR/JPY/GBP/AUD")
     sheets = metadata.get("excel_sheets", {})
     if not isinstance(sheets, dict) or any(
         not name or not isinstance(info, dict) or set(info) != {"scope"}
-        or info["scope"] not in ("合并", "母公司")
+        or info["scope"] not in ("合并", "母公司", "single_entity")
         for name, info in sheets.items()
     ):
-        raise ValueError("excel_sheets 按原工作表名称配置，scope 为合并或母公司")
+        raise ValueError("excel_sheets 按原工作表名称配置，scope 为合并、母公司或 single_entity")
     aliases = metadata.get("aliases", [])
     if not isinstance(aliases, list) or not all(isinstance(a, str) and a for a in aliases):
         raise TypeError("aliases 必须是文本数组")
@@ -413,7 +413,9 @@ async def select_documents(
     if document_id:
         rows = await pool.fetch(
             """
-            SELECT id, filename, company, metadata FROM rag.disclosure_documents AS selected
+            SELECT id, filename, company, metadata,
+                   (SELECT default_scope FROM rag.documents WHERE disclosure_doc_id=selected.id) AS parsed_scope
+            FROM rag.disclosure_documents AS selected
             WHERE id=$1 AND ($3::date IS NULL OR
                 COALESCE(NULLIF(metadata->>'filing_date',''),NULLIF(metadata->>'report_date',''))::date <= $3)
             AND NOT EXISTS (
@@ -427,7 +429,9 @@ async def select_documents(
     else:
         rows = await pool.fetch(
             """
-            SELECT id, filename, company, metadata FROM rag.disclosure_documents
+            SELECT id, filename, company, metadata,
+                   (SELECT default_scope FROM rag.documents WHERE disclosure_doc_id=selected.id) AS parsed_scope
+            FROM rag.disclosure_documents AS selected
             WHERE ($2::date IS NULL OR
                 COALESCE(NULLIF(metadata->>'filing_date',''),NULLIF(metadata->>'report_date',''))::date <= $2)
             AND ((company <> '' AND strpos(lower($1), lower(company)) > 0)

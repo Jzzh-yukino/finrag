@@ -414,12 +414,11 @@ async def test_fallback_zero_chunks_preserves_disclosure_partial_without_llm(
     monkeypatch.setattr(graph, "get_llm", llm_spy)
 
     with cat.patch_disclosure_query():
-        result = await graph.ask("示例科技2024年营业收入为什么同比增长？", document_id=doc_id)
+        result = await graph.ask("示例科技2024年营业收入同比增长多少，为什么增长？", document_id=doc_id)
 
     nodes = [step["node"] for step in result["trace"]]
     assert nodes == [
         "understand_query",
-        "disclosure_supplement",
         "disclosure",
         "disclosure_fallback_rag",
     ]
@@ -608,8 +607,6 @@ async def test_re_retrieve_stays_pinned_after_disclosure_fallback(
     nodes = [s["node"] for s in result["trace"]]
     assert nodes == [
         "understand_query",
-        "disclosure_supplement",
-        "disclosure",
         "disclosure_fallback_rag",
         "generate",
         "review_answer",

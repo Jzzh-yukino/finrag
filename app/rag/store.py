@@ -621,6 +621,7 @@ def _build_search_filters(
     company: str | None,
     years: list[int] | None,
     start_idx: int,
+    prose_only: bool = False,
 ) -> tuple[str, list[Any]]:
     """Build dynamic WHERE clauses for active filters only.
 
@@ -630,6 +631,8 @@ def _build_search_filters(
     clauses: list[str] = []
     params: list[Any] = []
     idx = start_idx
+    if prose_only:
+        clauses.append("c.kind <> 'table'")
     if selected:
         clauses.append(f"d.industry = ANY(${idx}::text[])")
         params.append(selected)
@@ -672,6 +675,8 @@ def _search_hits(rows: list[asyncpg.Record]) -> list[dict]:
             item["period"] = f"{item['report_year']}年"
         loc = item.get("location")
         if isinstance(loc, dict):
+            if loc.get("fiscal_year_label"):
+                item["fiscal_year_label"] = loc["fiscal_year_label"]
             if loc.get("period") and not item.get("period"):
                 item["period"] = str(loc["period"])
             if loc.get("scope") and not item.get("scope"):
@@ -690,11 +695,12 @@ async def vector_search(
     query_vec: np.ndarray, top_k: int, industry: str | None = None, *,
     as_of_date: date | None = None, industries: list[str] | None = None,
     document_id: str | None = None, company: str | None = None, years: list[int] | None = None,
+    prose_only: bool = False,
 ) -> list[dict]:
     selected = industries or ([industry] if industry else None)
     where_sql, filter_params = _build_search_filters(
         selected=selected, as_of_date=as_of_date, document_id=document_id,
-        company=company, years=years or None, start_idx=3,
+        company=company, years=years or None, prose_only=prose_only, start_idx=3,
     )
     # Materialize selective cohorts first. HNSW post-filtering can return zero rows for
     # a small issuer, even when that issuer has an entire report in the index.
@@ -723,6 +729,7 @@ async def keyword_search(
     query: str, top_k: int, industry: str | None = None, weights: dict[str, float] | None = None,
     *, as_of_date: date | None = None, industries: list[str] | None = None,
     document_id: str | None = None, company: str | None = None, years: list[int] | None = None,
+    prose_only: bool = False,
 ) -> list[dict]:
     weighted = lexical_weights(query, await company_names(), weights)
     if not weighted:
@@ -730,7 +737,7 @@ async def keyword_search(
     selected = industries or ([industry] if industry else None)
     where_sql, filter_params = _build_search_filters(
         selected=selected, as_of_date=as_of_date, document_id=document_id,
-        company=company, years=years or None, start_idx=4,
+        company=company, years=years or None, prose_only=prose_only, start_idx=4,
     )
     terms = list(weighted)
     term_weights = list(weighted.values())

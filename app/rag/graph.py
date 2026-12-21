@@ -25,7 +25,8 @@ from app.rag.aggregate import (
 )
 from app.rag.answer_review import DraftReview, MissingSlot, finalize_answer
 from app.rag.as_of import split_cutoff
-from app.rag.documents.assistance import english_search_terms
+from app.rag.documents.assistance import english_search_terms, is_authorized, narrative_intent
+from app.rag.documents.tables import scope_of
 from app.rag.evidence import chunk_identity, model_allowed
 from app.rag.llm import get_llm
 from app.rag.planner import (
@@ -34,7 +35,7 @@ from app.rag.planner import (
     should_use_planner,
     update_plan_step,
 )
-from app.rag.retrieve import fusion_strategy, hybrid_search, mentioned, query_years
+from app.rag.retrieve import fusion_strategy, hybrid_search, mentioned, prose_first, query_years
 from app.rag.verdicts import structured_verdicts
 
 log = get_logger("graph")
@@ -46,6 +47,9 @@ class RAGState(TypedDict, total=False):
     as_of_date: str | None
     disclosure_documents: list[dict]
     narrative: bool
+    hybrid_narrative: bool
+    scope_mismatch: bool
+    numeric_result: dict | None
     evidence_gap: str
     fallback_eligible: bool
     fallback_block_reason: str
@@ -64,6 +68,8 @@ class RAGState(TypedDict, total=False):
     answer: str
     verdicts: list[dict]
     failure_class: str | None
+    review_unavailable_reason: str | None
+    review_retries: int
     pending_review: DraftReview | None
     partial_result: dict | None
     re_retrieve_count: int
@@ -116,9 +122,15 @@ async def understand_query(state: RAGState) -> dict:
     issuers = tuple(dict.fromkeys(d["company"] for d in documents if d["company"]))
     if len(issuers) > 1 and re.search(r"对比|比较|分别|更高|更低", q):
         spec = detect_aggregate(q, vocabulary, companies=issuers)
-    narrative = bool(documents and not spec and re.search(
-        r"风险提示|主要风险|经营策略|业务模式|竞争优势", q,
-    ))
+    from app.rag.documents.query import _requests_self_forecast
+
+    intent = (narrative_intent(q) if len(documents) == 1 and not spec
+              and not _requests_self_forecast(q) else "")
+    narrative = intent == "pure"
+    scope_mismatch = bool(
+        len(documents) == 1 and scope_of(q) in {"合并", "母公司"} and
+        (documents[0].get("parsed_scope") or documents[0].get("metadata", {}).get("scope")) == "single_entity"
+    )
     use_planner = should_use_planner(
         q,
         document_id=state.get("document_id"),
@@ -126,12 +138,13 @@ async def understand_query(state: RAGState) -> dict:
         aggregate_spec=spec,
         disclosure_documents=documents,
     )
-    if state.get("document_id") and spec:
+    if scope_mismatch or intent or (state.get("document_id") and spec):
         use_planner = False
     route = route_after_understand({
         "document_id": state.get("document_id"),
         "aggregate": spec.__dict__ if spec else None,
         "disclosure_documents": documents, "narrative": narrative,
+        "hybrid_narrative": intent == "hybrid", "scope_mismatch": scope_mismatch,
         "use_planner": use_planner,
     })
     log.info(
@@ -144,8 +157,10 @@ async def understand_query(state: RAGState) -> dict:
         "aggregate": spec.__dict__ if spec else None,
         "use_planner": use_planner,
         "disclosure_documents": documents, "narrative": narrative,
+        "hybrid_narrative": intent == "hybrid", "scope_mismatch": scope_mismatch,
         "trace": [_step("understand_query", started, industry=industry,
-                        entities=entities, aggregate=bool(spec), route=route,
+                        entities=entities, aggregate=bool(spec),
+                        route="disclosure" if route == "disclosure_fallback_rag" else route,
                         as_of_date=cutoff)],
     }
 
@@ -248,21 +263,33 @@ async def _search_scoped_documents(
     as_of_date: date | None,
     top_k: int,
     detail: dict,
+    narrative: bool = False,
 ) -> list[dict]:
     """Run hybrid retrieval strictly scoped to selected authorized document IDs."""
     terms = english_search_terms(query)
     if terms:
         detail["english_search_terms"] = terms
     if len(allowed_doc_ids) == 1:
-        return await hybrid_search(
-            query,
-            document_id=allowed_doc_ids[0],
-            english_terms=terms,
-            industries=[],
-            top_k=top_k,
-            as_of_date=as_of_date,
-            detail=detail,
+        doc_id = allowed_doc_ids[0]
+        options = {"document_id": doc_id, "english_terms": terms, "industries": [], "as_of_date": as_of_date}
+        rows = await hybrid_search(
+            query, **options, top_k=top_k * 3 if narrative else top_k, detail=detail,
         )
+        if not narrative:
+            return rows
+        rows = [r for r in rows if r.get("document_id") == doc_id
+                and r.get("external_text_review") is True]
+        # If even a wider candidate set is table-dominated, constrain both
+        # vector and lexical SQL before their LIMIT, retaining the document pin.
+        if sum(r.get("kind") != "table" for r in rows) < top_k - top_k // 4 and any(
+            r.get("kind") == "table" for r in rows
+        ):
+            more = await hybrid_search(query, **options, top_k=top_k, prose_only=True)
+            seen = {chunk_identity(r) for r in rows}
+            rows.extend(r for r in more if r.get("document_id") == doc_id
+                        and r.get("external_text_review") is True
+                        and chunk_identity(r) not in seen)
+        return prose_first(rows, top_k, detail)
     sub_details: list[dict] = [{} for _ in allowed_doc_ids]
     groups = await asyncio.gather(*(
         hybrid_search(
@@ -401,6 +428,7 @@ async def re_retrieve(state: RAGState) -> dict:
     if state.get("fallback_document_id") or len(state.get("allowed_document_ids") or []) > 1:
         rows = await _search_scoped_documents(
             target, allowed_doc_ids, as_of_date=as_of, top_k=get_settings().retrieve_top_k, detail=detail,
+            narrative=state.get("narrative", False),
         )
     else:
         rows = await hybrid_search(
@@ -438,12 +466,18 @@ async def re_retrieve(state: RAGState) -> dict:
 
 def route_after_understand(
     state: RAGState,
-) -> Literal["aggregate", "retrieve", "disclosure", "planner"]:
+) -> Literal["aggregate", "retrieve", "disclosure", "planner", "disclosure_fallback_rag"]:
     """复合多跳走 planner；其余单意图直达 Fast Path（零额外 LLM 规划开销）。"""
     if state.get("use_planner"):
         return "planner"
+    if state.get("scope_mismatch"):
+        return "disclosure"
+    if state.get("narrative"):
+        if is_authorized(state.get("disclosure_documents", [])):
+            return "disclosure_fallback_rag"
+        return "disclosure"
     if state.get("document_id"):
-        return "retrieve" if state.get("narrative") else "disclosure"
+        return "disclosure"
     if state.get("aggregate"):
         return "aggregate"
     return "disclosure" if state.get("disclosure_documents") and not state.get("narrative") else "retrieve"
@@ -464,6 +498,24 @@ async def disclosure(state: RAGState) -> dict:
     from app.rag.documents.query import answer_disclosure
 
     started = time.perf_counter()
+    if state.get("scope_mismatch"):
+        return {
+            "status": "insufficient", "refusal_reason": "disclosure_evidence_missing",
+            "failure_class": "unanswerable", "answer": "", "retrieved": [], "verdicts": [],
+            "evidence_gap": "原件仅披露单主体口径，无法核实所问口径。",
+            "fallback_eligible": False, "fallback_block_reason": "scope_mismatch",
+            "trace": [_step("disclosure", started, accepted=False, fallback_eligible=False,
+                            fallback_block_reason="scope_mismatch")],
+        }
+    if state.get("narrative"):
+        return {
+            "status": "insufficient", "refusal_reason": "text_review_not_authorized",
+            "failure_class": "unanswerable", "answer": "", "retrieved": [], "verdicts": [],
+            "evidence_gap": "相关原件未授权外部文本处理，可改用本地精确查数。",
+            "fallback_eligible": False, "fallback_block_reason": "unauthorized",
+            "trace": [_step("disclosure", started, accepted=False,
+                            fallback_eligible=False, fallback_block_reason="unauthorized")],
+        }
     if state.get("document_id") and state.get("aggregate"):
         return {
             "status": "insufficient", "refusal_reason": "document_scope_conflict",
@@ -475,8 +527,22 @@ async def disclosure(state: RAGState) -> dict:
                             fallback_block_reason="document_scope_conflict")],
         }
     options = {"as_of_date": state["as_of_date"]} if state.get("as_of_date") else {}
-    result = await answer_disclosure(state["question"], state.get("disclosure_documents", []), **options)
-    return {**result, **structured_verdicts(result, state["question"]),
+    docs = state.get("disclosure_documents", [])
+    hybrid = state.get("hybrid_narrative") and is_authorized(docs)
+    if hybrid:
+        options["separate_narrative"] = True
+    result = await answer_disclosure(state["question"], docs, **options)
+    result.update(structured_verdicts(result, state["question"]))
+    if hybrid and result.get("fallback_block_reason", "") in {
+        "", "period_ambiguous", "uncertain_reading", "disclosure_conflict",
+        "missing_unit_or_scope", "scope_or_version_ambiguous",
+    }:
+        result = {**result, "numeric_result": result, "fallback_eligible": True,
+                  "status": "insufficient", "refusal_reason": "disclosure_evidence_missing"}
+        if result["numeric_result"]["status"] == "done":
+            result["evidence_gap"] = "所引材料未说明原因"
+            result["answer"] += "所引材料未说明原因。"
+    return {**result,
             "trace": [*result.get("trace", []), _step(
         "disclosure", started, accepted=result["status"] == "done",
         gap=result["evidence_gap"],
@@ -502,7 +568,10 @@ async def disclosure_fallback_rag(state: RAGState) -> dict:
         allowed_doc_ids = (
             list(dict.fromkeys(d["id"] for d in authorized_docs)) if all_authorized else []
         )
-    trigger_reason = state.get("refusal_reason") or "disclosure_evidence_missing"
+    direct = state.get("narrative", False)
+    trigger_reason = "narrative_attribution" if direct else (
+        state.get("refusal_reason") or "disclosure_evidence_missing"
+    )
     evidence_gap = state.get("evidence_gap") or ""
     if not all_authorized or not allowed_doc_ids:
         return {
@@ -532,6 +601,7 @@ async def disclosure_fallback_rag(state: RAGState) -> dict:
     detail: dict = {}
     rows = await _search_scoped_documents(
         state["question"], allowed_doc_ids, as_of_date=as_of, top_k=top_k, detail=detail,
+        narrative=direct or bool(state.get("hybrid_narrative")),
     )
     allowed_set = set(allowed_doc_ids)
     scoped_rows = [row for row in rows if row.get("document_id") in allowed_set]
@@ -569,6 +639,9 @@ async def disclosure_fallback_rag(state: RAGState) -> dict:
         return {
             "fallback_eligible": False,
             "fallback_block_reason": "fallback_retrieval_empty",
+            **({"status": "insufficient", "answer": "", "retrieved": [], "verdicts": [],
+                "refusal_reason": "retrieval_empty", "failure_class": "evidence_gap",
+                "evidence_gap": "未找到可核实的正文依据。"} if direct else {}),
             "trace": [_step(
                 "disclosure_fallback_rag", started,
                 status="empty",
@@ -582,7 +655,9 @@ async def disclosure_fallback_rag(state: RAGState) -> dict:
                 **detail,
             )],
         }
-    for i, item in enumerate(safe_rows, 1):
+    numeric = state.get("numeric_result") or {}
+    offset = len(numeric.get("retrieved", [])) if numeric.get("status") == "done" else 0
+    for i, item in enumerate(safe_rows, 1 + offset):
         item["citation_id"] = f"c{i}"
     first = safe_rows[0]
     items = [{
@@ -639,6 +714,7 @@ async def generate(state: RAGState) -> dict:
         }
     prompt, stats = _build_prompt_with_stats(
         state["question"], chunks, planner_notes=state.get("planner_notes") or [],
+        prose_only=bool(state.get("numeric_result")),
     )
     # asyncio.to_thread：OpenAI SDK 是同步阻塞调用，直接 await 会冻结
     # 整个事件循环（真实模式下一次挂起 = 所有并发请求排队至多 60s）。
@@ -660,15 +736,32 @@ async def review_answer(state: RAGState) -> dict:
         question,
         state.get("draft", ""),
         chunks,
-        _build_prompt(question, chunks, planner_notes=state.get("planner_notes") or []),
+        _build_prompt(question, chunks, planner_notes=state.get("planner_notes") or [],
+                      prose_only=bool(state.get("numeric_result"))),
         previous=state.get("pending_review"),
-        allow_retrieve=not state.get("re_retrieve_count"),
+        prose_only=bool(state.get("numeric_result")),
+        allow_retrieve=not state.get("re_retrieve_count") and not state.get("numeric_result"),
         new_evidence_count=state.get("new_evidence_count", 0),
     )
     if pending := result.pop("pending_review", None):
         trace = result.pop("trace")
         trace[0]["detail"].update(status="running", re_retrieved=True)
         return {"pending_review": pending, "partial_result": result, "trace": trace}
+    if numeric := state.get("numeric_result"):
+        if numeric["status"] == "done":
+            result["answer"] = numeric["answer"] + "\n" + result["answer"]
+            result["retrieved"] = numeric["retrieved"] + result["retrieved"]
+            result["verdicts"] = numeric["verdicts"] + result["verdicts"]
+        elif result["refusal_reason"] != "answer_review_unavailable":
+            result["verdicts"].extend(v for v in numeric["verdicts"] if not v["supported"])
+            gap = numeric.get("evidence_gap") or "所问数值无法核实"
+            result.update(status="insufficient", failure_class="evidence_gap", evidence_gap=gap,
+                          refusal_reason="disclosure_evidence_missing", answer=result["answer"] + "\n" + gap)
+        for i, verdict in enumerate(result["verdicts"], 1):
+            verdict["claim_id"] = f"clm-{i}"
+    if (result["retrieved"] and all(c.get("scope") == "single_entity" for c in result["retrieved"])
+            and "单主体口径" not in result["answer"]):
+        result["answer"] = "单主体口径下，" + result["answer"]
     out = {**result, "pending_review": None}
     if result.get("status") != "done" and (plan := state.get("plan")):
         out["plan"] = update_plan_step(plan, "synthesize", status="failed")
@@ -677,13 +770,15 @@ async def review_answer(state: RAGState) -> dict:
 
 def _build_prompt(
     question: str, chunks: list[dict], *, planner_notes: list[str] | None = None,
+    prose_only: bool = False,
 ) -> str:
     """构造带引用的生成 prompt。证据区用 [cN] 编号，与答案引用约定一致。"""
-    return _build_prompt_with_stats(question, chunks, planner_notes=planner_notes)[0]
+    return _build_prompt_with_stats(question, chunks, planner_notes=planner_notes, prose_only=prose_only)[0]
 
 
 def _build_prompt_with_stats(
     question: str, chunks: list[dict], *, planner_notes: list[str] | None = None,
+    prose_only: bool = False,
 ) -> tuple[str, dict[str, int | bool]]:
     """预算按原文字符计，不含标题、提示指令和截断标记。首块只受单块上限约束。"""
     settings = get_settings()
@@ -700,6 +795,11 @@ def _build_prompt_with_stats(
         ),
         "",
     ]
+    if prose_only or narrative_intent(question) == "pure":
+        lines[2] = ("请用原文明确披露的驱动因素、政策或业务描述回答，每句附上 [cN] 引用。"
+                    "不得用数字变化代替原因，不得推断未披露的因果关系。")
+        if prose_only:
+            lines[2] += "数字部分由查表单独核验，本段只回答文字部分，不要输出金额或百分比。"
     if planner_notes:
         lines.append("已由确定性 SQL/Decimal 步骤核实的中间结果（请严格沿用数值与引用）：")
         lines.extend(f"- {note}" for note in planner_notes)
@@ -746,6 +846,7 @@ def build_rag_graph() -> CompiledStateGraph:
             "retrieve": "retrieve",
             "disclosure": "disclosure",
             "planner": "plan",
+            "disclosure_fallback_rag": "disclosure_fallback_rag",
         },
     )
     builder.add_conditional_edges(

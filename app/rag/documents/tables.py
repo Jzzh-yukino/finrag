@@ -11,6 +11,7 @@ from app.rag.documents.legends import (
     INLINE_UNIT,
     UNIT,
     currency_legend,
+    declared_currencies,
     html_unit_legend,
     metric_unit,
     remove_currency_prefix,
@@ -24,14 +25,18 @@ __all__ = [
     "YEAR",
     "Cell",
     "Table",
+    "apply_document_evidence",
     "chinese_year_to_ascii",
     "currency_legend",
+    "explanatory_table_text",
     "extract_values",
     "html_unit_legend",
+    "normalize_fiscal_years",
     "number_of",
     "period_headers",
     "restatement_label",
     "scope_of",
+    "statement_scope_heading",
     "unit_in_legend",
 ]
 
@@ -94,7 +99,7 @@ _LABEL_HEADERS = {
     "period", "measure", "performance measures",
 }
 SCOPES = re.compile(
-    r"合并|合併|"
+    r"合并|合併|本集团|本集團|单主体(?:口径)?|"
     r"(?<!其他)綜合(?!(?:評估|評分|考慮|利用|毛利率|稅率|成本|治理|管理|分析|水平|實力|能力|影響|因素|方案|指標))|"
     r"母公司(?!\s*(?:股东|股東|所有者|权益|權益|擁有人|持有人))|"
     r"本公司(?=\s*(?:財務狀況表|資產負債表|利潤表|損益表|現金流量表|權益變動表|財務報表|報表|口徑|口径))|"
@@ -177,8 +182,32 @@ def chinese_year_to_ascii(text: str) -> str:
     return _CHINESE_YEAR.sub(_repl, text)
 
 
+_FISCAL_LABEL = re.compile(
+    r"(?<!\d)(?P<start>(?:19|20)\d{2})\s*[/\-–—]\s*(?P<end>\d{4}|\d{2})(?!\d|[-/]\d)"
+    r"|(?<![A-Za-z0-9])FY\s*'?(?P<fy>\d{2})(?![A-Za-z0-9])", re.IGNORECASE,
+)
+
+
+def normalize_fiscal_years(text: str) -> tuple[str, dict[int, str]]:
+    """Index adjacent-year labels by closing year without rewriting calendar dates."""
+    labels = {}
+
+    def replace(match: re.Match[str]) -> str:
+        if match["fy"]:
+            end = 2000 + int(match["fy"])
+        else:
+            end = int(match["start"]) + 1
+            if match["end"] not in (str(end), str(end)[-2:]):
+                return match[0]
+        labels[end] = f"{end - 1}/{end % 100:02d}"
+        return str(end)
+
+    return _FISCAL_LABEL.sub(replace, text), labels
+
+
 def _extract_year(text: str) -> str | None:
     normalized = chinese_year_to_ascii(_clean_text(text))
+    normalized, _ = normalize_fiscal_years(normalized)
     match = YEAR.search(normalized)
     if match:
         return match[1]
@@ -261,6 +290,100 @@ class Table:
     is_worksheet: bool = False
     inherited_context: list[Cell] = field(default_factory=list)
     usd_evidence: list[Cell] = field(default_factory=list)
+    currency_declaration: tuple[str, dict] | None = None
+    currency_conflict: bool = False
+    single_entity: Cell | None = None
+    chapter_scope: Cell | None = None
+
+
+_SINGLE_ENTITY = re.compile(
+    r"\bsingle[- ](?:reporting )?entity\b|\bstandalone financial statements\b|"
+    r"\b(?:public[- ]sector|government) (?:reporting )?(?:entity|department|agency|body)\b|"
+    r"\b(?:the department|the agency) is (?:a |an )?(?:\w+ ){0,4}reporting entity\b|"
+    r"\b(?:has no subsidiaries|does not control any (?:other )?entities)\b|"
+    r"单主体(?:口径|报表)|无(?:需合并的)?子公司|不存在纳入合并范围的子公司|政府部门财务报表", re.IGNORECASE,
+)
+_MAIN_STATEMENT = re.compile(
+    r"资产负债表|資產負債表|财务状况表|利润表|利潤表|损益表|现金流量表|現金流量表|"
+    r"权益变动表|财务报表|財務報表|balance sheets?|income statements?|cash flow statements?|"
+    r"statements? of (?:income|financial position|cash flows?|operations|changes in equity|"
+    r"comprehensive income|profit or loss)|financial statements?", re.IGNORECASE,
+)
+
+
+def explanatory_table_text(text: str) -> bool:
+    """Retain explanations embedded in tables, excluding just labels and figures."""
+    return bool(re.search(r"[一-龥]{12,}|(?:[a-zA-Z]{2,}[\s,]+){7,}", text) and re.search(
+        r"原因|由于|导致|影响|归因|说明|政策|处理|主要系|due to|driven by|because|reflect|result|attribut",
+        text, re.IGNORECASE,
+    ))
+
+
+_DUAL_TITLE = re.compile(
+    r"(?:合[并併]|本集[团團])\s*(?:及|和|与|與|、|/)\s*(?:母公司|本公司|本行|公司)"
+    r"|(?:本行|母公司|本公司)\s*(?:及|和|与|與|、|/)\s*本集[团團]",
+)
+
+
+def statement_scope_heading(cell: Cell, previous: Cell | None) -> Cell | None:
+    """Track a printed statement heading until a note, entity or chapter boundary."""
+    text = _clean_text(cell.text)
+    if not text or len(text) > 80 or re.search(r"(?:…|[.·]{3,})\s*\d+$", text):
+        return previous
+    if is_note_boundary(text) or _DUAL_TITLE.search(text) or re.search(
+        r"本行|母公司(?!股东)|parent company|本公司财务", text, re.IGNORECASE,
+    ):
+        return None
+    if re.search(r"[。！？!?]|[，,].{5,}", text):
+        return previous
+    if scope_of(text) == "合并" and (_MAIN_STATEMENT.search(text) or text in {"合并", "本集团", "本集團"}):
+        return None if cell.uncertain else cell
+    if re.match(r"第.{1,6}[章节篇]|chapter\s|section\s", text, re.IGNORECASE):
+        return None
+    return previous
+
+
+def apply_document_evidence(tables: list[Table], blocks: list[Cell]) -> None:
+    """Collect document defaults after parsing, including any conflicting late notes."""
+    declarations: dict[str, dict] = {}
+    single = None
+    dual = False
+    for ordinal, block in enumerate(blocks, 1):
+        text = block.text
+        if block.uncertain or not text:
+            continue
+        for code in declared_currencies(text):
+            loc = block.location
+            declarations.setdefault(code, {
+                **loc, "kind": "currency_declaration", "page": loc.get("page"),
+                "paragraph": loc.get("paragraph") or loc.get("block") or ordinal,
+            })
+        if _SINGLE_ENTITY.search(text):
+            single = single or block
+        if (len(text) <= 80 and not re.search(r"[。！？!?.]", text)
+                and not re.search(r"\b(?:AASB|IFRS|IAS|ASC)\s*\d+|exclude|not consolidated", text, re.IGNORECASE)
+                and ((_MAIN_STATEMENT.search(text) and scope_of(text) in {"合并", "母公司"})
+                     or _DUAL_TITLE.search(text))):
+            dual = True
+    if single:
+        dual = dual or any(scope_of(t.section) in {"合并", "母公司"} or any(
+            _clean_text(c.text) in _COLUMN_SCOPE for row in t.rows[:5] for c in row[1:]
+        ) for t in tables)
+    for table in tables:
+        if single and not dual:
+            table.single_entity = single
+        if declarations:
+            # A standalone code outside the grid is a default, not a 1x scale.
+            table.context = [c for c in table.context if not (
+                not UNIT.search(c.text)
+                and declared_currencies(c.text)
+                and unit_in_legend(c.text) in {"澳元", "美元", "元", "港元", "欧元", "英镑", "日元"}
+            )]
+            table.usd_evidence = []
+            if len(declarations) == 1 and next(iter(declarations)) in MONEY_CODES:
+                table.currency_declaration = next(iter(declarations.items()))
+            elif len(declarations) > 1:
+                table.currency_conflict = True
 
 
 def is_note_boundary(text: str) -> bool:
@@ -268,8 +391,12 @@ def is_note_boundary(text: str) -> bool:
 
 
 def scope_of(text: str) -> str:
+    if _DUAL_TITLE.search(text):
+        return ""
+    text = re.sub(r"无(?:需合并的)?子公司|不存在纳入合并范围的子公司", "", text)
     names = {
         "consolidated": "合并", "parent company": "母公司",
+        "本集团": "合并", "本集團": "合并", "单主体": "single_entity", "单主体口径": "single_entity",
         "合併": "合并", "綜合": "合并", "本公司": "母公司",
     }
     scopes = {names.get(s.lower(), s) for s in SCOPES.findall(text)}
@@ -462,7 +589,8 @@ _COLUMN_SCOPE = {
 def _parallel_scopes(row: list[Cell], periods: dict[int, Cell]) -> dict[int, Cell]:
     """Only interpret standalone 公司 in a paired group/company heading."""
     cells = [c for c in row if _clean_text(c.text) in _COLUMN_SCOPE]
-    if {_COLUMN_SCOPE[_clean_text(c.text)] for c in cells} != {"合并", "母公司"}:
+    scopes = {_COLUMN_SCOPE[_clean_text(c.text)] for c in cells}
+    if scopes not in ({"合并", "母公司"}, {"合并"}):
         return {}
     if any(c.uncertain for c in cells):
         return {}
@@ -510,7 +638,14 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
         usd_evidence = table.usd_evidence if not currency else []
         if usd_evidence:
             currency = "USD"
+        declaration = table.currency_declaration if not currency else None
+        allow_bare_dollar = not (declaration or table.currency_conflict)
         group_evidence = group_sources.get(table_idx, [])
+        if table.chapter_scope and (
+            _MAIN_STATEMENT.search(table.section)
+            or (not table.section and not any(is_note_boundary(c.text) for c in table.context))
+        ):
+            group_evidence = [table.chapter_scope]
         for row_idx, row in enumerate(table.rows):
             label = _clean_text(row[0].text) if row else ""
             inline_years = {}
@@ -577,7 +712,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 column_percent = {
                     i for i, c in periods.items() if _PERCENT_COLUMN.search(_clean_text(c.text))
                 }
-                if label and unit_in_legend(label, currency):
+                if label and unit_in_legend(label, currency or (declaration[0] if declaration else "")):
                     context.append(row[0])
                 for i, cell in enumerate(row):
                     if i and _clean_text(cell.text):
@@ -697,10 +832,13 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 explicit_unit = "".join(unicodedata.normalize("NFKC", row_unit[1]).split()) \
                     if row_unit else ""
                 row_pct = "%" if (not explicit_unit and re.search(r"[%％]", metric_label)) else ""
-                col_units = [(c, metric_unit(metric, c.text, currency)) for c in col_headers]
-                ctx_units = [(c, metric_unit(metric, c.text, currency)) for c in [label_cell, *context]]
+                col_units = [(c, metric_unit(metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
+                             for c in col_headers]
+                ctx_units = [(c, metric_unit(metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
+                             for c in [label_cell, *context]]
                 inherited_units = [
-                    (c, metric_unit(metric, c.text, currency)) for c in table.inherited_context
+                    (c, metric_unit(metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
+                    for c in table.inherited_context
                 ]
                 used_inherited = False
                 if is_pct_col:
@@ -735,6 +873,20 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                         units = [(c, u) for c, u in [*col_units, *ctx_units] if u]
                         all_opts = {u for _, u in units if u}
                         unit = next(iter(all_opts)) if len(all_opts) == 1 else ""
+                inherited_currency = False
+                if declaration and not unit and not cell_unit and not row_pct and not explicit_unit:
+                    # A document declaration supplies the currency only, never the table scale.
+                    default, _ = declaration
+                    candidates = [*col_headers, *context, *table.inherited_context]
+                    inferred = [(c, metric_unit(metric, c.text, default)) for c in candidates
+                                if not unit_in_legend(c.text, allow_bare_dollar=False)]
+                    if not any(u for _, u in inferred) and re.match(r"^\(?[+-]?\s*\$", cell_text):
+                        inferred.append((cell, metric_unit(metric, "$", default)))
+                    options = {u for _, u in inferred if u}
+                    if len(options) == 1 and not any(u for _, u in [*col_units, *ctx_units, *inherited_units]):
+                        unit = options.pop()
+                        units = [(c, u) for c, u in inferred if u]
+                        inherited_currency = True
                 if value is None and unit:
                     value, _ = number_of(remove_currency_prefix(cell.text, unit))
                 code = FACT_UNITS.get(unit.removesuffix("/股"), ("", 0))[0]
@@ -748,7 +900,9 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     declared = {
                         FACT_UNITS[found][0]
                         for c in currency_sources
-                        if (found := unit_in_legend(c.text, currency)) in FACT_UNITS
+                        if (found := unit_in_legend(
+                            c.text, currency, allow_bare_dollar=allow_bare_dollar,
+                        )) in FACT_UNITS
                         and FACT_UNITS[found][0] in MONEY_CODES
                     }
                     if (currency and currency != code) or (declared and declared != {code}):
@@ -764,7 +918,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     if not _NOTE_TITLE.search(nearby):
                         if i in scope_headers:
                             scope = _COLUMN_SCOPE[_clean_text(scope_headers[i].text)]
-                        elif re.search(r"合[并併]及公司", table.section) and not scope:
+                        elif _DUAL_TITLE.search(nearby) and not scope:
                             isolated_scope = True
                         else:
                             scope = scope or scope_of(table.section) or sheet_scope
@@ -775,6 +929,10 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                         if not isolated_scope and not scope and group_evidence and not SCOPES.search(nearby):
                             scope = "合并"
                             inferred_scope = True
+                        if not isolated_scope and not scope and table.single_entity and not SCOPES.search(
+                            _SINGLE_ENTITY.sub("", nearby)
+                        ):
+                            scope = "single_entity"
                 period_year = _extract_year(period.text)
                 supporting = [period.location, label_cell.location, *(c.location for c in extra_label_cells)]
                 if i in scope_headers:
@@ -790,6 +948,10 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     supporting.extend(c.location for c in usd_evidence)
                 supporting.extend(c.location for c in col_headers if c is not period)
                 supporting.extend(c.location for c in headers if SCOPES.search(c.text))
+                if inherited_currency and declaration and unit:
+                    supporting.append(declaration[1])
+                if scope == "single_entity" and table.single_entity:
+                    supporting.append(table.single_entity.location)
                 if inferred_scope:
                     supporting.extend(c.location for c in group_evidence)
                 version_tag = _version_tag(qualifiers, correction_doc=correction)
@@ -831,9 +993,12 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     if caption_cell is not None:
                         supporting.append(caption_cell.location)
                     period_text, fiscal_end = _statement_period_label(period_year, caption, year_end)
-                location = {**cell.location, "headers": _unique(supporting)}
+                _, fiscal_labels = normalize_fiscal_years(period.text)
+                label_year = fiscal_labels.get(int(period_year)) if period_year else None
+                fiscal_info = {"fiscal_year_label": label_year} if label_year else {}
+                location = {**cell.location, **fiscal_info, "headers": _unique(supporting)}
                 out.append({
-                    "metric": metric, "period": period_text,
+                    "metric": metric, "period": period_text, **fiscal_info,
                     **({"fiscal_year_end": fiscal_end} if fiscal_end else {}),
                     **({"period_end": period_end, "period_kind": period_kind} if period_end else {}),
                     "year": int(period_year) if period_year else None,

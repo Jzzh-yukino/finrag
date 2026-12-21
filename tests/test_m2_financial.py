@@ -58,8 +58,9 @@ def test_forecast_scope_and_conflicting_hints() -> None:
     tables = LocalDocumentParser().parse(html.encode(), "a.html", {}).tables
     assert extract_values(tables, {})[-1]["scope"] == "合并"
     assert extract_values(tables, {"scope": "母公司"})[-1]["scope"] == "母公司"
+    _validate_metadata({"html_tables": {"1": {"currency": "AUD"}}})
     with pytest.raises(ValueError):
-        _validate_metadata({"html_tables": {"1": {"currency": "AUD"}}})
+        _validate_metadata({"html_tables": {"1": {"currency": "XYZ"}}})
 
 
 def test_scanned_header_preserves_derived_column_positions() -> None:

@@ -14,7 +14,14 @@ from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from app.rag.documents.tables import Cell, Table, html_unit_legend
+from app.rag.documents.tables import (
+    Cell,
+    Table,
+    apply_document_evidence,
+    explanatory_table_text,
+    html_unit_legend,
+    statement_scope_heading,
+)
 
 if TYPE_CHECKING:
     from bs4 import Tag
@@ -91,6 +98,22 @@ def parse(path: Path, data: bytes, *, external: bool = False, native_only: bool 
     return _xlsx(data, external=external, native_only=native_only, passages=passages)
 
 
+def _table_passages(rows: list[list[Cell]], passages: list[Cell]) -> None:
+    seen = set()
+    for row in rows:
+        for cell in row:
+            if cell.uncertain or id(cell) in seen or not explanatory_table_text(cell.text):
+                continue
+            seen.add(id(cell))
+            label = row[0]
+            location = {**cell.location, "chunk_kind": "table"}
+            text = cell.text
+            if label is not cell and label.text and not label.uncertain:
+                text = f"{label.text} {text}"
+                location["headers"] = [label.location]
+            passages.append(Cell(text, location))
+
+
 def _convert(data: bytes, extension: str) -> bytes:
     executable = os.environ.get("FINRAG_SOFFICE") or shutil.which("soffice")
     if not executable:
@@ -137,6 +160,8 @@ def _docx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
     context = []
     tables = []
     narrative = _ParagraphContext()
+    blocks = []
+    chapter = None
     table_index = image_index = 0
     for block_index, block in enumerate(original.iter_inner_content(), 1):
         element = block._p if isinstance(block, Paragraph) else block._tbl
@@ -150,6 +175,8 @@ def _docx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                                            "paragraph": block_index}))
         if isinstance(block, Paragraph):
             paragraph = Cell(block.text, {"kind": "word", "paragraph": block_index})
+            blocks.append(paragraph)
+            chapter = statement_scope_heading(paragraph, chapter)
             if block.style and block.style.name.startswith("Heading"):
                 section = block.text
                 context = []
@@ -175,10 +202,12 @@ def _docx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                     )
                 cells.append(anchors[item._tc])
             rows.append(cells)
-        tables.append(Table(section, rows, context))
+        _table_passages(rows, passages)
+        tables.append(Table(section, rows, context, chapter_scope=chapter))
         for image, location in figures:
             tables.extend(image_tables(image, location, section, context, external=external))
         context = []
+    apply_document_evidence(tables, blocks)
     return tables
 
 
@@ -280,6 +309,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
         passages.append(narrative.passage(paragraph))
         previous_parent = node.parent
 
+    chapter = None
     for node in soup.select(",".join((*_HTML_BLOCKS, "img"))):
         if node.name in {"div", "li"}:
             if node.find_parent("table") or node.find(_HTML_BLOCKS) or not _html_visible(node):
@@ -290,6 +320,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
             index += 1
             block = Cell(text, _html_block_location(node, index))
             blocks.append(block)
+            chapter = statement_scope_heading(block, chapter)
             if node.name == "div" and _HTML_STATEMENT_HEADING.fullmatch(text):
                 section = text
                 start_narrative(block, node.parent)
@@ -325,6 +356,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
             section = _html_text(node)
             heading = Cell(section, _html_block_location(node, index))
             blocks.append(heading)
+            chapter = statement_scope_heading(heading, chapter)
             start_narrative(heading, node.parent)
             context = [heading]
             inferred_heading = False
@@ -334,6 +366,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                 continue
             paragraph = Cell(_html_text(node), _html_block_location(node, index))
             blocks.append(paragraph)
+            chapter = statement_scope_heading(paragraph, chapter)
             context.append(paragraph)
             if _html_narrative_heading(node, paragraph.text):
                 start_narrative(paragraph, node.parent)
@@ -372,7 +405,9 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                 col += _span(tag.get("colspan"))
             width = max((c for rr, c in grid if rr == r), default=0)
             rows.append([grid.get((r, c), Cell("", {})) for c in range(1, width + 1)])
-        tables.append(Table(table_section, rows, context, html_index=ordinal))
+        if _html_visible(node):
+            _table_passages(rows, passages)
+        tables.append(Table(table_section, rows, context, html_index=ordinal, chapter_scope=chapter))
         context = []
         # SEC filings sometimes place the statement heading in a one-cell
         # layout table. Preserve its original coordinates and consume it once.
@@ -389,6 +424,7 @@ def _html(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
             start_narrative()
             inferred_heading = False
     _apply_usd_evidence(tables, blocks)
+    apply_document_evidence(tables, blocks)
     return tables
 
 
@@ -457,7 +493,7 @@ def _xlsx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                     }, uncertain))
                     if (isinstance(value, str) and anchor.data_type != "f" and len(value) >= 12
                             and source.coordinate == anchor.coordinate):
-                        passages.append(cells[-1])
+                        passages.append(Cell(cell, {**cells[-1].location, "chunk_kind": "table"}))
                 if any(c.text for c in cells):
                     rows.append(cells)
             tables.append(Table(sheet.title, rows, is_worksheet=True))
@@ -472,4 +508,8 @@ def _xlsx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
     finally:
         original.close()
         cached.close()
+    apply_document_evidence(tables, [
+        c for t in tables for row in t.rows if sum(bool(c.text) for c in row) == 1
+        for c in row if c.text
+    ])
     return tables

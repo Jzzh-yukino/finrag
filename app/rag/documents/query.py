@@ -14,13 +14,14 @@ from app.rag.answer_review import review_attribution
 from app.rag.as_of import available_by, split_cutoff
 from app.rag.documents.assistance import (
     EXACT_ALIAS_GROUPS,
+    asks_cause,
     is_authorized,
     select_candidate_rows,
     select_operand_rows,
     to_simplified,
 )
 from app.rag.documents.catalog import select_passages, select_values
-from app.rag.documents.tables import YEAR, chinese_year_to_ascii, scope_of
+from app.rag.documents.tables import YEAR, chinese_year_to_ascii, normalize_fiscal_years, scope_of
 from app.rag.units import FACT_UNITS, MONEY_CODES, comparable_units, converted_value
 
 
@@ -113,7 +114,7 @@ def _unit_dimension(unit: str) -> str:
     spec = FACT_UNITS.get(text)
     if (spec and spec[0] in MONEY_CODES) or (
         "股" not in text
-        and re.search(r"(?:元|美元|港元|港币|欧元|日元|英镑|USD|EUR|HKD|CNY|RMB|GBP|JPY)", text, re.IGNORECASE)
+        and re.search(r"(?:元|美元|港元|港币|欧元|日元|英镑|USD|EUR|HKD|CNY|RMB|GBP|JPY|AUD)", text, re.IGNORECASE)
     ):
         return "monetary"
     return "other"
@@ -163,7 +164,9 @@ def _attach_fallback_meta(
     gap = result.get("evidence_gap") or ""
     refusal = result.get("refusal_reason") or ""
     answer = result.get("answer") or ""
-    if gap == "指定版本未匹配" or not documents:
+    if gap == "报表口径不匹配":
+        reason = "scope_mismatch"
+    elif gap == "指定版本未匹配" or not documents:
         reason = "missing_document"
     elif not is_authorized(documents):
         reason = "unauthorized"
@@ -239,6 +242,7 @@ def _comparable(a: dict, b: dict, *, cross_quarter: bool = False) -> bool:
     company = a["document"]["company"]
     return (
         a["scope"] == b["scope"] and comparable_units(a["unit"], b["unit"])
+        and bool(a.get("fiscal_year_label")) == bool(b.get("fiscal_year_label"))
         and (a["document"]["id"] == b["document"]["id"]
              or bool(company and company.casefold() == b["document"]["company"].casefold()))
         and (_adjacent_week_years(a, b) or (
@@ -250,6 +254,7 @@ def _comparable(a: dict, b: dict, *, cross_quarter: bool = False) -> bool:
 
 def _period_type(period: str) -> str:
     period = re.sub(r"追溯调整|调整[前后]|更正[前后]|经?重述[前后]?|restated", "", period, flags=re.IGNORECASE)
+    period, _ = normalize_fiscal_years(period)
     return YEAR.sub("", chinese_year_to_ascii(period)).strip(" 年度()（）")
 
 
@@ -634,10 +639,15 @@ def _present(rows: list[dict], answer: str, *, missing: str = "") -> dict:
             "is_forecast": row["prediction"],
             "filing_date": doc["metadata"].get("filing_date") or doc["metadata"].get("report_date"),
             "scope": row["scope"], "period": row["period"],
+            **({"fiscal_year_label": row["fiscal_year_label"]} if row.get("fiscal_year_label") else {}),
             "location": row["location"], "document_id": doc["id"],
             "external_text_review": doc["metadata"].get("external_text_review") is True,
             "original_url": f"/documents/{doc['id']}/original",
         })
+    if any(r["scope"] == "single_entity" for r in rows):
+        answer = answer.replace("single_entity", "单主体口径")
+        if "单主体口径" not in answer:
+            answer = "单主体口径下，" + answer
     return {
         "status": "insufficient" if missing else "done", "answer": answer,
         "refusal_reason": "disclosure_evidence_missing" if missing else "",
@@ -645,14 +655,17 @@ def _present(rows: list[dict], answer: str, *, missing: str = "") -> dict:
     }
 
 
-async def answer_disclosure(question: str, documents: list[dict], *, as_of_date: str | None = None) -> dict:
+async def answer_disclosure(
+    question: str, documents: list[dict], *, as_of_date: str | None = None,
+    separate_narrative: bool = False,
+) -> dict:
     question, cutoff = split_cutoff(question, as_of_date)
     if cutoff:
         documents = [d for d in documents if available_by(d, cutoff)]
     for filename in sorted({d["filename"] for d in documents if d.get("filename")}, key=len, reverse=True):
         question = re.sub(re.escape(filename), " ", question, flags=re.IGNORECASE)
     result = await _answer_values(question, documents)
-    if result["status"] != "done" or not re.search(r"为什么|为何|原因|归因", question):
+    if result["status"] != "done" or separate_narrative or not asks_cause(question):
         return _attach_fallback_meta(
             result,
             documents,
@@ -661,7 +674,7 @@ async def answer_disclosure(question: str, documents: list[dict], *, as_of_date:
         )
     trace = result.get("trace", [])
     started = time.perf_counter()
-    year = YEAR.search(question)
+    year = YEAR.search(normalize_fiscal_years(question)[0])
     rows = result["retrieved"]
     # 检索正文以实际用于本次答案的披露值为锚，查询仍限定在已选报告。
     if year and not any(step["node"] == "disclosure_supplement" for step in trace):
@@ -672,7 +685,7 @@ async def answer_disclosure(question: str, documents: list[dict], *, as_of_date:
             )
             result = await _include_attributed_reason(question, year[0], terms, documents,
                                                       passages, result)
-            result["trace"] = [*trace, {
+            result["trace"] = [*result.get("trace", trace), {
                 "node": "disclosure_supplement",
                 "latency_ms": round((time.perf_counter() - started) * 1000, 1),
                 "detail": {"missing": "原因"},
@@ -763,7 +776,13 @@ async def _include_attributed_reason(
     }
     if doc["metadata"].get("external_text_review") is True and get_settings().llm_mode == "real":
         statement = re.sub(r"[。\n]+(?=.)", "，", quote).strip("。，")
-        verdict = await review_attribution(question, f"{statement} [{cite}]", source)
+        detail = {}
+        started = time.perf_counter()
+        verdict = await review_attribution(question, f"{statement} [{cite}]", source, detail=detail)
+        result = {**result, **detail, "trace": [*result.get("trace", []), {
+            "node": "review_answer", "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+            "detail": {**detail, "status": "done" if verdict == "supported" else "insufficient"},
+        }]}
         if verdict == "unavailable":
             return {**result, "status": "insufficient",
                     "refusal_reason": "answer_review_unavailable", "evidence_gap": "",
@@ -844,6 +863,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     worksheet = sheet_match[1].casefold() if sheet_match else ""
     question_without_source = _WORKSHEET_REFERENCE.sub("", question, count=1)
     question_without_source = _HTML_STATEMENT_REFERENCE.sub("", question_without_source, count=1)
+    question_without_source, fiscal_labels = normalize_fiscal_years(question_without_source)
     years = list(dict.fromkeys(map(int, YEAR.findall(chinese_year_to_ascii(question_without_source)))))
     operation = _operation(question_without_source)
     disclosed_prediction = bool(
@@ -865,6 +885,18 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     yoy = operation == "yoy"
     search_years = list(range(1900, year)) if own_forecast else [year, year - 1] if yoy else years
     rows = await select_values(documents, search_years, anchor_year=year if yoy else None)
+    if scope_of(question_without_source) in {"合并", "母公司"} and (
+        {r["scope"] for r in rows if r.get("scope")} == {"single_entity"}
+        or all(d["metadata"].get("scope") == "single_entity" for d in documents)
+    ):
+        return _present([], "原件仅披露单主体口径，无法核实所问口径。", missing="报表口径不匹配")
+    if _calendar_year(question_without_source):
+        rows = [r for r in rows if not r.get("fiscal_year_label")]
+    if fiscal_labels:
+        exact = {r["year"] for r in rows if r.get("fiscal_year_label")
+                 and fiscal_labels.get(r["year"]) == r["fiscal_year_label"]}
+        rows = [r for r in rows if r["year"] not in exact
+                or r.get("fiscal_year_label") == fiscal_labels[r["year"]]]
     # Broken line wraps can leave a lone character such as “额”. Exclude it
     # before either local operand matching or sending candidate IDs to the model.
     rows = [r for r in rows if _in_source(r, section, worksheet)
@@ -1175,7 +1207,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     if len(current) != 1:
         return _finish(_report_conflicts(current, disclosed_prediction))
     row = current[0]
-    if row.get("period_end") or row.get("fiscal_year_end"):
+    if row.get("period_end") or row.get("fiscal_year_end") or row.get("fiscal_year_label"):
         period_label = row["period"]
     if disclosed_prediction:
         meta = row["document"]["metadata"]

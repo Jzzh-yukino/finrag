@@ -11,10 +11,13 @@ from app.rag.documents.tables import (
     SCOPES,
     Cell,
     Table,
+    apply_document_evidence,
+    html_unit_legend,
     is_note_boundary,
     number_of,
     period_headers,
     scope_of,
+    statement_scope_heading,
     unit_in_legend,
 )
 from app.rag.documents.vision import (
@@ -34,12 +37,28 @@ _STATEMENT_TITLE = re.compile(
     r"(?:合并|合併|母公司|本公司|(?:簡明|简明)?(?:綜合|综合))?"
     r"(?:资产负债表|資產負債表|财务状况表|財務狀況表|利润表|利潤表|损益表|損益表|"
     r"全面收益表|收益表|现金流量表|現金流量表|所有者权益变动表|權益變動表|权益变动表)"
-    r"|(?:condensed\s+)?(?:consolidated|parent company)\s+"
+    r"|(?:condensed\s+)?(?:(?:consolidated|parent company)\s+)?"
     r"(?:income statement|statement of (?:income|profit or loss|comprehensive income|"
     r"financial position|cash flows?|changes in equity)|balance sheet|cash flow statement)",
     re.IGNORECASE,
 )
+_CONTINUATION_SUFFIX = re.compile(
+    r"(?:[（(]\s*(?:续|續|continued)\s*[）)]|\s+continued)$",
+    re.IGNORECASE,
+)
 _PAGE_COUNTER = re.compile(r"([1-9]\d*)[/／]([1-9]\d*)")
+
+
+def _match_statement_title(text: str) -> str:
+    cleaned = text.strip()
+    if not cleaned:
+        return ""
+    base = _CONTINUATION_SUFFIX.sub("", cleaned).strip()
+    return cleaned if _STATEMENT_TITLE.fullmatch(base) else ""
+
+
+def _row_top(row: list[Cell]) -> float | None:
+    return next((c.location["bbox"][1] for c in row if c.location.get("bbox")), None)
 _CAUSE_LINE = re.compile(r"主要受|主要由于|主要因为|主要系|主要原因是|归因于")
 _MOVEMENT = re.compile(r"下降|下滑|减少|增长|上升|增加")
 _SECTION_UNIT_DECLARATION = re.compile(
@@ -110,11 +129,18 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
     native_tail: _NativeTail | None = None
     last_native_unit: tuple[int, int, Cell] | None = None  # (page_number, col_count, unit_cell)
     section_unit: Cell | None = None
+    chapter = None
+    blocks = []
     with pdfplumber.open(BytesIO(data)) as pdf:
         for page in pdf.pages:
             origin = {"kind": "pdf", "page": page.page_number}
             words = _words(page, origin)
-            section_unit = _update_section_unit(_page_text_lines(words, origin), section_unit)
+            lines = _page_text_lines(words, origin)
+            blocks.extend(lines)
+            section_unit = _update_section_unit(lines, section_unit)
+            page_chapter = chapter
+            for line in lines:
+                chapter = statement_scope_heading(line, chapter)
             inherited = [section_unit] if section_unit is not None and not section_unit.uncertain else []
             raw_native = page.find_tables() if page.chars else []
             native = []
@@ -131,6 +157,9 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                 previous_bottom = 0.0
                 for tab, rows in native:
                     top = tab.bbox[1]
+                    for line in lines:
+                        if previous_bottom <= line.location["bbox"][1] < top:
+                            page_chapter = statement_scope_heading(line, page_chapter)
                     above = page.filter(
                         lambda obj, edge=top, floor=previous_bottom:
                         obj.get("bottom", edge) <= edge and obj.get("top", floor) >= floor
@@ -139,12 +168,12 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                     contexts, _ = layout(_words(above, origin))
                     context = [
                         c for r in contexts for c in r
-                        if c.text and (unit_in_legend(c.text) or SCOPES.search(c.text)
+                        if c.text and (html_unit_legend(c.text) or SCOPES.search(c.text)
                                        or is_note_boundary(c.text))
                     ]
                     title = next(
-                        (line.strip() for line in text_above.splitlines()
-                         if _STATEMENT_TITLE.fullmatch(line.strip())),
+                        (matched for line in text_above.splitlines()
+                         if (matched := _match_statement_title(line))),
                         "",
                     )
                     # Record the latest explicit unit cell above this table for same-width continuations.
@@ -177,7 +206,8 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                         section = title or next(
                             (c.text for c in reversed(context) if SCOPES.search(c.text)), "",
                         )
-                        table = Table(section, rows, context[-6:], inherited_context=inherited)
+                        table = Table(section, rows, context[-6:], inherited_context=inherited,
+                                      chapter_scope=page_chapter)
                         tables.append(table)
                         header = next((row for row in rows if period_headers(row)), [])
                         grid = [span for cell in header if (span := _x_span(cell))]
@@ -204,8 +234,15 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                     words.extend(read_image(
                         image.original, origin, scale=image.scale, offset=bounds[:2], external=external,
                     ))
+            if scan_raster is not None:
+                blocks.extend(_page_text_lines(words, origin))
             if passages is not None:
-                passages.extend(_page_passages(words, origin))
+                for paragraph in _page_passages(words, origin):
+                    x, y = paragraph.location["bbox"][:2]
+                    if any(tab.bbox[0] <= x < tab.bbox[2] and tab.bbox[1] <= y < tab.bbox[3]
+                           for tab, _ in native):
+                        paragraph.location["chunk_kind"] = "table"
+                    passages.append(paragraph)
             if native and (native_only or not page.images):
                 continue
             continuation = any(CONTINUED.search(c.text) for c in words[:12])
@@ -239,17 +276,27 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                 else:
                     page_ctx = [
                         c for r in rows[:10] for c in r
-                        if c.text and (unit_in_legend(c.text) or _STATEMENT_TITLE.search(c.text))
+                        if c.text and (html_unit_legend(c.text) or _STATEMENT_TITLE.search(c.text))
                     ]
                     title = next(
-                        (c.text for c in words if _STATEMENT_TITLE.fullmatch(c.text.strip())),
+                        (matched for c in words if (matched := _match_statement_title(c.text))),
                         "",
                     ) or next(
                         (c.text for c in words[:12] if SCOPES.search(c.text)), "",
                     )
-                    scan = Table(title, rows, page_ctx[-5:], inherited_context=inherited)
+                    table_top = next(
+                        (top for row in rows[:10] if period_headers(row) and (top := _row_top(row)) is not None),
+                        None,
+                    )
+                    for line in lines:
+                        if table_top is not None and table_top <= line.location["bbox"][1]:
+                            break
+                        page_chapter = statement_scope_heading(line, page_chapter)
+                    scan = Table(title, rows, page_ctx[-5:], inherited_context=inherited,
+                                 chapter_scope=page_chapter)
                 tables.append(scan)
             anchors = columns
+    apply_document_evidence(tables, blocks)
     return tables
 
 

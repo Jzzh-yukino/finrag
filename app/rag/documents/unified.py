@@ -37,6 +37,9 @@ def _period(row: dict, kind: str | None) -> tuple[str, date | None, date | None]
             return "unknown", None, None
         else:
             period_kind = "annual"
+    if row.get("fiscal_year_label") and not (row.get("period_end") or row.get("fiscal_year_end")):
+        # An end year alone does not establish the closing month or day.
+        return ("point" if kind == "stock" else period_kind), None, None
     end = row.get("period_end") or row.get("fiscal_year_end") or row["period"]
     if match := re.search(r"(\d{1,2})月(\d{1,2})日", end):
         try:
@@ -109,7 +112,8 @@ async def sync_disclosure(conn: Connection, doc_id: str) -> None:
         location = json.loads(passage["location"])
         section = location.get("heading", {}).get("text") or location.get("sheet") or doc["filename"]
         for part in chunk_document(passage["text"], source):
-            chunks.append(Chunk(part.text, source, section, len(chunks), meta={"location": location}))
+            chunks.append(Chunk(part.text, source, section, len(chunks),
+                                location.get("chunk_kind", part.kind), {"location": location}))
     for ordinal, row in enumerate(values, 1):
         if row["value"] is None or not row["year"]:
             continue

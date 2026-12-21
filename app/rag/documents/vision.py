@@ -18,6 +18,7 @@ from app.rag.documents.tables import (
     Table,
     chinese_year_to_ascii,
     currency_legend,
+    normalize_fiscal_years,
     number_of,
     restatement_label,
 )
@@ -145,7 +146,7 @@ def layout(
             continue
         years = [
             i for i, c in enumerate(line)
-            if YEAR.fullmatch(chinese_year_to_ascii(c.text).strip("年度 "))
+            if YEAR.fullmatch(normalize_fiscal_years(chinese_year_to_ascii(c.text))[0].strip("年度 "))
         ]
         if years and years == list(range(years[0], years[-1] + 1)) and (
             years[0] > 0 or len(years) >= 2

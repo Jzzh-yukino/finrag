@@ -33,7 +33,7 @@ from app.rag.units import CURRENCIES, FACT_UNITS, SCALES
 _CURRENCY_PREFIX = {
     "US$": "USD", "USD": "USD", "$": "USD", "HK$": "HKD", "HKD": "HKD",
     "EUR": "EUR", "€": "EUR", "¥": "CNY", "￥": "CNY", "RMB": "CNY", "CNY": "CNY",
-    "JPY": "JPY", "GBP": "GBP",
+    "JPY": "JPY", "GBP": "GBP", "AUD": "AUD", "A$": "AUD",
 }
 _ENGLISH_SCALE = {"billion": 10**9, "million": 10**6, "thousand": 10**3}
 _PREFIX = "|".join(map(re.escape, _CURRENCY_PREFIX))
@@ -41,9 +41,9 @@ _SPACED_UNIT = r"(?:百万|亿|万|千)[ \t]+(?:" + "|".join(CURRENCIES) + ")"
 _UNIT = (
     _SPACED_UNIT + "|" + "|".join(map(re.escape, sorted([*FACT_UNITS, *(u + "/股" for u in CURRENCIES)],
                                   key=len, reverse=True)))
-    + r"|(?:亿|万)(?!(?:美元|港元|欧元|日元|英镑|美金|港币))"
-    + r"|(?:billion|million|thousand)(?:\s*(?:USD|HKD|EUR|CNY|JPY|GBP))?"
-    + r"|USD|HKD|EUR|CNY|JPY|GBP"
+    + r"|(?:亿|万)(?!(?:美元|港元|欧元|日元|英镑|澳元|美金|港币))"
+    + r"|(?:billion|million|thousand)(?:\s*(?:USD|HKD|EUR|CNY|JPY|GBP|AUD))?"
+    + r"|USD|HKD|EUR|CNY|JPY|GBP|AUD"
 )
 _DIGITS = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _NUM = re.compile(

@@ -305,11 +305,41 @@ _SEARCH_ENGLISH = {
     "原油": ("crude oil",),
     "采购额": ("purchases",),
     "勘探费用": ("exploration expenses", "dry holes"),
-    "上游业务": ("upstream earnings",),
+    "上游业务": ("upstream earnings", "upstream"),
+    "上游": ("upstream",),
+    "净息差": ("net interest margin",),
+    "会计处理": ("accounting treatment",),
+    "会计政策": ("accounting policies",),
     "分部": ("segment",),
-    "原因": ("due to", "driven by"),
+
 }
 _SEARCH_PATTERN = re.compile("|".join(map(re.escape, sorted(_SEARCH_ENGLISH, key=len, reverse=True))))
+
+
+_CAUSE = re.compile(
+    r"为什么|为何|原因|归因|因素|驱动|如何解释|怎样解释|如何说明|导致|成因|"
+    r"\b(?:why|drivers?|reasons?|what caused|what drove|attributable to)\b", re.IGNORECASE,
+)
+_NARRATIVE = re.compile(
+    r"风险提示|主要风险|经营策略|业务模式|竞争优势|会计处理|会计政策|核算方法|确认原则|"
+    r"如何(?:确认|计量|处理)|accounting (?:treatment|polic(?:y|ies))", re.IGNORECASE,
+)
+_NUMBER_REQUEST = re.compile(
+    r"多少|几(?:亿|万|元|个百分)|计算|求出|(?:给出|列示|先报|报出|列出).{0,12}(?:金额|数值|增减额|变动额|增幅|降幅)|"
+    r"(?:金额|增减额|变动额|同比增速|增幅|降幅|数值)(?:是|为|及|和|与|并|、|，)|"
+    r"(?:收入|利润|营收|支出)(?:是|为)几何|how much|calculate", re.IGNORECASE,
+)
+
+
+def asks_cause(question: str) -> bool:
+    return bool(_CAUSE.search(to_simplified(question)))
+
+
+def narrative_intent(question: str) -> str:
+    text = to_simplified(question)
+    if not (_CAUSE.search(text) or _NARRATIVE.search(text)):
+        return ""
+    return "hybrid" if _NUMBER_REQUEST.search(text) else "pure"
 
 
 def english_search_terms(question: str) -> list[str]:
@@ -319,7 +349,10 @@ def english_search_terms(question: str) -> list[str]:
         phrase for match in _SEARCH_PATTERN.finditer(normalized)
         for phrase in _SEARCH_ENGLISH[match[0]] if phrase not in normalized
     )
-    return list(terms)[:12]
+    names = re.findall(r"(?<![A-Za-z0-9])[A-Z][A-Za-z0-9&-]+", question)
+    drivers = ("drivers", "primarily due to", "driven by", "decreased due to",
+               "increased due to", "due to") if asks_cause(question) else ()
+    return list(dict.fromkeys([*names, *terms, *drivers]))[:18]
 
 
 def is_authorized(documents: list[dict]) -> bool:

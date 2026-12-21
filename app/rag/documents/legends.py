@@ -12,6 +12,7 @@ PREFIXES = {
     "€": "EUR", "£": "GBP", "¥": "CNY", "RMB": "CNY", "CNH": "CNY", "JP¥": "JPY",
     "U.S. DOLLARS": "USD", "U.S. DOLLAR": "USD", "US DOLLARS": "USD", "US DOLLAR": "USD",
     "HK DOLLARS": "HKD", "HK DOLLAR": "HKD", "HONG KONG DOLLARS": "HKD",
+    "AUSTRALIAN DOLLARS": "AUD", "AUSTRALIAN DOLLAR": "AUD", "A$": "AUD", "AU$": "AUD",
     "EUROS": "EUR", "EURO": "EUR", "POUNDS": "GBP", "POUND": "GBP",
 }
 SCALE = {
@@ -37,7 +38,7 @@ _ENGLISH = re.compile(
     re.IGNORECASE,
 )
 _COMPACT_M = re.compile(
-    r"(?<![a-z])(?P<prefix>RMB|CNY|USD|US\$|HKD|HK\$|EUR|€|GBP|£|JPY|JP¥)\s*[']?\s*(?P<unit>m|mn|bn)(?![a-z])",
+    r"(?<![a-z])(?P<prefix>RMB|CNY|USD|US\$|HKD|HK\$|EUR|€|GBP|£|JPY|JP¥|AUD|AU?\$)\s*[']?\s*(?P<unit>m|mn|bn)(?![a-z])",
     re.IGNORECASE,
 )
 _UNITS = "|".join(map(re.escape, sorted(FACT_UNITS, key=len, reverse=True)))
@@ -59,6 +60,41 @@ _QUALIFIED_CN_CURRENCY = re.compile(
 
 def _normalize_legend(text: str) -> str:
     return unicodedata.normalize("NFKC", text.translate(_TRAD_TRANS)).strip()
+
+
+_DECLARATION = re.compile(
+    r"\b(?:amounts|figures|financial statements|balances|values|numbers)\s+"
+    r"(?:(?:are|have been)\s+)?(?:(?:expressed|presented|reported|stated|shown|denominated)\s+)?in\b"
+    r"|(?:reporting|presentation|functional) currency\b"
+    r"|^\(?in\s+(?:thousands|millions|billions)\s+of\b"
+    r"|以.{1,12}(?:列示|表示|计价)|金额单位|记账本位币|币种\s*[:：]", re.IGNORECASE,
+)
+_DECLARED_CODES = {
+    "AUD": r"Australian dollars?|AUD|澳元",
+    "USD": r"U\.?S\.? dollars?|USD|美元",
+    "HKD": r"Hong Kong dollars?|HKD|港元|港币",
+    "CNY": r"CNY|RMB|人民币",
+    "EUR": r"euros?|EUR|欧元",
+    "JPY": r"Japanese yen|JPY|日元",
+    "GBP": r"(?:British )?pounds?(?: sterling)?|GBP|英镑",
+    "other": r"(?:Canadian|New Zealand|Singapore) dollars?|CAD|NZD|SGD|CHF",
+}
+_DECLARED_PATTERNS = {
+    code: re.compile(rf"(?<![a-z])(?:{pattern})(?![a-z])", re.IGNORECASE)
+    for code, pattern in _DECLARED_CODES.items()
+}
+
+
+def declared_currencies(text: str) -> set[str]:
+    """Only defaults and standalone currency legends, never incidental transactions."""
+    raw = _normalize_legend(text).strip("(). *")
+    if not raw:
+        return set()
+    declaration = _DECLARATION.search(raw)
+    standalone = re.fullmatch(r"(?:人民币|美元|港元|澳元)(?:千|万|百万|亿)?元?", raw)
+    if not (declaration or standalone or any(p.fullmatch(raw) for p in _DECLARED_PATTERNS.values())):
+        return set()
+    return {code for code, pattern in _DECLARED_PATTERNS.items() if pattern.search(raw)}
 
 
 def currency_legend(text: str) -> str:
@@ -83,15 +119,19 @@ def currency_legend(text: str) -> str:
     return ""
 
 
-def _english_unit(match: re.Match[str]) -> str:
+def _english_unit(match: re.Match[str], currency: str = "", *, allow_bare_dollar: bool = True) -> str:
     prefix = (match["prefix"] or match["suffix"]).upper()
     scale = (match["scale"] or match["reverse"]).lower()
-    if prefix == "$" and scale in {"000", "'000"}:
-        return ""
+    if prefix == "$":
+        if currency in {"AUD", "USD", "HKD"}:
+            return SCALE[scale] + NAMES[currency]
+        if not allow_bare_dollar or currency or scale in {"000", "'000"}:
+            return ""
+        return SCALE[scale] + NAMES["USD"]
     return SCALE[scale] + NAMES[PREFIXES[prefix]]
 
 
-def unit_in_legend(text: str, currency: str = "") -> str:
+def unit_in_legend(text: str, currency: str = "", *, allow_bare_dollar: bool = True) -> str:
     raw = _normalize_legend(text)
     if not raw:
         return ""
@@ -101,7 +141,13 @@ def unit_in_legend(text: str, currency: str = "") -> str:
         chinese = _CN_LEGEND.match(raw)
         if chinese:
             return chinese[1]
-    explicit = {_english_unit(match) for match in _ENGLISH.finditer(raw)}
+    bare = re.fullmatch(r"\$\s*(?:(?:in\s+)?(thousands?|millions?|billions?|'?000))?", raw.strip("() "), re.IGNORECASE)
+    if bare:
+        if currency not in {"AUD", "USD", "HKD"}:
+            return ""
+        scale = SCALE[bare[1].lower().rstrip("s")] if bare[1] else ""
+        return scale + NAMES[currency]
+    explicit = {_english_unit(match, currency, allow_bare_dollar=allow_bare_dollar) for match in _ENGLISH.finditer(raw)}
     explicit.discard("")
     for compact in _COMPACT_M.finditer(raw):
         scale = "十亿" if compact["unit"].lower() == "bn" else "百万"
@@ -113,18 +159,19 @@ def unit_in_legend(text: str, currency: str = "") -> str:
         chinese = _CN_LEGEND.match(stripped)
         if chinese:
             return chinese[1]
-    if currency and (match := _UNQUALIFIED.fullmatch(raw.strip("() "))):
+    if currency in NAMES and (match := _UNQUALIFIED.fullmatch(raw.strip("() "))):
         return SCALE[match[1].lower()] + NAMES[currency]
     return currency_legend(raw)
 
 
 def html_unit_legend(text: str) -> bool:
     raw = _normalize_legend(text)
-    return bool(unit_in_legend(raw) or _UNQUALIFIED.fullmatch(raw.strip("() ")))
+    return bool(unit_in_legend(raw, "USD") or _UNQUALIFIED.fullmatch(raw.strip("() "))
+                or re.fullmatch(r"\$\s*'?(?:000)?", raw.strip("() ")))
 
 
-def metric_unit(metric: str, legend: str, currency: str) -> str:
-    unit = unit_in_legend(legend, currency)
+def metric_unit(metric: str, legend: str, currency: str, *, allow_bare_dollar: bool = True) -> str:
+    unit = unit_in_legend(legend, currency, allow_bare_dollar=allow_bare_dollar)
     code = FACT_UNITS.get(unit, ("", 0))[0]
     if code not in NAMES:
         return unit
@@ -148,6 +195,6 @@ def remove_currency_prefix(text: str, unit: str) -> str:
     if match:
         prefix = match[2].upper()
         code = FACT_UNITS.get(unit.removesuffix("/股"), ("", 0))[0]
-        if PREFIXES[prefix] == code or (prefix == "$" and code in {"HKD", "USD"}):
+        if PREFIXES[prefix] == code or (prefix == "$" and code in {"HKD", "USD", "AUD"}):
             return match[1] + raw[match.end():]
     return raw
