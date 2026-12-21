@@ -47,6 +47,16 @@ export type ReviewUnavailableReason =
   | 'review_unauthorized'
   | (string & {})
 
+export type AnswerStance =
+  | 'answered'
+  | 'declined_missing_evidence'
+  | (string & {})
+
+export type LexicalMode =
+  | 'bm25'
+  | 'bge_m3_sparse'
+  | (string & {})
+
 export type QueryRoute = 'disclosure' | 'aggregate' | 'retrieve' | 'planner'
 
 export type FailureClass =
@@ -113,6 +123,7 @@ export interface RetrievalInspectItem {
   score: number
   via: string[]
   anchor_hit: boolean
+  rerank_score?: number
 }
 
 export interface NodeEvent {

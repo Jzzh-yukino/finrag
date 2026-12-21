@@ -4,7 +4,7 @@
 //   1. 答案抽出 AnswerCard（流式光标/复制按钮）；
 //   2. 面向普通用户的简洁阅读布局（不暴露内部耗时遥测）；
 //   3. 健康门控与报头灯共用 useHealth 单例，附"立即重试"。
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onUnmounted, ref, watch } from 'vue'
 import AskForm from '@/components/AskForm.vue'
 import AnswerCard from '@/components/AnswerCard.vue'
 import CitationsPanel from '@/components/CitationsPanel.vue'
@@ -12,6 +12,7 @@ import PdfPreviewDrawer from '@/components/PdfPreviewDrawer.vue'
 import RetrievalInspectorDrawer from '@/components/RetrievalInspectorDrawer.vue'
 import VerdictsPanel from '@/components/VerdictsPanel.vue'
 import { useAsk } from '@/composables/useAsk'
+import { formatShortDocId, isValidDocumentId } from '@/services/documents'
 import { isPdfCitation } from '@/services/pdf'
 import {
   coveragePercent,
@@ -22,10 +23,81 @@ import { failureClassLabel, reviewUnavailableReasonLabel } from '@/services/trac
 import type { Citation } from '@/types/events'
 
 const {
-  state, running, errorMessage, sessionId, setSessionId, asOfDate,
+  state, running, errorMessage, sessionId, setSessionId, asOfDate, documentId,
   healthDown, healthDegraded, healthState, probeNow,
   ask, cancel, reset,
 } = useAsk()
+
+interface PinnedDocumentInfo {
+  id: string
+  filename: string
+  company: string
+}
+
+const instance = getCurrentInstance()
+const pinnedDoc = ref<PinnedDocumentInfo | null>(null)
+
+function readSingleQueryValue(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0].trim()
+  return ''
+}
+
+const routeQuerySnapshot = computed(() => {
+  const routerRoute = instance?.proxy?.$route
+  if (routerRoute?.query) {
+    return {
+      document_id: readSingleQueryValue(routerRoute.query.document_id),
+      filename: readSingleQueryValue(routerRoute.query.filename),
+      company: readSingleQueryValue(routerRoute.query.company),
+    }
+  }
+  const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+  return {
+    document_id: params?.get('document_id')?.trim() ?? '',
+    filename: params?.get('filename')?.trim() ?? '',
+    company: params?.get('company')?.trim() ?? '',
+  }
+})
+
+watch(
+  routeQuerySnapshot,
+  (q) => {
+    if (isValidDocumentId(q.document_id)) {
+      documentId.value = q.document_id
+      pinnedDoc.value = {
+        id: q.document_id,
+        filename: q.filename,
+        company: q.company,
+      }
+    } else if (!q.document_id) {
+      documentId.value = ''
+      pinnedDoc.value = null
+    }
+  },
+  { immediate: true },
+)
+
+const pinnedLabel = computed(() => {
+  const info = pinnedDoc.value
+  if (!info) return ''
+  if (info.company && info.filename) return `${info.company} · ${info.filename}`
+  return info.company || info.filename || formatShortDocId(info.id)
+})
+
+function clearPinnedDocument() {
+  documentId.value = ''
+  pinnedDoc.value = null
+  const router = instance?.proxy?.$router
+  const route = instance?.proxy?.$route
+  if (router && route?.query?.document_id !== undefined) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.document_id
+    delete nextQuery.filename
+    delete nextQuery.company
+    void router.replace({ query: nextQuery })
+  }
+}
 
 const previewCitation = ref<Citation | null>(null)
 const inspectorOpen = ref(false)
@@ -154,6 +226,23 @@ const phaseLabel = computed(() => {
           <span>提问已临时禁用。检查后端进程（<code>python -m app.main</code> :8001）或容器是否被暂停。</span>
         </div>
         <button type="button" class="btn retry-btn btn-sm" @click="probeNow">立即重试</button>
+      </div>
+
+      <div v-if="pinnedDoc" class="banner pinned-banner" role="status">
+        <div class="banner-text">
+          <b>已限定原件范围</b>
+          <span :title="pinnedDoc.id">
+            {{ pinnedLabel }}（{{ formatShortDocId(pinnedDoc.id) }}）
+          </span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-sm pinned-clear-btn"
+          :disabled="running"
+          @click="clearPinnedDocument"
+        >
+          清除限定
+        </button>
       </div>
 
       <AskForm
@@ -530,6 +619,23 @@ const phaseLabel = computed(() => {
   border-color: var(--gold-border);
   color: var(--gold);
   background: var(--sheet);
+}
+.pinned-banner {
+  border-color: var(--teal-border);
+  border-left-color: var(--teal);
+  background: var(--teal-soft);
+}
+.pinned-banner b { color: var(--teal); }
+.pinned-clear-btn {
+  margin-left: auto;
+  border-color: var(--teal-border);
+  color: var(--teal);
+  background: var(--sheet);
+}
+.pinned-clear-btn:hover:enabled {
+  border-color: var(--teal);
+  background: var(--sheet);
+  color: var(--teal);
 }
 .coverage-bar {
   padding: 12px 16px;

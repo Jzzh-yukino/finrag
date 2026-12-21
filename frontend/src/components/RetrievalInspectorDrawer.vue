@@ -3,8 +3,10 @@
 // 混合检索命中明细与答案审核摘要。默认折叠，不打扰普通阅读。
 import { computed, onMounted, onUnmounted } from 'vue'
 import {
+  answerStanceLabel,
   hasProseQuota as checkProseQuota,
   hasRetrievalConstraints as checkRetrievalConstraints,
+  lexicalModeLabel,
   planOpLabel,
   planStatusLabel,
   retrievalStrategyLabel,
@@ -50,7 +52,21 @@ const opLabel = planOpLabel
 const strategyLabel = retrievalStrategyLabel
 const coverageLabel = reviewCoverageLabel
 const viaLabel = retrievalViaLabel
+const lexModeLabel = lexicalModeLabel
+const stanceLabel = answerStanceLabel
 const reviewReasonLabel = reviewUnavailableReasonLabel
+
+const isSparseLexical = computed(
+  () => props.state.retrievalMeta?.lexical_mode === 'bge_m3_sparse',
+)
+const secondHitLabel = computed(() => (isSparseLexical.value ? 'Sparse 命中' : 'BM25 命中'))
+const secondHitCount = computed(() => {
+  const meta = props.state.retrievalMeta
+  if (!meta) return 0
+  return isSparseLexical.value
+    ? (meta.sparse_hits ?? meta.keyword_hits ?? 0)
+    : (meta.keyword_hits ?? 0)
+})
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.open) emit('close')
@@ -181,6 +197,26 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <div class="meta-pills">
               <span class="chip">{{ strategyLabel(state.retrievalMeta.strategy) }}</span>
               <span
+                v-if="state.retrievalMeta.lexical_mode"
+                class="chip lexical-chip"
+                :class="state.retrievalMeta.lexical_mode"
+              >
+                {{ lexModeLabel(state.retrievalMeta.lexical_mode) }}
+              </span>
+              <span
+                v-if="state.retrievalMeta.embedding_model"
+                class="chip model-chip"
+                :title="state.retrievalMeta.embedding_backend || undefined"
+              >
+                向量：{{ state.retrievalMeta.embedding_model }}
+              </span>
+              <span
+                v-if="state.retrievalMeta.rerank_model"
+                class="chip model-chip"
+              >
+                重排：{{ state.retrievalMeta.rerank_model }}
+              </span>
+              <span
                 class="chip"
                 :class="state.retrievalMeta.anchor ? 'anchor-on' : 'anchor-off'"
               >
@@ -262,8 +298,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
               <b>{{ state.retrievalMeta.vector_hits ?? 0 }}</b>
             </div>
             <div class="hit-box">
-              <span>BM25 命中</span>
-              <b>{{ state.retrievalMeta.keyword_hits ?? 0 }}</b>
+              <span>{{ secondHitLabel }}</span>
+              <b>{{ secondHitCount }}</b>
             </div>
             <div class="hit-box">
               <span>双路命中</span>
@@ -305,7 +341,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                     <span v-if="item.anchor_hit" class="anchor-hit">命中</span>
                     <span v-else class="muted">—</span>
                   </td>
-                  <td class="num">{{ item.score.toFixed(4) }}</td>
+                  <td class="num">
+                    <div class="fused-score">{{ item.score.toFixed(4) }}</div>
+                    <div v-if="item.rerank_score != null" class="rerank-score">
+                      精排 {{ item.rerank_score.toFixed(4) }}
+                    </div>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -317,6 +358,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           <div class="section-head">
             <h4>答案校验</h4>
             <div class="meta-pills">
+              <span
+                v-if="state.reviewMeta.answer_stance"
+                class="chip stance-chip"
+                :class="state.reviewMeta.answer_stance === 'declined_missing_evidence' ? 'declined' : 'ok'"
+              >
+                {{ stanceLabel(state.reviewMeta.answer_stance) }}
+              </span>
               <span
                 v-if="state.reviewMeta.failure_class"
                 class="chip failure-chip"
@@ -362,6 +410,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                 <template v-if="state.reviewMeta.verdict_count != null">
                   （共 {{ state.reviewMeta.verdict_count }} 条）
                 </template>
+              </strong>
+            </div>
+            <div v-if="state.reviewMeta.answer_stance" class="stat-tile wide">
+              <span class="stat-label">作答立场</span>
+              <strong
+                class="stat-value stance-text"
+                :class="state.reviewMeta.answer_stance === 'declined_missing_evidence' ? 'declined' : 'ok'"
+              >
+                {{ stanceLabel(state.reviewMeta.answer_stance) }}
               </strong>
             </div>
             <div v-if="state.reviewMeta.re_retrieved !== undefined || state.reviewMeta.failure_class" class="stat-tile wide">
@@ -649,6 +706,26 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 .chip.anchor-on, .chip.ok { background: var(--teal-soft); color: var(--teal); border: 1px solid var(--teal-border); }
 .chip.warn { background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-border); }
+.chip.declined { background: var(--red-soft); color: var(--red); border: 1px solid var(--red-border); }
+.chip.lexical-chip.bge_m3_sparse {
+  background: rgba(109, 40, 217, 0.09);
+  color: #6d28d9;
+  border: 1px solid rgba(109, 40, 217, 0.24);
+}
+.chip.lexical-chip.bm25 {
+  background: var(--gold-soft);
+  color: var(--gold);
+  border: 1px solid var(--gold-border);
+}
+.chip.model-chip {
+  background: var(--sheet);
+  color: var(--ink-dim);
+  border: 1px solid var(--line-strong);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.72rem;
+}
+.stance-text.ok { color: var(--teal); }
+.stance-text.declined { color: var(--red); }
 
 .hit-counts {
   display: grid;
@@ -701,6 +778,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .via-tag.keyword, .via-tag.bm25 {
   background: var(--gold-soft);
   color: var(--gold);
+}
+.via-tag.sparse {
+  background: rgba(109, 40, 217, 0.1);
+  color: #6d28d9;
+}
+.via-tag.rerank {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+.rerank-score {
+  margin-top: 2px;
+  font-size: 0.71rem;
+  color: var(--teal);
+  white-space: nowrap;
 }
 .anchor-hit {
   padding: 1px 6px;

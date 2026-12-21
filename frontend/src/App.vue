@@ -45,6 +45,7 @@ const healthTitle = computed(() => {
         <h1>FinRAG 研报问答</h1>
         <nav class="top-nav" aria-label="主导航">
           <router-link to="/" class="nav-link" exact-active-class="active">研报问答</router-link>
+          <router-link to="/documents" class="nav-link" active-class="active">文档与索引</router-link>
           <router-link to="/traces" class="nav-link" active-class="active">运行遥测</router-link>
         </nav>
         <button class="health" :class="health.status" :title="healthTitle" @click="probeNow">

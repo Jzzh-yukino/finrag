@@ -22,6 +22,7 @@ export function useAsk() {
   const errorMessage = ref('')
   const sessionId = ref(getSessionId())
   const asOfDate = ref('')
+  const documentId = ref('')
   const offSession = onSessionChange((v) => { sessionId.value = v })
   onScopeDispose(offSession)
 
@@ -83,8 +84,9 @@ export function useAsk() {
     return r
   }
 
-  function ask(question: string, asOfDateOverride?: string) {
+  function ask(question: string, asOfDateOverride?: string, documentIdOverride?: string) {
     const effectiveAsOfDate = (asOfDateOverride ?? asOfDate.value).trim()
+    const effectiveDocumentId = (documentIdOverride ?? documentId.value).trim()
     state.value = askReducer(state.value, {
       type: 'start',
       question,
@@ -94,6 +96,7 @@ export function useAsk() {
     return run(
       askStream(question, sessionId.value, r.signal, {
         asOfDate: effectiveAsOfDate || undefined,
+        documentId: effectiveDocumentId || undefined,
       }),
     )
   }
@@ -116,6 +119,7 @@ export function useAsk() {
     sessionId,
     setSessionId: setSessionIdValue,
     asOfDate,
+    documentId,
     healthState,
     healthDown,
     healthDegraded,

@@ -20,6 +20,8 @@ import type {
   ExecutionPlan,
   PlanStep,
   ReviewUnavailableReason,
+  AnswerStance,
+  LexicalMode,
 } from '@/types/events'
 
 export type Phase = 'idle' | 'running' | 'streaming' | 'done' | 'refused' | 'error' | 'cancelled'
@@ -43,7 +45,12 @@ export interface RetrievalMeta {
   anchor?: string | null
   vector_hits?: number
   keyword_hits?: number
+  sparse_hits?: number
   both_hits?: number
+  embedding_backend?: string
+  embedding_model?: string
+  lexical_mode?: LexicalMode
+  rerank_model?: string | null
   items?: RetrievalInspectItem[]
   filters_applied?: RetrievalFiltersApplied
   fallback_level?: 'none' | 'relaxed_year' | (string & {})
@@ -72,6 +79,7 @@ export interface ReviewMeta {
   failure_class?: FailureClass | null
   re_retrieved?: boolean
   new_evidence_count?: number
+  answer_stance?: AnswerStance
 }
 
 export interface AskState {
@@ -203,7 +211,12 @@ function extractNodeMeta(
     const anchor = detail.anchor === null ? null : asOptionalStr(detail.anchor)
     const vector_hits = asOptionalNum(detail.vector_hits)
     const keyword_hits = asOptionalNum(detail.keyword_hits)
+    const sparse_hits = asOptionalNum(detail.sparse_hits)
     const both_hits = asOptionalNum(detail.both_hits)
+    const embedding_backend = asOptionalStr(detail.embedding_backend)
+    const embedding_model = asOptionalStr(detail.embedding_model)
+    const lexical_mode = asOptionalStr(detail.lexical_mode) as LexicalMode | undefined
+    const rerank_model = detail.rerank_model === null ? null : asOptionalStr(detail.rerank_model)
     const items = Array.isArray(detail.items)
       ? (detail.items as RetrievalInspectItem[])
       : undefined
@@ -223,7 +236,12 @@ function extractNodeMeta(
       anchor === undefined &&
       vector_hits === undefined &&
       keyword_hits === undefined &&
+      sparse_hits === undefined &&
       both_hits === undefined &&
+      embedding_backend === undefined &&
+      embedding_model === undefined &&
+      lexical_mode === undefined &&
+      rerank_model === undefined &&
       items === undefined &&
       filters_applied === undefined &&
       fallback_level === undefined &&
@@ -244,7 +262,12 @@ function extractNodeMeta(
     if (anchor !== undefined) base.anchor = anchor
     if (vector_hits !== undefined) base.vector_hits = vector_hits
     if (keyword_hits !== undefined) base.keyword_hits = keyword_hits
+    if (sparse_hits !== undefined) base.sparse_hits = sparse_hits
     if (both_hits !== undefined) base.both_hits = both_hits
+    if (embedding_backend !== undefined) base.embedding_backend = embedding_backend
+    if (embedding_model !== undefined) base.embedding_model = embedding_model
+    if (lexical_mode !== undefined) base.lexical_mode = lexical_mode
+    if (rerank_model !== undefined) base.rerank_model = rerank_model
     if (items !== undefined) base.items = items
     if (filters_applied !== undefined) base.filters_applied = filters_applied
     if (fallback_level !== undefined) base.fallback_level = fallback_level
@@ -292,6 +315,7 @@ function extractNodeMeta(
         : (asOptionalStr(detail.failure_class) as FailureClass | undefined)
     const re_retrieved = asOptionalBool(detail.re_retrieved)
     const new_evidence_count = asOptionalNum(detail.new_evidence_count)
+    const answer_stance = asOptionalStr(detail.answer_stance) as AnswerStance | undefined
     if (
       coverage === undefined &&
       revised === undefined &&
@@ -303,7 +327,8 @@ function extractNodeMeta(
       review_retries === undefined &&
       failure_class === undefined &&
       re_retrieved === undefined &&
-      new_evidence_count === undefined
+      new_evidence_count === undefined &&
+      answer_stance === undefined
     ) {
       return {}
     }
@@ -322,6 +347,7 @@ function extractNodeMeta(
     if (failure_class !== undefined) reviewMeta.failure_class = failure_class
     if (re_retrieved !== undefined) reviewMeta.re_retrieved = re_retrieved
     if (new_evidence_count !== undefined) reviewMeta.new_evidence_count = new_evidence_count
+    if (answer_stance !== undefined) reviewMeta.answer_stance = answer_stance
     return { reviewMeta }
   }
 
@@ -430,8 +456,21 @@ export const REVIEW_COVERAGE_LABELS: Record<string, string> = {
 
 export const RETRIEVAL_VIA_LABELS: Record<string, string> = {
   vector: '向量',
+  dense: 'Dense 向量',
   keyword: 'BM25',
   bm25: 'BM25',
+  sparse: 'BGE-M3 Sparse',
+  rerank: 'M3 重排',
+}
+
+export const LEXICAL_MODE_LABELS: Record<string, string> = {
+  bge_m3_sparse: 'BGE-M3 Sparse',
+  bm25: 'BM25 词法',
+}
+
+export const ANSWER_STANCE_LABELS: Record<string, string> = {
+  answered: '已作答',
+  declined_missing_evidence: '证据不足拒答',
 }
 
 export function planOpLabel(op: string): string {
@@ -454,6 +493,16 @@ export function reviewCoverageLabel(coverage?: string): string {
 
 export function retrievalViaLabel(via: string): string {
   return RETRIEVAL_VIA_LABELS[via.toLowerCase()] ?? via
+}
+
+export function lexicalModeLabel(mode?: string): string {
+  if (!mode) return '未知'
+  return LEXICAL_MODE_LABELS[mode] ?? mode
+}
+
+export function answerStanceLabel(stance?: string): string {
+  if (!stance) return '未知'
+  return ANSWER_STANCE_LABELS[stance] ?? stance
 }
 
 export function shouldShowCoverageDisclosure(state: AskState): boolean {
