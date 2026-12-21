@@ -277,3 +277,39 @@ async def test_review_budget_pauses_between_re_retrieve_rounds(monkeypatch):
     )
     assert second["status"] == "done"
     assert second["trace"][0]["detail"]["review_unavailable_reason"] is None
+
+
+async def test_review_schema_normalization_handles_harmless_llm_quirks(monkeypatch):
+    quirky = json.dumps({
+        "coverage": "complete",
+        "failure_class": "",
+        "missing_slot": {"company": None, "year": "2024", "need_cause": None, "extra_hint": "ignored"},
+        "checks": [{"id": "1", "citations": "c1", "decision": "supported", "reason": None}],
+        "answers": [{"id": "1", "citations": "c1"}],
+        "previous_conflicts": None,
+    })
+    monkeypatch.setattr(review.get_llm(), "generate", Mock(return_value=quirky))
+    result = await review.finalize_answer("为何下降？", CAUSE + "[c1]", [CHUNK], "")
+    assert result["status"] == "done"
+    assert result["trace"][0]["detail"]["review_unavailable_reason"] is None
+
+
+async def test_direct_explanation_intent_traditional_terms_and_neighbor_stitch(monkeypatch):
+    from app.rag.retrieve import keyword_weights
+
+    assert assistance.narrative_intent("AMD管理层对2024财年 Gaming 分部收入同比变化的直接解释是什么？") == "pure"
+    weights = await keyword_weights("营销服务收入变动")
+    assert "營銷" in weights and "服務" in weights and "變動" in weights
+
+    monkeypatch.setattr(
+        graph.store,
+        "fetch_adjacent_chunks",
+        AsyncMock(return_value={
+            99: {"text": "及商品销售收入同比增加。", "kind": "text"},
+        }),
+    )
+    stitched = await graph._stitch_narrative_neighbors([
+        {"source": "disclosure:d1", "chunk_index": 98, "kind": "text",
+         "text": "1、营业收入增加，主要系市场经营、Chinagoods和义支付等新业务、以"},
+    ])
+    assert "及商品销售收入同比增加。" in stitched[0]["text"]

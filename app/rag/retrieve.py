@@ -171,6 +171,19 @@ def fuse(
     return out
 
 
+_SIMP_TO_TRAD = str.maketrans({
+    "营": "營", "销": "銷", "服": "服", "务": "務", "业": "業", "绩": "績",
+    "变": "變", "动": "動", "亏": "虧", "损": "損", "减": "減", "值": "值",
+    "广": "廣", "告": "告", "视": "視", "频": "頻", "净": "淨", "团": "團",
+    "资": "資", "产": "產", "负": "負", "债": "債", "润": "潤", "现": "現",
+    "归": "歸", "属": "屬", "银": "銀", "贷": "貸", "费": "費", "拨": "撥",
+    "备": "備", "经": "經", "摊": "攤", "旧": "舊", "总": "總", "计": "計",
+    "数": "數", "据": "據", "长": "長", "额": "額", "币": "幣", "万": "萬",
+    "亿": "億", "汇": "匯", "税": "稅", "权": "權", "账": "賬", "户": "戶",
+    "号": "號", "类": "類", "项": "項", "与": "與", "关": "關", "联": "聯",
+})
+
+
 async def keyword_weights(question: str) -> dict[str, float]:
     """关键词路的领域权重（FR-4 起 IDF 由 SQL 里的 BM25 直接算）。
 
@@ -181,6 +194,9 @@ async def keyword_weights(question: str) -> dict[str, float]:
     from app.rag.store import _extract_terms, boost_metric_terms
 
     terms = _extract_terms(question)
+    trad = question.translate(_SIMP_TO_TRAD)
+    if trad != question:
+        terms = list(dict.fromkeys([*terms, *_extract_terms(trad)]))
     return boost_metric_terms(question, dict.fromkeys(terms, 1.0))
 
 

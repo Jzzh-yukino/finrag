@@ -317,8 +317,9 @@ _SEARCH_PATTERN = re.compile("|".join(map(re.escape, sorted(_SEARCH_ENGLISH, key
 
 
 _CAUSE = re.compile(
-    r"为什么|为何|原因|归因|因素|驱动|如何解释|怎样解释|如何说明|导致|成因|"
-    r"\b(?:why|drivers?|reasons?|what caused|what drove|attributable to)\b", re.IGNORECASE,
+    r"为什么|为何|原因|归因|因素|驱动|如何解释|怎样解释|直接解释|给出.{0,8}解释|如何说明|导致|成因|"
+    r"解释.{0,12}(?:变化|变动|原因|下降|增长)|"
+    r"\b(?:why|drivers?|reasons?|what caused|what drove|attributable to|explain(?:s|ed)?)\b", re.IGNORECASE,
 )
 _NARRATIVE = re.compile(
     r"风险提示|主要风险|经营策略|业务模式|竞争优势|会计处理|会计政策|核算方法|确认原则|"

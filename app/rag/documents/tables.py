@@ -121,7 +121,15 @@ _OTHER_ENTITY = re.compile(
     r"|(?:financial (?:information|statements)|balance sheets?) of .{0,40}"
     r"(?:subsidiar|associate|joint venture)|(?:subsidiar\w*|associate|joint venture).{0,24}"
     r"(?:financial statements|balance sheets?|financial information)"
-    r"|(?:集团|集團)内.{0,16}(?:抵消|抵銷)前", re.IGNORECASE,
+    r"|(?:集团|集團)内.{0,16}(?:抵消|抵銷)前"
+    r"|administered\s*\(\s*non-?controlled\s*\)|non-?controlled\s+(?:income|expenses|assets|liabilities)",
+    re.IGNORECASE,
+)
+_NON_DEC_FY_END = re.compile(
+    r"(?:financial\s+year\s+ended|years?\s+ended|as\s+at)\s+"
+    r"(?:(?:30\s+June|31\s+March|30\s+September|31\s+January|31\s+May)"
+    r"|(?:June\s+30|March\s+31|September\s+30|January\s+31|May\s+31))",
+    re.IGNORECASE,
 )
 
 
@@ -641,10 +649,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
         declaration = table.currency_declaration if not currency else None
         allow_bare_dollar = not (declaration or table.currency_conflict)
         group_evidence = group_sources.get(table_idx, [])
-        if table.chapter_scope and (
-            _MAIN_STATEMENT.search(table.section)
-            or (not table.section and not any(is_note_boundary(c.text) for c in table.context))
-        ):
+        if table.chapter_scope and _MAIN_STATEMENT.search(table.section):
             group_evidence = [table.chapter_scope]
         for row_idx, row in enumerate(table.rows):
             label = _clean_text(row[0].text) if row else ""
@@ -995,6 +1000,11 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     period_text, fiscal_end = _statement_period_label(period_year, caption, year_end)
                 _, fiscal_labels = normalize_fiscal_years(period.text)
                 label_year = fiscal_labels.get(int(period_year)) if period_year else None
+                if not label_year and period_year:
+                    fy_ctx = " ".join(_clean_text(c.text) for c in [*table.context, *qualifiers])
+                    if _NON_DEC_FY_END.search(fy_ctx):
+                        y = int(period_year)
+                        label_year = f"{y - 1}/{str(y)[-2:]}"
                 fiscal_info = {"fiscal_year_label": label_year} if label_year else {}
                 location = {**cell.location, **fiscal_info, "headers": _unique(supporting)}
                 out.append({

@@ -176,6 +176,50 @@ def _unsupported_qualifier(statement: str, evidence: str) -> str:
     return ""
 
 
+def _coerce_int(value: object) -> object:
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return value
+
+
+def _normalize_review_payload(raw_json: str) -> object:
+    data = json.loads(raw_json)
+    if not isinstance(data, dict):
+        return data
+    if data.get("failure_class") == "":
+        data["failure_class"] = None
+    for list_key in ("answers", "previous_conflicts"):
+        if data.get(list_key) is None:
+            data[list_key] = []
+    slot = data.get("missing_slot")
+    if isinstance(slot, dict):
+        allowed = {"company", "year", "metric", "scope", "need_cause"}
+        cleaned = {k: v for k, v in slot.items() if k in allowed}
+        if "year" in cleaned:
+            y = _coerce_int(cleaned["year"])
+            cleaned["year"] = y if type(y) is int and 1900 <= y <= 2199 else None
+        if cleaned.get("need_cause") is None:
+            cleaned["need_cause"] = False
+        data["missing_slot"] = cleaned
+    for key in ("checks", "answers", "previous_conflicts"):
+        items = data.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if "id" in item:
+                item["id"] = _coerce_int(item["id"])
+            cits = item.get("citations")
+            if cits is None:
+                item["citations"] = []
+            elif isinstance(cits, (str, int)):
+                item["citations"] = [cits]
+            if key in ("checks", "previous_conflicts") and item.get("reason") is None:
+                item["reason"] = ""
+    return data
+
+
 _REVIEW_ERRORS = (OpenAIError, httpx.HTTPError, OSError, ValueError, TypeError, RuntimeError)
 
 
@@ -214,7 +258,10 @@ async def _review(question: str, draft: str, chunks: list[dict],
                     raise
                 budget.remaining()
                 budget.retries += 1
-                log.warning("review.retry", extra={"context": {"reason": reason, "review_retries": 1}})
+                log.warning(
+                    "review.retry",
+                    extra={"context": {"reason": reason, "review_retries": 1, "detail": str(exc)[:180]}},
+                )
 
 
 async def _review_once(question: str, draft: str, chunks: list[dict],
@@ -257,7 +304,7 @@ async def _review_once(question: str, draft: str, chunks: list[dict],
     if not raw or not isinstance(raw, str):
         raise ValueError("invalid review response")
     fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", raw, re.IGNORECASE | re.DOTALL)
-    result = ReviewPayload.model_validate_json(fenced[1] if fenced else raw)
+    result = ReviewPayload.model_validate(_normalize_review_payload(fenced[1] if fenced else raw))
     if len(result.checks) != len(statements):
         raise ValueError("incomplete review")
     by_id = {}

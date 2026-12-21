@@ -806,6 +806,24 @@ async def keyword_search(
     return _search_hits(rows)
 
 
+async def fetch_adjacent_chunks(source: str, indices: list[int]) -> dict[int, dict]:
+    """Fetch sibling chunks by (source, chunk_index) to heal mid-sentence PDF splits."""
+    wanted = sorted({int(i) for i in indices if i >= 0})
+    if not wanted or _pool is None:
+        return {}
+    async with _pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT chunk_index, text, kind
+               FROM rag.chunks
+               WHERE source = $1 AND chunk_index = ANY($2::int[])""",
+            source, wanted,
+        )
+    return {
+        int(r["chunk_index"]): {"text": r["text"], "kind": r["kind"]}
+        for r in rows
+    }
+
+
 async def company_names() -> dict[str, str]:
     """全部已知公司名（source 形如 `{industry}-{idx:03d}-{company}-{year}`）。
 

@@ -296,10 +296,10 @@ def test_pdf_continuation_title_and_blank_col0_chapter_scope():
     # Period row with empty col 0 still resolves top y-coordinate from col 1.
     period_row = [Cell("", {}), Cell("2024年", {"kind": "pdf", "page": 5, "bbox": [120, 80, 170, 92]})]
     assert _row_top(period_row) == 80
-    # Untitled continuation table under chapter_scope inherits 合并 scope.
+    # Titled continuation table under chapter_scope inherits 合并 scope; untitled note table does NOT.
     chapter_cell = Cell("合并财务报表", {"kind": "pdf", "page": 4, "bbox": [20, 20, 100, 32]})
     table = Table(
-        "",
+        "资产负债表（续）",
         [
             [Cell("项目", {"kind": "pdf", "page": 5, "bbox": [10, 80, 40, 92]}),
              Cell("2024年", {"kind": "pdf", "page": 5, "bbox": [120, 80, 170, 92]})],
@@ -309,8 +309,45 @@ def test_pdf_continuation_title_and_blank_col0_chapter_scope():
         [Cell("单位：千元", {"kind": "pdf", "page": 5, "bbox": [200, 60, 260, 72]})],
         chapter_scope=chapter_cell,
     )
-    values = extract_values([table], {})
+    untitled_note = Table(
+        "",
+        [
+            [Cell("项目", {"kind": "pdf", "page": 239, "bbox": [10, 80, 40, 92]}),
+             Cell("2024年", {"kind": "pdf", "page": 239, "bbox": [120, 80, 170, 92]})],
+            [Cell("利息收入", {"kind": "pdf", "page": 239, "bbox": [10, 100, 60, 112]}),
+             Cell("8", {"kind": "pdf", "page": 239, "bbox": [120, 100, 170, 112]})],
+        ],
+        [Cell("单位：百万元", {"kind": "pdf", "page": 239, "bbox": [200, 60, 260, 72]})],
+        chapter_scope=chapter_cell,
+    )
+    values = extract_values([table, untitled_note], {})
     assert values[0]["scope"] == "合并"
+    assert values[1]["scope"] == ""
+
+
+def test_non_december_fy_end_derives_fiscal_year_label_and_isolates_administered():
+    cat = InMemoryDisclosureCatalog()
+    html = (
+        "<p>As a public sector body, the agency prepares single-entity financial statements.</p>"
+        "<p>All amounts are in Australian dollars.</p>"
+        "<h2>Comprehensive operating statement</h2>"
+        "<p>For the financial year ended 30 June 2024</p>"
+        "<p>($ thousand)</p>"
+        "<table><tr><td>Item</td><td>2024</td><td>2023</td></tr>"
+        "<tr><td>Employee expenses</td><td>3200000</td><td>3000000</td></tr></table>"
+        "<h2>Administered (Non-Controlled) Income and Expenses</h2>"
+        "<p>For the financial year ended 30 June 2024</p>"
+        "<p>($ thousand)</p>"
+        "<table><tr><td>Item</td><td>2024</td></tr>"
+        "<tr><td>Employee expenses</td><td>3831</td></tr></table>"
+    )
+    cat.import_bytes("gov.html", html.encode(), {})
+    main_2024 = next(v for v in cat.values if v["value"] == "3200000")
+    main_2023 = next(v for v in cat.values if v["value"] == "3000000")
+    admin_2024 = next(v for v in cat.values if v["value"] == "3831")
+    assert main_2024["fiscal_year_label"] == "2023/24" and main_2024["scope"] == "single_entity"
+    assert main_2023["fiscal_year_label"] == "2022/23"
+    assert admin_2024["scope"] == ""
 
 
 def test_explicit_unit_yuan_not_stripped_under_currency_conflict_and_standard_citation_not_dual():

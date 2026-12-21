@@ -256,6 +256,64 @@ def _filters(state: RAGState) -> dict:
     return {}
 
 
+_SENTENCE_END = re.compile(r"[。！？!?.\"]\s*$")
+
+
+async def _stitch_narrative_neighbors(rows: list[dict]) -> list[dict]:
+    """Heal mid-sentence PDF prose splits by stitching immediate sibling prose chunks."""
+    if not rows:
+        return rows
+    by_source: dict[str, set[int]] = {}
+    for row in rows:
+        if row.get("kind") == "table":
+            continue
+        idx = row.get("chunk_index")
+        src = row.get("source")
+        if not src or type(idx) is not int:
+            continue
+        text = (row.get("text") or "").strip()
+        if len(text) < 260 or not _SENTENCE_END.search(text):
+            by_source.setdefault(src, set()).update({idx - 1, idx + 1, idx + 2})
+    if not by_source:
+        return rows
+    neighbors: dict[str, dict[int, dict]] = {}
+    for src, wanted in by_source.items():
+        try:
+            neighbors[src] = await store.fetch_adjacent_chunks(src, sorted(wanted))
+        except (OSError, RuntimeError, LookupError):
+            neighbors[src] = {}
+    out: list[dict] = []
+    for row in rows:
+        if row.get("kind") == "table":
+            out.append(row)
+            continue
+        idx = row.get("chunk_index")
+        src = row.get("source")
+        sibs = neighbors.get(src or "", {})
+        if type(idx) is not int or not sibs:
+            out.append(row)
+            continue
+        text = (row.get("text") or "").strip()
+        parts = [text]
+        prev = sibs.get(idx - 1)
+        if prev and prev.get("kind") != "table":
+            prev_text = (prev.get("text") or "").strip()
+            if prev_text and not _SENTENCE_END.search(prev_text):
+                parts.insert(0, prev_text)
+        for nxt_idx in (idx + 1, idx + 2):
+            if len(" ".join(parts)) >= 900 or _SENTENCE_END.search(parts[-1]):
+                break
+            nxt = sibs.get(nxt_idx)
+            if not nxt or nxt.get("kind") == "table":
+                break
+            nxt_text = (nxt.get("text") or "").strip()
+            if nxt_text and nxt_text not in parts[-1]:
+                parts.append(nxt_text)
+        merged = "\n".join(parts)[:1200]
+        out.append({**row, "text": merged} if merged != text else row)
+    return out
+
+
 async def _search_scoped_documents(
     query: str,
     allowed_doc_ids: list[str],
@@ -289,7 +347,8 @@ async def _search_scoped_documents(
             rows.extend(r for r in more if r.get("document_id") == doc_id
                         and r.get("external_text_review") is True
                         and chunk_identity(r) not in seen)
-        return prose_first(rows, top_k, detail)
+        selected = prose_first(rows, top_k, detail)
+        return await _stitch_narrative_neighbors(selected)
     sub_details: list[dict] = [{} for _ in allowed_doc_ids]
     groups = await asyncio.gather(*(
         hybrid_search(
