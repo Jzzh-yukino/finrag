@@ -1000,11 +1000,22 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     period_text, fiscal_end = _statement_period_label(period_year, caption, year_end)
                 _, fiscal_labels = normalize_fiscal_years(period.text)
                 label_year = fiscal_labels.get(int(period_year)) if period_year else None
-                if not label_year and period_year:
-                    fy_ctx = " ".join(_clean_text(c.text) for c in [*table.context, *qualifiers])
-                    if _NON_DEC_FY_END.search(fy_ctx):
-                        y = int(period_year)
-                        label_year = f"{y - 1}/{str(y)[-2:]}"
+                fy_ctx = " ".join(_clean_text(c.text) for c in [*table.context, *qualifiers])
+                if not label_year and period_year and _NON_DEC_FY_END.search(fy_ctx):
+                    y = int(period_year)
+                    label_year = f"{y - 1}/{str(y)[-2:]}"
+                if not period_end and period_year:
+                    as_at = re.search(
+                        r"\bas\s+at\s+(?:(\d{1,2})\s+(June|March|September|January|May|December)|"
+                        r"(June|March|September|January|May|December)\s+(\d{1,2}))\b",
+                        fy_ctx, re.IGNORECASE,
+                    )
+                    if as_at:
+                        day = int(as_at[1] or as_at[4])
+                        mon_word = (as_at[2] or as_at[3])[:3].lower()
+                        if mon_word in _MONTH_ABBR:
+                            period_end = f"{_MONTH_ABBR[mon_word]}月{day}日"
+                            period_kind = "point"
                 fiscal_info = {"fiscal_year_label": label_year} if label_year else {}
                 location = {**cell.location, **fiscal_info, "headers": _unique(supporting)}
                 out.append({

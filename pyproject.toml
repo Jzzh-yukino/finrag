@@ -36,6 +36,10 @@ dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
 ]
+bge-m3 = [
+    "torch>=2.7",
+    "FlagEmbedding>=1.4",
+]
 
 [tool.setuptools.packages.find]
 include = ["app*"]  # 评测在 app/eval/ 下（tests 不走打包）

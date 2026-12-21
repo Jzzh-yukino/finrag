@@ -373,3 +373,37 @@ def test_explicit_unit_yuan_not_stripped_under_currency_conflict_and_standard_ci
     cat2.import_bytes("pub.html", html2.encode(), {})
     assert cat2.values[0]["scope"] == "single_entity"
     assert cat2.values[0]["unit"] == "千澳元"
+
+
+async def test_primary_statement_precedence_and_parenthetical_metric_and_as_at_point():
+    cat = InMemoryDisclosureCatalog()
+    html = (
+        "<h2>合并资产负债表</h2><p>单位：百万元</p>"
+        "<table><tr><td>项目</td><td>2024年</td></tr><tr><td>客户存款</td><td>9195329</td></tr></table>"
+        "<h2>本集团</h2><p>单位：百万元</p>"
+        "<table><tr><td>项目</td><td>2024年</td></tr><tr><td>客户存款</td><td>130824</td></tr></table>"
+    )
+    cat.import_bytes("bank.html", html.encode(), {})
+    with cat.patch_disclosure_query():
+        res = await answer_disclosure("2024年末合并客户存款是多少？", cat.documents)
+        assert res["status"] == "done" and "9195329" in res["answer"]
+        # Explicit note/breakdown query still respects conflict protection.
+        note_res = await answer_disclosure("附注中2024年合并客户存款是多少？", cat.documents)
+        assert note_res["status"] == "insufficient"
+
+    cat2 = InMemoryDisclosureCatalog()
+    html2 = (
+        "<p>As a public sector body, the agency prepares single-entity financial statements.</p>"
+        "<p>All amounts are in Australian dollars.</p>"
+        "<h2>Balance Sheet</h2><p>As at 30 June 2024</p><p>($ thousand)</p>"
+        "<table><tr><td>Item</td><td>2024</td></tr><tr><td>Net Assets</td><td>2040687</td></tr></table>"
+        "<h2>Comprehensive operating statement</h2><p>For the financial year ended 30 June 2024</p><p>($ thousand)</p>"
+        "<table><tr><td>Item</td><td>2024</td></tr>"
+        "<tr><td>Net Result From Transactions (Net Operating Balance)</td><td>-33031</td></tr></table>"
+    )
+    cat2.import_bytes("gov2.html", html2.encode(), {})
+    with cat2.patch_disclosure_query():
+        na = await answer_disclosure("2024年6月30日净资产是多少？", cat2.documents)
+        assert na["status"] == "done" and "2040687" in na["answer"] and "千澳元" in na["answer"]
+        nob = await answer_disclosure("2023/24财年的净经营结余（Net Operating Balance）是多少？", cat2.documents)
+        assert nob["status"] == "done" and "-33031" in nob["answer"] and "千澳元" in nob["answer"]

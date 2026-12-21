@@ -420,9 +420,31 @@ def _statement_kind(text: str) -> str:
         return "cash"
     if re.search(r"资产负债表|财务状况表|財務狀況表|balance sheets?|statements? of financial position", text):
         return "balance"
-    if re.search(r"利润表|损益表|收益表|income statements?|statements? of (?:operations|income|profit)", text):
+    if re.search(
+        r"利润表|损益表|收益表|income statements?|statements? of (?:operations|income|profit)"
+        r"|comprehensive operating statements?",
+        text,
+    ):
         return "income"
     return ""
+
+
+_NOTE_OR_BREAKDOWN_QUERY = re.compile(
+    r"附注|附註|明细|明細|分部|部门|部門|分类|分類|子公司|业务的|note\b|schedule\b|breakdown\b",
+    re.IGNORECASE,
+)
+
+
+def _prefer_primary_statements(rows: list[dict], question: str) -> list[dict]:
+    """Resolve primary-statement vs note-subtable collisions without hiding real primary conflicts."""
+    if not rows or _NOTE_OR_BREAKDOWN_QUERY.search(to_simplified(question)):
+        return rows
+    primary = [r for r in rows if _statement_kind(r.get("section", ""))]
+    if not primary or len(primary) == len(rows):
+        return rows
+    if not _same_document_conflict(primary):
+        return primary
+    return rows
 
 
 def _statement_rows(question: str, rows: list[dict]) -> list[dict]:
@@ -468,6 +490,11 @@ def _metrics(question: str, rows: list[dict]) -> list[str]:
             if len(norm_key) >= 2 and norm_key not in {"合计", "总计", "小计"} and norm_key not in variants:
                 variants[norm_key] = raw_metric
                 literal_keys.add(norm_key)
+            for paren_en in re.findall(r"[（(]([A-Za-z][A-Za-z0-9 &/-]{3,})[）)]", raw_metric):
+                paren_key = to_simplified(paren_en)
+                if len(paren_key) >= 4 and paren_key not in variants:
+                    variants[paren_key] = raw_metric
+                    literal_keys.add(paren_key)
     # 优先保留原表指标名称。例如“主营业务收入”应完整匹配。
     alias_groups = [
         *(tuple(to_simplified(a) for a in aliases) for aliases in _METRIC_ALIASES.values()),
@@ -1148,6 +1175,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
         elif model_gap == "scope" and rows and all(not r["scope"] for r in rows):
             gap = f"缺少 {period_label}{metric}的报表口径"
         return _finish(_present(rows[:2], gap + "。", missing=gap))
+    current = _prefer_primary_statements(current, question_without_source)
     if _same_document_conflict(current):
         return _finish(_conflict_refusal(current))
     if yoy:
@@ -1171,6 +1199,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
                 and _matches_dimension(p, dimension)
                 and _in_source(p, section, worksheet)
             )
+        prior = _prefer_primary_statements(prior, question_without_source)
         if _same_document_conflict(prior):
             return _finish(_conflict_refusal(prior))
         p = _resolve_effective_version(prior)
@@ -1270,8 +1299,10 @@ def _resolve_effective_version(rows: list[dict]) -> dict | None:
     return winners[0] if len({converted_value(r, unit) for r in winners}) == 1 else None
 
 
-def _resolve_operand_version(operand: Operand, rows: list[dict]) -> dict | None:
-    matched = [r for r in rows if _usable(r) and operand.matches(r)]
+def _resolve_operand_version(operand: Operand, rows: list[dict], question: str = "") -> dict | None:
+    matched = _prefer_primary_statements(
+        [r for r in rows if _usable(r) and operand.matches(r)], question,
+    )
     if not operand.version_tag:
         return _resolve_effective_version(matched)
     unique = _distinct(matched)
@@ -1280,10 +1311,12 @@ def _resolve_operand_version(operand: Operand, rows: list[dict]) -> dict | None:
 
 def _calculate(operation: str, operands: list[Operand], rows: list[dict], question: str) -> dict:
     for operand in operands:
-        matches = [r for r in rows if _usable(r) and operand.matches(r)]
+        matches = _prefer_primary_statements(
+            [r for r in rows if _usable(r) and operand.matches(r)], question,
+        )
         if _same_document_conflict(matches):
             return _conflict_refusal(matches)
-    options = [_resolve_operand_version(operand, rows) for operand in operands]
+    options = [_resolve_operand_version(operand, rows, question) for operand in operands]
     confirmed = [r for r in options if r]
     references = "，".join(
         f"{row['period']}{row['scope']}{row['metric']} {_fmt(row['value'])}{row['unit']} [c{i}]"

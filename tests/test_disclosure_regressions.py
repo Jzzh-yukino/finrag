@@ -168,8 +168,8 @@ def test_sec_captions_keep_period_kind_and_usd(caption, year, expected):
     ("2024年末合并商誉是多少？", "goodwill"),
     ("2024年合并研发费用是多少？", "research and development"),
     ("2024年集团销售收入是多少？", "sales"),
-    ("2025年第一季度销售及其他经营收入是多少？", "sales and other operating revenue"),
-    ("2023/24财年的员工费用是多少？", "employee expenses"),
+    ("2025年第一季度合并营业利润是多少？", "operating profit"),
+    ("2024年经营活动产生的现金流量净额是多少？", "net cash from operating activities"),
     ("2024年現金及現金等價物是多少？", "cash and cash equivalents"),
 ])
 async def test_scoped_fallback_finds_english_evidence(monkeypatch, question, english):

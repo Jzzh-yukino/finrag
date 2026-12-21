@@ -65,12 +65,12 @@ async def test_narrative_quota(lane):
     search, _ = lane
     rows = [("table", "营业收入 2024 2023 100 105")] * 12
     rows += [("table", "更正原因说明：由于重新审查收入确认时点，调整前期确认的收入。")] * 4
-    rows += [("text", CAUSE)] * 6
+    rows += [("text", CAUSE)] * 10
     search.return_value = [{**CHUNK, "kind": k, "text": t, "chunk_index": i}
                            for i, (k, t) in enumerate(rows)]
     result = await graph.ask("为什么营收下降？", document_id="doc")
     detail = result["trace"][1]["detail"]
-    assert (detail["prose_chunks"], detail["table_chunks"]) == (6, 2)
+    assert (detail["prose_chunks"], detail["table_chunks"]) == (9, 3)
     assert "100 105" not in lane[1].call_args_list[0].args[0]
     assert "更正原因说明" in lane[1].call_args_list[0].args[0]
 
@@ -313,3 +313,17 @@ async def test_direct_explanation_intent_traditional_terms_and_neighbor_stitch(m
          "text": "1、营业收入增加，主要系市场经营、Chinagoods和义支付等新业务、以"},
     ])
     assert "及商品销售收入同比增加。" in stitched[0]["text"]
+
+
+async def test_review_strips_echoed_previously_supported_field(monkeypatch):
+    echoed = json.dumps({
+        "coverage": "complete",
+        "previously_supported": [{"id": 1, "text": CAUSE}],
+        "checks": [{"id": 1, "citations": ["c1"], "decision": "supported", "reason": ""}],
+        "answers": [{"id": 1, "citations": ["c1"]}],
+        "previous_conflicts": [],
+    })
+    monkeypatch.setattr(review.get_llm(), "generate", Mock(return_value=echoed))
+    result = await review.finalize_answer("为何下降？", CAUSE + "[c1]", [CHUNK], "")
+    assert result["status"] == "done"
+    assert result["trace"][0]["detail"]["review_unavailable_reason"] is None

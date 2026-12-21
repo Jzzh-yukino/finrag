@@ -257,6 +257,12 @@ def _filters(state: RAGState) -> dict:
 
 
 _SENTENCE_END = re.compile(r"[。！？!?.\"]\s*$")
+_MDA_SECTION = re.compile(
+    r"管理层讨论|管理層討論|经营情况讨论|經營情況討論|业务回顾|業務回顧|财务回顾|財務回顧|"
+    r"业绩回顾|業績回顧|management'?s?\s+discussion|md&a|results\s+of\s+operations|"
+    r"segment\s+results|operating\s+review|financial\s+review",
+    re.IGNORECASE,
+)
 
 
 async def _stitch_narrative_neighbors(rows: list[dict]) -> list[dict]:
@@ -330,8 +336,9 @@ async def _search_scoped_documents(
     if len(allowed_doc_ids) == 1:
         doc_id = allowed_doc_ids[0]
         options = {"document_id": doc_id, "english_terms": terms, "industries": [], "as_of_date": as_of_date}
+        narrative_k = max(top_k, 12) if narrative else top_k
         rows = await hybrid_search(
-            query, **options, top_k=top_k * 3 if narrative else top_k, detail=detail,
+            query, **options, top_k=narrative_k * 3 if narrative else top_k, detail=detail,
         )
         if not narrative:
             return rows
@@ -339,15 +346,21 @@ async def _search_scoped_documents(
                 and r.get("external_text_review") is True]
         # If even a wider candidate set is table-dominated, constrain both
         # vector and lexical SQL before their LIMIT, retaining the document pin.
-        if sum(r.get("kind") != "table" for r in rows) < top_k - top_k // 4 and any(
+        if sum(r.get("kind") != "table" for r in rows) < narrative_k - narrative_k // 4 and any(
             r.get("kind") == "table" for r in rows
         ):
-            more = await hybrid_search(query, **options, top_k=top_k, prose_only=True)
+            more = await hybrid_search(query, **options, top_k=narrative_k, prose_only=True)
             seen = {chunk_identity(r) for r in rows}
             rows.extend(r for r in more if r.get("document_id") == doc_id
                         and r.get("external_text_review") is True
                         and chunk_identity(r) not in seen)
-        selected = prose_first(rows, top_k, detail)
+        for row in rows:
+            if row.get("kind") != "table" and _MDA_SECTION.search(
+                f"{row.get('section_path', '')} {row.get('text', '')[:180]}"
+            ):
+                row["score"] = float(row.get("score", 0.0)) * 1.25
+        rows.sort(key=lambda r: float(r.get("score", 0.0)), reverse=True)
+        selected = prose_first(rows, narrative_k, detail)
         return await _stitch_narrative_neighbors(selected)
     sub_details: list[dict] = [{} for _ in allowed_doc_ids]
     groups = await asyncio.gather(*(

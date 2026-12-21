@@ -186,6 +186,8 @@ def _normalize_review_payload(raw_json: str) -> object:
     data = json.loads(raw_json)
     if not isinstance(data, dict):
         return data
+    # DeepSeek occasionally echoes input-only field `previously_supported` back in its JSON.
+    data.pop("previously_supported", None)
     if data.get("failure_class") == "":
         data["failure_class"] = None
     for list_key in ("answers", "previous_conflicts"):
@@ -642,8 +644,11 @@ async def finalize_answer(
             )
     except _REVIEW_ERRORS as exc:
         unavailable_reason, _ = _review_failure(exc)
+        schema_err = str(exc)[:180] if unavailable_reason == "review_schema_error" else None
         review = None
         result = _published(_INCOMPLETE, [], "answer_review_unavailable", attempts)
+        if schema_err:
+            result["schema_error"] = schema_err
     if (allow_retrieve and not attempts and previous is None and review
             and review.failure_class == "evidence_gap"):
         result["pending_review"] = review
