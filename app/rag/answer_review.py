@@ -596,7 +596,7 @@ def _review_result(
             **diagnostics,
             "revision_attempts": attempts, "initial_publishable": initial_publishable,
             "coverage": review.coverage if review else "none",
-            "answer_stance": review.answer_stance if review else "answered",
+            "answer_stance": review.answer_stance if review else None,
             "revised": bool(attempts),
             "verdict_count": len(result["verdicts"]),
             "failure_class": failure or ("generation_error" if attempts else None),

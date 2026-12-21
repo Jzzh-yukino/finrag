@@ -138,6 +138,14 @@ _inference_lock = threading.Lock()
 _load_lock = threading.Lock()
 
 
+def resolve_torch_runtime(device: str, fp16: bool) -> tuple[str, bool, object]:
+    """Resolve PyTorch device/fp16 lazily without importing torch at module load time."""
+    import torch
+
+    resolved = ("cuda:0" if torch.cuda.is_available() else "cpu") if device == "auto" else device
+    return resolved, bool(fp16 and resolved.startswith("cuda")), torch.inference_mode
+
+
 class BGEM3Embedder:
     backend = "bge_m3"
     supports_sparse = True
@@ -146,17 +154,12 @@ class BGEM3Embedder:
         self, model_name: str = "BAAI/bge-m3", dim: int = 1024, *, device: str = "auto",
         fp16: bool = True, batch_size: int = 64,
     ) -> None:
-        import torch
         from FlagEmbedding import BGEM3FlagModel
 
         self.model_name = model_name
         self.dim = dim
         self.batch_size = batch_size
-        if device == "auto":
-            device = "cuda:0" if torch.cuda.is_available() else "cpu"
-        self.device = device
-        self.fp16 = fp16 and device.startswith("cuda")
-        self._inference_mode = torch.inference_mode
+        self.device, self.fp16, self._inference_mode = resolve_torch_runtime(device, fp16)
         path = model_name
         if not Path(path).is_dir():
             try:
@@ -167,7 +170,7 @@ class BGEM3Embedder:
                 path = snapshot_download(
                     model_name, ignore_patterns=["onnx/*", "*.onnx*", "imgs/*"],
                 )
-        self._model = BGEM3FlagModel(path, devices=[device], use_fp16=self.fp16)
+        self._model = BGEM3FlagModel(path, devices=[self.device], use_fp16=self.fp16)
         self.embed(["维度自检"])
 
     def embed(self, texts: list[str]) -> np.ndarray:

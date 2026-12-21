@@ -27,16 +27,15 @@ _inference_lock = threading.Lock()
 
 class BGEReranker:
     def __init__(self, model_name: str) -> None:
-        import torch
         from FlagEmbedding import FlagReranker
 
-        device = get_settings().embedding_device
-        if device == "auto":
-            device = "cuda:0" if torch.cuda.is_available() else "cpu"
-        self._inference_mode = torch.inference_mode
-        self._model = FlagReranker(
-            model_name, devices=[device], use_fp16=device.startswith("cuda"),
+        from app.rag.embeddings import resolve_torch_runtime
+
+        settings = get_settings()
+        device, use_fp16, self._inference_mode = resolve_torch_runtime(
+            settings.embedding_device, settings.embedding_fp16,
         )
+        self._model = FlagReranker(model_name, devices=[device], use_fp16=use_fp16)
 
     def rerank(self, query: str, texts: list[str]) -> list[float]:
         with _inference_lock, self._inference_mode():
@@ -62,8 +61,15 @@ def _load_reranker() -> Any | None:
         )
         if settings.embedding_mode == "mock":
             return None
-        if flag and settings.embedding_backend == "bge_m3":
-            _encoder = BGEReranker(settings.rerank_model)
+        if flag:
+            try:
+                _encoder = BGEReranker(settings.rerank_model)
+            except ImportError:
+                if settings.rerank_backend == "flag":
+                    raise
+                from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+                _encoder = TextCrossEncoder(settings.rerank_model)
         else:
             from fastembed.rerank.cross_encoder import TextCrossEncoder
 

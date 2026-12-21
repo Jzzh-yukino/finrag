@@ -127,3 +127,43 @@ async def test_legacy_partial_backfill_does_not_certify_unknown_dense_model(
         assert status["indexed_sparse_model"] and not status["indexed_embedding_model"]
     await store.reindex_embeddings()
     assert (await store.get_index_status())["index_consistent"]
+
+
+async def test_reindex_encoding_stage_does_not_block_concurrent_reads(
+    index: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    settings = get_settings()
+    original_dim = settings.embedding_dim
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    embedder = get_embedder()
+    real_encode = embedder.encode
+
+    def slow_encode(texts: list[str], *, return_sparse: bool = True):
+        loop.call_soon_threadsafe(entered.set)
+        fut = asyncio.run_coroutine_threadsafe(release.wait(), loop)
+        fut.result(timeout=5)
+        return real_encode(texts, return_sparse=return_sparse)
+
+    try:
+        monkeypatch.setattr(settings, "embedding_dim", 1024)
+        reset_embedder()
+        embedder = get_embedder()
+        real_encode = embedder.encode
+        monkeypatch.setattr(embedder, "encode", slow_encode)
+        task = asyncio.create_task(store.reindex_embeddings(batch_size=1))
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        # Concurrent status read must NOT block on an ACCESS EXCLUSIVE lock during Stage 1 encoding.
+        status = await asyncio.wait_for(store.get_index_status(), timeout=2)
+        assert status["total_chunks"] == 2
+        release.set()
+        await task
+        assert (await store.get_index_status())["db_embedding_dim"] == 1024
+    finally:
+        release.set()
+        settings.embedding_dim = original_dim
+        reset_embedder()
+        await store.reindex_embeddings()

@@ -130,3 +130,83 @@ async def test_contradicted_table_row_cannot_be_published(monkeypatch: pytest.Mo
     assert result["status"] == "insufficient"
     assert result["trace"][0]["detail"]["issue_count"] == 1
     assert "100元" not in result["answer"]
+
+
+async def test_absent_second_metric_and_independent_short_metric_refuse() -> None:
+    single_cat = InMemoryDisclosureCatalog()
+    single_cat.import_bytes(
+        "partial.html",
+        (
+            "<h1>合并资产负债表</h1><p>单位：元</p>"
+            "<table><tr><th>项目</th><th>2024年度</th></tr>"
+            "<tr><td>总资产</td><td>100</td></tr>"
+            "<tr><td>Revenue</td><td>100</td></tr></table>"
+        ).encode(),
+        {"external_text_review": True, "company": "甲公司", "report_year": 2024},
+    )
+    with single_cat.patch_disclosure_query():
+        for question in ("2024年总资产与总负债的净差值？", "2024 excess of revenue over cost"):
+            res = await answer_disclosure(question, single_cat.documents)
+            assert res["status"] == "insufficient"
+            assert res["evidence_gap"] == "问句包含多个指标或期间但运算关系不明确"
+
+    both_cat = _catalog(True)
+    with both_cat.patch_disclosure_query():
+        res = await answer_disclosure(
+            "2024年净利润与归属于母公司股东的净利润分别是多少？", both_cat.documents
+        )
+        assert res["status"] == "insufficient"
+        assert res["evidence_gap"] == "问句包含多个指标或期间但运算关系不明确"
+
+
+async def test_multi_target_preserves_fail_closed_blocks_and_single_cutoff() -> None:
+    cat = _catalog(True)
+    with cat.patch_disclosure_query():
+        forecast = await answer_disclosure("请预测2026年总资产和总负债是多少？", cat.documents)
+        assert forecast["status"] == "insufficient"
+        assert forecast["fallback_eligible"] is False
+        assert forecast["fallback_block_reason"] == "self_forecast"
+
+        future = await answer_disclosure("2030和2031年实际总资产是多少？", cat.documents)
+        assert future["status"] == "insufficient"
+        assert future["fallback_eligible"] is False
+        assert future["fallback_block_reason"] == "future_period_out_of_range"
+
+        cutoff = await answer_disclosure("2024财年（截至2025年3月31日）总资产是多少？", cat.documents)
+        assert cutoff["status"] == "done" and "100" in cutoff["answer"]
+
+    single_entity = InMemoryDisclosureCatalog()
+    single_entity.import_bytes(
+        "agency.html",
+        (
+            b"<p>As a public sector body, the agency prepares single-entity financial statements.</p>"
+            b"<p>All amounts are in Australian dollars.</p>"
+            b"<h2>Balance Sheet</h2><p>($ thousand)</p>"
+            b"<table><tr><th>Item</th><th>2024</th></tr>"
+            b"<tr><td>Total Assets</td><td>100</td></tr>"
+            b"<tr><td>Total Liabilities</td><td>40</td></tr></table>"
+        ),
+        {"external_text_review": True, "company": "乙机构", "report_year": 2024},
+    )
+    with single_entity.patch_disclosure_query():
+        mismatch = await answer_disclosure("2024年合并总资产和总负债是多少？", single_entity.documents)
+        assert mismatch["status"] == "insufficient"
+        assert mismatch["fallback_eligible"] is False
+        assert mismatch["fallback_block_reason"] == "scope_mismatch"
+
+
+async def test_answer_stance_is_none_when_review_did_not_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty = await finalize_answer("营收？", "草稿", [], "")
+    assert empty["trace"][0]["detail"]["answer_stance"] is None
+
+    declined = await finalize_answer("营收？", "   ", [{"citation_id": "c1", "text": "x"}], "")
+    assert declined["trace"][0]["detail"]["answer_stance"] is None
+
+    monkeypatch.setattr(llm.get_llm(), "generate", Mock(side_effect=TimeoutError()))
+    unavail = await finalize_answer(
+        "营收？", "营收100元[c1]。", [{"citation_id": "c1", "text": "营收100元"}], ""
+    )
+    assert unavail["refusal_reason"] == "answer_review_unavailable"
+    assert unavail["trace"][0]["detail"]["answer_stance"] is None

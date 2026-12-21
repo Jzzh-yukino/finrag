@@ -66,7 +66,8 @@ CREATE INDEX IF NOT EXISTS disclosure_history_document_idx
 ON rag.disclosure_history (document_id, revision);
 """
 
-_MAX_BYTES = 80 * 1024 * 1024
+MAX_UPLOAD_BYTES = 80 * 1024 * 1024
+_MAX_BYTES = MAX_UPLOAD_BYTES
 
 
 def validate_upload(filename: str, size: int | None) -> str:
@@ -109,7 +110,15 @@ async def list_documents(limit: int = 30, offset: int = 0, q: str | None = None)
                        coalesce(d.meta->>'report_year',p.metadata->>'report_year')::int
                            AS report_year,
                        d.filing_date, p.parser_version, p.parser_version < $4 AS needs_reparse,
-                       p.parse_revision, v.*, chunks.*,
+                       p.parse_revision, v.values_count,
+                       v.pending_count + coalesce((
+                           SELECT jsonb_array_length(h.change->'unresolved')
+                           FROM rag.disclosure_history h
+                           WHERE h.document_id=p.id AND h.change->>'type'='reparse'
+                             AND (h.change->>'before_revision')::int = p.parse_revision - 1
+                           ORDER BY h.revision DESC LIMIT 1
+                       ), 0) AS pending_count,
+                       chunks.*,
                        (p.metadata->'external_text_review' = 'true'::jsonb) IS TRUE
                            AS external_text_review,
                        (p.metadata->'external_vision' = 'true'::jsonb) IS TRUE AS external_vision,
@@ -139,16 +148,15 @@ async def delete_document(doc_id: str) -> bool:
             "SELECT id FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id,
         ):
             return False
-        await conn.execute("SELECT pg_advisory_xact_lock(1734439527, 1)")
+        await store.lock_chunk_writes(conn)
         rows = await conn.fetch(
             """SELECT c.id FROM rag.chunks c JOIN rag.documents d USING(source)
                WHERE d.disclosure_doc_id=$1""", doc_id,
         )
         if rows:
-            await store._decay_term_df(conn, [r["id"] for r in rows])
+            await store.decay_chunk_terms(conn, [r["id"] for r in rows])
         await conn.execute("DELETE FROM rag.disclosure_documents WHERE id=$1", doc_id)
-        await conn.execute("DELETE FROM rag.term_df WHERE df <= 0")
-        await store._refresh_corpus_stats(conn)
+        await store.finalize_chunk_deletions(conn)
     store.invalidate_company_cache()
     return True
 

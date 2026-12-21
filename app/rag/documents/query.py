@@ -474,11 +474,57 @@ def _statement_rows(question: str, rows: list[dict]) -> list[dict]:
     return [r for r in rows if key(r) not in covered or _statement_kind(r["section"]) == kind]
 
 
-def _metrics(question: str, rows: list[dict]) -> list[str]:
+_STATEMENT_TITLE_TERMS = (
+    "合并资产负债表", "母公司资产负债表", "资产负债表", "合并财务状况表", "财务状况表",
+    "合并利润表", "母公司利润表", "利润表", "合并损益表", "损益表", "综合收益表", "全面收益表",
+    "合并现金流量表", "母公司现金流量表", "现金流量表",
+    "consolidated balance sheets", "consolidated balance sheet", "balance sheets", "balance sheet",
+    "consolidated statements of financial position", "statement of financial position",
+    "consolidated statements of operations", "statement of operations",
+    "consolidated statements of income", "consolidated income statements", "income statement",
+    "consolidated statements of comprehensive income", "comprehensive operating statement",
+    "consolidated statements of cash flows", "statement of cash flows", "cash flow statement",
+)
+_ABSENT_CORE_TARGETS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("__absent__:cost", ("cost", "costs")),
+    ("__absent__:expense", ("expense", "expenses")),
+    ("__absent__:asset", ("assets", "asset")),
+    ("__absent__:liability", ("liabilities", "liability")),
+    ("__absent__:equity", ("equity",)),
+    ("__absent__:debt", ("debt",)),
+    ("__absent__:cash", ("cash",)),
+    ("__absent__:loss", ("loss", "losses")),
+)
+_SINGLE_PERIOD_END_CLAUSE = re.compile(
+    r"[（(]\s*(?:截至|截止|ended|ending|as\s+at|as\s+of)[^）)]*?(?:19|20)\d{2}[^）)]*[）)]"
+    r"|(?:截至|截止|ended|ending|as\s+at|as\s+of)\s*[:：]?\s*"
+    r"(?:(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日"
+    r"|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(?:19|20)\d{2}"
+    r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+(?:19|20)\d{2})",
+    re.IGNORECASE,
+)
+
+
+def _target_years(question: str) -> list[int]:
+    """Extract target years without treating a single period-end note as a second target year."""
+    ascii_q = chinese_year_to_ascii(question)
+    years = list(dict.fromkeys(map(int, YEAR.findall(ascii_q))))
+    if len(years) == 2:
+        stripped = _SINGLE_PERIOD_END_CLAUSE.sub("", ascii_q)
+        remaining = list(dict.fromkeys(map(int, YEAR.findall(stripped))))
+        if len(remaining) == 1:
+            return remaining
+    return years
+
+
+def _scan_metrics(question: str, rows: list[dict]) -> tuple[list[str], int]:
+    """Scan non-overlapping metric spans, returning matched row labels and total distinct targets."""
     variants: dict[str, str] = {}
     literal_keys: set[str] = set()
     requested_scope = scope_of(question)
     scoped_keys: set[str] = set()
+    for title in _STATEMENT_TITLE_TERMS:
+        variants[to_simplified(title)] = ""
     for r in rows:
         raw_metric = r["metric"]
         if raw_metric.strip() and not _PURE_PERIOD_METRIC.fullmatch(
@@ -501,36 +547,63 @@ def _metrics(question: str, rows: list[dict]) -> list[str]:
         *(tuple(to_simplified(a) for a in group) for group in EXACT_ALIAS_GROUPS),
     ]
     for aliases in alias_groups:
-        actual_name = next((variants[label] for label in aliases
-                            if label in scoped_keys and label in variants), "")
+        actual_name = next(
+            (variants[label] for label in aliases if label in scoped_keys and variants.get(label)),
+            "",
+        )
         if not actual_name:
-            actual_name = next((variants[label] for label in aliases if label in variants), "")
+            actual_name = next((variants[label] for label in aliases if variants.get(label)), "")
         if not actual_name:
             continue
         for alias in aliases:
             if alias:
                 variants.setdefault(alias, actual_name)
+    for aliases in alias_groups:
+        sentinel = f"__absent__:{aliases[0]}"
+        for alias in aliases:
+            if alias:
+                variants.setdefault(alias, sentinel)
+    for sentinel, terms in _ABSENT_CORE_TARGETS:
+        for term in terms:
+            variants.setdefault(term, sentinel)
     hits: list[str] = []
+    targets: list[str] = []
     if variants:
         # Consume the entire qualified term even when the requested row is absent.
         for term in ("扣非前归母净利润", "扣非后归母净利润", "存货变动", "存货变化"):
-            variants.setdefault(term, "")
+            variants.setdefault(term, f"__absent__:{term}")
         norm_q = to_simplified(question)
         pattern = "|".join(
             rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])" if v.isascii() else re.escape(v)
             for v in sorted(variants, key=len, reverse=True) if v
         )
+        prev_end = -1
         for match in re.finditer(pattern, norm_q):
             matched_term = match[0]
-            if not variants[matched_term]:
+            label = variants[matched_term]
+            if not label:
                 continue
             if (matched_term not in literal_keys and not matched_term.isascii()
                     and _NARROWING_ALIAS_PREFIX.search(norm_q[:match.start()])):
                 continue
-            label = variants[matched_term]
-            if label not in hits:
+            # A parenthetical gloss immediately following a matched metric names the same metric.
+            if (prev_end >= 0
+                    and norm_q[prev_end:match.start()].strip() in {"(", "（"}
+                    and match.end() < len(norm_q)
+                    and norm_q[match.end():].lstrip()[:1] in {")", "）"}):
+                prev_end = match.end()
+                continue
+            prev_end = match.end()
+            target_id = label if label.startswith("__absent__:") else _metric_key(label)
+            if target_id not in targets:
+                targets.append(target_id)
+            if not label.startswith("__absent__:") and label not in hits:
                 hits.append(label)
-    return hits
+    return hits, len(targets)
+
+
+def _metrics(question: str, rows: list[dict]) -> list[str]:
+    return _scan_metrics(question, rows)[0]
 
 
 @dataclass(frozen=True)
@@ -896,11 +969,8 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     question_without_source = _WORKSHEET_REFERENCE.sub("", question, count=1)
     question_without_source = _HTML_STATEMENT_REFERENCE.sub("", question_without_source, count=1)
     question_without_source, fiscal_labels = normalize_fiscal_years(question_without_source)
-    years = list(dict.fromkeys(map(int, YEAR.findall(chinese_year_to_ascii(question_without_source)))))
+    years = _target_years(question_without_source)
     operation = _operation(question_without_source)
-    # Fiscal labels and the as-of cutoff have already been resolved to target years.
-    if not operation and len(years) >= 2:
-        return _ambiguous_targets()
     disclosed_prediction = bool(
         re.search(r"预计|预期|预测|展望|预算", question)
         and re.search(r"公司|管理层|报告|披露|研报|年报|预计", question)
@@ -914,11 +984,11 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
             years = [date.fromisoformat(date_text).year + 1]
         except (TypeError, ValueError):
             pass
-    if not years or len(years) > (2 if operation in {"sum", "difference", "subtract"} else 1):
+    if not years or (operation and len(years) > (2 if operation in {"sum", "difference", "subtract"} else 1)):
         return _present([], "请明确所问年度。", missing="期间不明确")
     year = years[0]
     yoy = operation == "yoy"
-    search_years = list(range(1900, year)) if own_forecast else [year, year - 1] if yoy else years
+    search_years = list(range(1900, min(years))) if own_forecast else [year, year - 1] if yoy else years
     rows = await select_values(documents, search_years, anchor_year=year if yoy else None)
     if scope_of(question_without_source) in {"合并", "母公司"} and (
         {r["scope"] for r in rows if r.get("scope")} == {"single_entity"}
@@ -945,25 +1015,19 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
         not disclosed_prediction and not own_forecast
         and max_year is not None and max(years) > max_year
     )
-    metrics = _metrics(question_without_source, rows)
-    if (operation == "sum" and len(years) == 1 and len(metrics) == 1
+    metrics, target_count = _scan_metrics(question_without_source, rows)
+    if (operation == "sum" and len(years) == 1 and len(metrics) == 1 and target_count == 1
             and re.search(r"(?:资产|负债|权益|收入|费用)合计", to_simplified(question_without_source))
             and not re.search(r"之和|加总|与|和|、", question_without_source)):
         operation = ""
     # Single disclosed % metric matching "占比" (e.g. "2024年研发投入占比是多少")
-    if (operation == "share" and len(metrics) == 1 and len(years) == 1
+    if (operation == "share" and len(metrics) == 1 and len(years) == 1 and target_count == 1
             and any(_unit_dimension(r.get("unit", "")) == "ratio"
                     and r["year"] == year
                     and to_simplified(r["metric"]) == to_simplified(metrics[0])
                     and r["prediction"] == disclosed_prediction
                     for r in rows)):
         operation = ""
-    if not operation:
-        keys = {_metric_key(label) for label in metrics}
-        distinct = {k for k in keys if not any(k != other and k in other for other in keys)}
-        if len(distinct) >= 2:
-            return _ambiguous_targets()
-        metrics = [label for label in metrics if _metric_key(label) in distinct]
     scope = _scope(question_without_source, metrics)
     granularity = _granularity(question_without_source)
     period_label = _display_period(year, granularity)
@@ -985,7 +1049,7 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     if own_forecast:
         gap = "资料可用于转述已披露预测，无法据此自行预测"
         metric_keys = {to_simplified(metric) for metric in metrics}
-        if not metric_keys:
+        if not metric_keys or target_count >= 2 or len(years) >= 2:
             return _finish(_present([], gap + "。", missing=gap))
         matching = _distinct([
             r for r in rows if _usable(r) and not r["prediction"]
@@ -1007,6 +1071,9 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
                 missing=gap,
             ))
         return _finish(_present([], gap + "。", missing=gap))
+
+    if not operation and (len(years) >= 2 or target_count >= 2):
+        return _finish(_ambiguous_targets())
 
     if operation and not yoy:
         year_set = set(years)

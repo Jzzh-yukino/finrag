@@ -241,7 +241,7 @@ async def import_document(
 ) -> dict:
     try:
         filename = catalog.validate_upload(file.filename or "", file.size)
-        data = await file.read(catalog._MAX_BYTES + 1)
+        data = await file.read(catalog.MAX_UPLOAD_BYTES + 1)
         catalog.validate_upload(filename, len(data))
     except OverflowError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from None

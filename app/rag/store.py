@@ -495,6 +495,26 @@ async def _set_index_meta(
     )
 
 
+CHUNK_WRITE_LOCK = (1734439527, 1)
+INDEX_MIGRATION_LOCK = (1734439527, 2)
+
+
+async def lock_chunk_writes(conn: asyncpg.Connection) -> None:
+    """Serialize chunk/BM25/sparse/index_meta mutations within the active transaction."""
+    await conn.execute("SELECT pg_advisory_xact_lock($1, $2)", *CHUNK_WRITE_LOCK)
+
+
+async def decay_chunk_terms(conn: asyncpg.Connection, chunk_ids: list[int]) -> None:
+    """Decrement term_df before deleting chunks."""
+    await _decay_term_df(conn, chunk_ids)
+
+
+async def finalize_chunk_deletions(conn: asyncpg.Connection) -> None:
+    """Prune zero-df terms and refresh corpus_stats after chunk deletions."""
+    await conn.execute("DELETE FROM rag.term_df WHERE df <= 0")
+    await _refresh_corpus_stats(conn)
+
+
 async def _copy_sparse(
     conn: asyncpg.Connection, ids: list[int], weights: list[dict[int, float]],
 ) -> None:
@@ -536,7 +556,7 @@ async def write_chunks(
         raise ValueError("invalid chunk snapshot")
     # Both disclosure and synthetic snapshots take the same transaction lock
     # before touching postings, term_df and the singleton corpus_stats row.
-    await conn.execute("SELECT pg_advisory_xact_lock(1734439527, 1)")
+    await lock_chunk_writes(conn)
     old_ids = [r["id"] for r in await conn.fetch(
         "SELECT id FROM rag.chunks WHERE source = $1", source,
     )]
@@ -1208,7 +1228,12 @@ async def reindex_embeddings(
     *, batch_size: int = 64, sparse_only: bool = False, document_id: str | None = None,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> dict:
-    """Rebuild from stored text. Roll back DDL and all postings together on failure."""
+    """Rebuild from stored text via shadow staging so reads stay unblocked during encoding.
+
+    Stage 1 encodes all chunks outside any write lock into session-local pg_temp tables;
+    Stage 2 swaps DDL, vectors, sparse postings, and index_meta atomically in one short
+    transaction, preserving full rollback on any failure.
+    """
     if batch_size < 1:
         raise ValueError("batch_size 必须为正数")
     embedder = await asyncio.to_thread(get_embedder)
@@ -1219,16 +1244,78 @@ async def reindex_embeddings(
         raise ValueError("模型实例与当前配置不一致")
     dim = embedder.dim
     partial = sparse_only or document_id is not None
+
+    async def _stage_batch(conn: asyncpg.Connection, rows: list[asyncpg.Record]) -> None:
+        ids = [r["id"] for r in rows]
+        encoded = await asyncio.to_thread(embedder.encode, [r["text"] for r in rows])
+        if encoded.sparse is None and embedder.supports_sparse:
+            raise ValueError("模型缺少稀疏权重")
+        if not sparse_only:
+            await conn.copy_records_to_table(
+                "_reindex_vecs", columns=("id", "vec"),
+                records=((cid, _vec_literal(vec))
+                         for cid, vec in zip(ids, encoded.dense, strict=True)),
+            )
+        if encoded.sparse is not None:
+            await conn.copy_records_to_table(
+                "_reindex_sparse", columns=("chunk_id", "token_id", "weight"),
+                records=((cid, token, weight)
+                         for cid, row in zip(ids, encoded.sparse, strict=True)
+                         for token, weight in row.items() if weight > 0),
+            )
+
     async with get_pool().acquire() as conn:
-        await conn.execute("SELECT pg_advisory_lock(1734439527, 2)")
+        await conn.execute("SELECT pg_advisory_lock($1, $2)", *INDEX_MIGRATION_LOCK)
         try:
+            old_dim = await _db_dimension(conn)
+            current = await _indexed_identity(conn)
+            if partial and (old_dim != dim or (current and current != identity)):
+                raise ValueError("更换向量模型或维度必须全量重建")
+            total = await conn.fetchval(
+                "SELECT count(*) FROM rag.chunks WHERE $1::text IS NULL OR document_id=$1",
+                document_id,
+            )
+            if document_id is not None and not total:
+                raise ValueError("指定文档没有可重建的块")
+            await conn.execute(
+                "CREATE TEMP TABLE IF NOT EXISTS _reindex_vecs (id BIGINT PRIMARY KEY, vec TEXT);"
+                "CREATE TEMP TABLE IF NOT EXISTS _reindex_sparse "
+                "(chunk_id BIGINT NOT NULL, token_id INTEGER NOT NULL, weight REAL NOT NULL);"
+                "TRUNCATE _reindex_vecs, _reindex_sparse;"
+            )
+            processed = cursor = 0
+            if on_progress:
+                on_progress(0, total)
+            while True:
+                rows = await conn.fetch(
+                    """SELECT id, text FROM rag.chunks WHERE id > $1
+                       AND ($2::text IS NULL OR document_id=$2) ORDER BY id LIMIT $3""",
+                    cursor, document_id, batch_size,
+                )
+                if not rows:
+                    break
+                await _stage_batch(conn, rows)
+                processed += len(rows)
+                cursor = rows[-1]["id"]
+                if on_progress:
+                    on_progress(processed, max(total, processed))
+
             async with conn.transaction():
-                # Serialize with imports, corrections and deletes for a stable id cursor.
-                await conn.execute("SELECT pg_advisory_xact_lock(1734439527, 1)")
+                # Short atomic swap: serialize with live writes only during metadata/DDL commit.
+                await lock_chunk_writes(conn)
                 old_dim = await _db_dimension(conn)
                 current = await _indexed_identity(conn)
                 if partial and (old_dim != dim or (current and current != identity)):
                     raise ValueError("更换向量模型或维度必须全量重建")
+                delta = await conn.fetch(
+                    """SELECT id, text FROM rag.chunks WHERE id > $1
+                       AND ($2::text IS NULL OR document_id=$2) ORDER BY id""",
+                    cursor, document_id,
+                )
+                if delta:
+                    await _stage_batch(conn, delta)
+                    processed += len(delta)
+                    total = max(total, processed)
                 if not partial:
                     await conn.execute("DROP INDEX IF EXISTS rag.chunks_embedding_hnsw")
                     if old_dim != dim:
@@ -1236,40 +1323,23 @@ async def reindex_embeddings(
                             "ALTER TABLE rag.chunks ALTER COLUMN embedding "
                             f"TYPE vector({dim}) USING NULL"
                         )
-                total = await conn.fetchval(
-                    "SELECT count(*) FROM rag.chunks WHERE $1::text IS NULL OR document_id=$1",
-                    document_id,
-                )
-                if document_id is not None and not total:
-                    raise ValueError("指定文档没有可重建的块")
-                processed = cursor = 0
-                if on_progress:
-                    on_progress(0, total)
-                while processed < total:
-                    rows = await conn.fetch(
-                        """SELECT id, text FROM rag.chunks WHERE id > $1
-                           AND ($2::text IS NULL OR document_id=$2) ORDER BY id LIMIT $3""",
-                        cursor, document_id, batch_size,
-                    )
-                    ids = [r["id"] for r in rows]
-                    encoded = await asyncio.to_thread(embedder.encode, [r["text"] for r in rows])
-                    if not sparse_only:
-                        await conn.execute(
-                            """UPDATE rag.chunks c SET embedding=v.vec::vector
-                               FROM unnest($1::bigint[], $2::text[]) AS v(id, vec)
-                               WHERE c.id=v.id""", ids, [_vec_literal(v) for v in encoded.dense],
-                        )
+                if not sparse_only:
                     await conn.execute(
-                        "DELETE FROM rag.chunk_sparse_terms WHERE chunk_id=ANY($1::bigint[])", ids,
+                        "UPDATE rag.chunks c SET embedding=s.vec::vector "
+                        "FROM _reindex_vecs s WHERE c.id=s.id"
                     )
-                    if encoded.sparse is not None:
-                        await _copy_sparse(conn, ids, encoded.sparse)
-                    elif embedder.supports_sparse:
-                        raise ValueError("模型缺少稀疏权重")
-                    processed += len(rows)
-                    cursor = ids[-1]
-                    if on_progress:
-                        on_progress(processed, total)
+                if document_id is None:
+                    await conn.execute("TRUNCATE rag.chunk_sparse_terms")
+                else:
+                    await conn.execute(
+                        "DELETE FROM rag.chunk_sparse_terms st USING rag.chunks c "
+                        "WHERE st.chunk_id=c.id AND c.document_id=$1", document_id,
+                    )
+                await conn.execute(
+                    "INSERT INTO rag.chunk_sparse_terms (chunk_id, token_id, weight) "
+                    "SELECT s.chunk_id, s.token_id, s.weight FROM _reindex_sparse s "
+                    "JOIN rag.chunks c ON c.id=s.chunk_id"
+                )
                 if not partial:
                     await _ensure_hnsw_opclass(conn)
                 await conn.execute("ANALYZE rag.chunks; ANALYZE rag.chunk_sparse_terms")
@@ -1277,6 +1347,9 @@ async def reindex_embeddings(
                     conn, embedder.supports_sparse, known_dense=not partial or current is not None,
                 )
         finally:
-            await conn.execute("SELECT pg_advisory_unlock(1734439527, 2)")
+            await conn.execute(
+                "DROP TABLE IF EXISTS _reindex_vecs; DROP TABLE IF EXISTS _reindex_sparse"
+            )
+            await conn.execute("SELECT pg_advisory_unlock($1, $2)", *INDEX_MIGRATION_LOCK)
     return {"processed": processed, "total": total, "sparse_only": sparse_only,
             "document_id": document_id}
