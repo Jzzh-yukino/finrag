@@ -25,7 +25,7 @@ async def ingest_doc(doc: IngestDoc) -> int:
     if not chunks:
         log.warning("ingest.empty", extra={"context": {"source": doc.source}})
         return 0
-    vectors = get_embedder().embed([c.text for c in chunks])
+    encoded = await asyncio.to_thread(lambda: get_embedder().encode([c.text for c in chunks]))
     meta = {"report_year": doc.year}
     if doc.company_short:
         meta.update(abbr=doc.abbr, short=doc.company_short, code=doc.code, full=doc.company_full)
@@ -37,7 +37,7 @@ async def ingest_doc(doc: IngestDoc) -> int:
         meta=meta,
     )
     await store.upsert_facts(doc.source, extract_facts(doc, chunks))
-    return await store.upsert_chunks(chunks, vectors)
+    return await store.upsert_chunks(chunks, encoded.dense, encoded.sparse)
 
 
 async def ingest_report(report: Report) -> int:
@@ -65,6 +65,15 @@ async def ingest_corpus(
     }
     log.info("ingest.done", extra={"context": stats})
     return stats
+
+
+def encode_query(query: str) -> tuple[np.ndarray, dict[int, float] | None]:
+    result = get_embedder().encode([query])
+    return result.dense[0], result.sparse[0] if result.sparse is not None else None
+
+
+async def encode_query_async(query: str) -> tuple[np.ndarray, dict[int, float] | None]:
+    return await asyncio.to_thread(encode_query, query)
 
 
 def embed_query(query: str) -> np.ndarray:

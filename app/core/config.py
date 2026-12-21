@@ -7,9 +7,10 @@
 - pg_dsn 默认指向 localhost 开发实例；容器内部署由 compose 注入服务名
 """
 from functools import lru_cache
+from typing import Literal, Self
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,7 +41,13 @@ class Settings(BaseSettings):
     # ---- Embedding ----
     # bge-small-zh-v1.5：本地 ONNX 推理，中文金融语料够用，维度 512
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
-    embedding_dim: int = 512
+    embedding_dim: int = Field(default=512, gt=0)
+    embedding_backend: Literal["fastembed", "bge_m3"] = "fastembed"
+    embedding_device: str = "auto"
+    embedding_fp16: bool = True
+    embedding_batch_size: int = Field(default=64, gt=0)
+    lexical_mode: Literal["bm25", "bge_m3_sparse"] = "bm25"
+    rerank_backend: Literal["auto", "flag", "fastembed"] = "auto"
     # mock 模式：确定性哈希向量，CI 不依赖模型下载，向量不可复现换真模型
     embedding_mode: str = "local"  # local | mock
 
@@ -93,6 +100,13 @@ class Settings(BaseSettings):
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_host: str = "https://us.cloud.langfuse.com"
+
+    @model_validator(mode="after")
+    def validate_retrieval(self) -> Self:
+        if (self.embedding_mode == "local" and self.lexical_mode == "bge_m3_sparse"
+                and self.embedding_backend != "bge_m3"):
+            raise ValueError("bge_m3_sparse requires EMBEDDING_BACKEND=bge_m3 in local mode")
+        return self
 
     @property
     def api_key_set(self) -> set[str]:

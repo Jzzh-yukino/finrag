@@ -17,6 +17,10 @@ async def _main() -> None:
     parser.add_argument("--years", default="2021,2022,2023,2024,2025")
     parser.add_argument("--seed", type=int, default=20260929)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reindex-embeddings", action="store_true", help="从现有块重建检索索引")
+    parser.add_argument("--sparse-only", action="store_true", help="只补建稀疏倒排")
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--document-id", help="限定重建的原件 ID")
     mode.add_argument("--directory", type=Path, help="本地财务披露文件目录")
     mode.add_argument("--corrections", type=Path, help="审核后更正的 JSON 文件")
     mode.add_argument("--history", help="查看指定原件 ID 的更正和重解析记录")
@@ -26,8 +30,18 @@ async def _main() -> None:
     args = parser.parse_args()
     years = tuple(int(y) for y in args.years.split(",") if y.strip())
 
-    await store.init_store()
+    if (args.sparse_only or args.document_id) and not args.reindex_embeddings:
+        parser.error("--sparse-only 和 --document-id 需配合 --reindex-embeddings")
+    if args.batch_size <= 0:
+        parser.error("--batch-size 必须为正数")
+    await store.init_store(allow_dimension_mismatch=args.reindex_embeddings)
     try:
+        if args.reindex_embeddings:
+            print(json.dumps(await store.reindex_embeddings(
+                batch_size=args.batch_size, sparse_only=args.sparse_only,
+                document_id=args.document_id,
+            )))
+            return
         if args.directory or args.corrections or args.history or args.reparse_stored:
             from app.rag.documents.catalog import (
                 apply_corrections,

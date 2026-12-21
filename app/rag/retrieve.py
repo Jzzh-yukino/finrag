@@ -66,6 +66,7 @@ def rrf_fuse(
     k: int = 60,
     max_per_source: int = 2,
     anchor: str | None = None,
+    lexical_route: str = "keyword",
 ) -> list[dict]:
     """Reciprocal Rank Fusion（FR-6）：按**名次**融合，不依赖两路分数量纲。
 
@@ -78,7 +79,7 @@ def rrf_fuse(
     merged: dict[tuple[str, int], dict] = {}
     routes = (
         ("vector", vector_rows, vector_weight),
-        ("keyword", keyword_rows, keyword_weight),
+        (lexical_route, keyword_rows, keyword_weight),
     )
     for route, rows, weight in routes:
         for rank, row in enumerate(rows, 1):
@@ -119,6 +120,7 @@ def fuse(
     keyword_weight: float = 0.4,
     max_per_source: int = 2,
     anchor: str | None = None,
+    lexical_route: str = "keyword",
 ) -> list[dict]:
     """两路召回融合重排：min-max 归一后加权求和，实体锚定，同文档限流，降序输出。
 
@@ -135,7 +137,7 @@ def fuse(
     merged: dict[tuple[str, int], dict] = {}
     routes = (
         ("vector", vector_rows, v_scores, vector_weight),
-        ("keyword", keyword_rows, k_scores, keyword_weight),
+        (lexical_route, keyword_rows, k_scores, keyword_weight),
     )
     for route, rows, norm, weight in routes:
         for row, s in zip(rows, norm, strict=False):
@@ -171,19 +173,6 @@ def fuse(
     return out
 
 
-_SIMP_TO_TRAD = str.maketrans({
-    "营": "營", "销": "銷", "服": "服", "务": "務", "业": "業", "绩": "績",
-    "变": "變", "动": "動", "亏": "虧", "损": "損", "减": "減", "值": "值",
-    "广": "廣", "告": "告", "视": "視", "频": "頻", "净": "淨", "团": "團",
-    "资": "資", "产": "產", "负": "負", "债": "債", "润": "潤", "现": "現",
-    "归": "歸", "属": "屬", "银": "銀", "贷": "貸", "费": "費", "拨": "撥",
-    "备": "備", "经": "經", "摊": "攤", "旧": "舊", "总": "總", "计": "計",
-    "数": "數", "据": "據", "长": "長", "额": "額", "币": "幣", "万": "萬",
-    "亿": "億", "汇": "匯", "税": "稅", "权": "權", "账": "賬", "户": "戶",
-    "号": "號", "类": "類", "项": "項", "与": "與", "关": "關", "联": "聯",
-})
-
-
 async def keyword_weights(question: str) -> dict[str, float]:
     """关键词路的领域权重（FR-4 起 IDF 由 SQL 里的 BM25 直接算）。
 
@@ -194,9 +183,6 @@ async def keyword_weights(question: str) -> dict[str, float]:
     from app.rag.store import _extract_terms, boost_metric_terms
 
     terms = _extract_terms(question)
-    trad = question.translate(_SIMP_TO_TRAD)
-    if trad != question:
-        terms = list(dict.fromkeys([*terms, *_extract_terms(trad)]))
     return boost_metric_terms(question, dict.fromkeys(terms, 1.0))
 
 
@@ -237,6 +223,7 @@ Recall = Callable[[str | None, list[int]], Awaitable[tuple[list[dict], list[dict
 async def constrained_fusion(
     recall: Recall, companies: list[str], years: list[int], top_k: int, strategy: str,
     vw: float, kw: float, *, single_document: bool = False,
+    lexical_route: str = "keyword",
 ) -> tuple[list[dict], str]:
     """Each issuer contributes its own candidates before global reranking."""
     quota = max(1, top_k // max(1, len(companies)))
@@ -260,7 +247,7 @@ async def constrained_fusion(
             lexical = supplement(lexical, more_k)
         ranked = fuse_rows(
             vectors, lexical, vector_weight=vw, keyword_weight=kw, anchor=company if len(companies) == 1 else None,
-            max_per_source=per_source_cap,
+            max_per_source=per_source_cap, lexical_route=lexical_route,
         )
         for r in ranked:
             if company and not r.get("company") and company in r["source"]:
@@ -305,6 +292,25 @@ def prose_first(rows: list[dict], top_k: int, detail: dict) -> list[dict]:
     return prose + tables
 
 
+def retrieval_details(rows: list[dict]) -> dict:
+    """Count final, visible hits, including the legacy lexical counter."""
+    settings = get_settings()
+    route = "sparse" if settings.lexical_mode == "bge_m3_sparse" else "keyword"
+    routes = [row.get("via", []) for row in rows]
+    detail = {
+        "embedding_backend": settings.embedding_backend,
+        "embedding_model": settings.embedding_model,
+        "lexical_mode": settings.lexical_mode,
+        "vector_hits": sum("vector" in via for via in routes),
+        "keyword_hits": sum(route in via for via in routes),
+        "sparse_hits": sum("sparse" in via for via in routes),
+        "both_hits": sum("vector" in via and route in via for via in routes),
+    }
+    if any("rerank_score" in row for row in rows):
+        detail["rerank_model"] = settings.rerank_model
+    return detail
+
+
 async def hybrid_search(
     question: str, industry: str | None = None, top_k: int | None = None,
     *, as_of_date: date | None = None, document_id: str | None = None,
@@ -313,7 +319,7 @@ async def hybrid_search(
     english_terms: list[str] | None = None,
     prose_only: bool = False,
 ) -> list[dict]:
-    from app.rag.ingest import embed_query, embed_query_async
+    from app.rag.ingest import encode_query, encode_query_async
 
     question, cutoff = split_cutoff(question, as_of_date.isoformat() if as_of_date else None)
     settings = get_settings()
@@ -325,13 +331,17 @@ async def hybrid_search(
         industries = mentioned(question, await store.industry_names())
     if industry and industry not in industries:
         industries.append(industry)
-    qv = await embed_query_async(question) if settings.embed_in_thread else embed_query(question)
+    qv, q_sparse = (await encode_query_async(question) if settings.embed_in_thread
+                    else encode_query(question))
+    sparse = settings.lexical_mode == "bge_m3_sparse"
+    if sparse and q_sparse is None:
+        raise ValueError("当前模型未返回稀疏查询权重")
     strategy = fusion_strategy()
     candidates = settings.rerank_candidates if strategy == "rrf_rerank" else 0
-    weights = await keyword_weights(question)
+    weights = None if sparse else await keyword_weights(question)
     # A document filter already pins the issuer. Search the translations alone
     # so repeated company/year tokens cannot overwhelm the English BM25 hits.
-    phrases = english_terms if document_id else None
+    phrases = english_terms if document_id and not sparse else None
     translated: list[dict] = []
 
     async def recall(company: str | None, target: list[int]) -> tuple[list[dict], list[dict]]:
@@ -345,6 +355,7 @@ async def hybrid_search(
         k = max(settings.retrieve_keyword_k, candidates, top_k if prose_only else 0)
         searches = [
             store.vector_search(qv, top_k=max(top_k, settings.retrieve_top_k, candidates), **filters),
+            store.sparse_search(q_sparse, top_k=k, **filters) if sparse else
             store.keyword_search(question, top_k=k, weights=weights, **filters),
         ]
         if phrases:
@@ -358,6 +369,7 @@ async def hybrid_search(
     kw = 1.0 if settings.embedding_mode == "mock" else settings.keyword_weight
     ranked, level = await constrained_fusion(
         recall, companies, years, top_k, strategy, vw, kw, single_document=bool(document_id),
+        lexical_route="sparse" if sparse else "keyword",
     )
     if strategy == "rrf_rerank":
         from app.rag.rerank import rerank
@@ -376,6 +388,7 @@ async def hybrid_search(
         item["retrieval_strategy"] = strategy
     if detail is not None:
         detail.update(
+            **retrieval_details(rows),
             filters_applied={"companies": companies, "industries": industries,
                              "years": years, "as_of_date": cutoff},
             fallback_level=level,

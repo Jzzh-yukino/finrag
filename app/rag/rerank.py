@@ -1,4 +1,4 @@
-"""本地 cross-encoder 重排（FR-6）：bge-reranker-base（fastembed / ONNX）。
+"""本地 cross-encoder 重排（FR-6）：fastembed / ONNX 或可选 FlagEmbedding。
 
 为什么单独成模块：
 1. 重排是可选增强——模型没下载/加载失败时**必须**退回原排序，不能把
@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -20,19 +21,53 @@ log = get_logger("rerank")
 
 _encoder: Any | None = None
 _load_failed = False
+_load_lock = threading.Lock()
+_inference_lock = threading.Lock()
+
+
+class BGEReranker:
+    def __init__(self, model_name: str) -> None:
+        import torch
+        from FlagEmbedding import FlagReranker
+
+        device = get_settings().embedding_device
+        if device == "auto":
+            device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        self._inference_mode = torch.inference_mode
+        self._model = FlagReranker(
+            model_name, devices=[device], use_fp16=device.startswith("cuda"),
+        )
+
+    def rerank(self, query: str, texts: list[str]) -> list[float]:
+        with _inference_lock, self._inference_mode():
+            scores = self._model.compute_score([[query, text] for text in texts])
+        return [scores] if isinstance(scores, (int, float)) else list(scores)
 
 
 def get_reranker() -> Any | None:
     """懒加载 cross-encoder；不可用返回 None（调用方原样返回候选）。"""
+    with _load_lock:
+        return _load_reranker()
+
+
+def _load_reranker() -> Any | None:
     global _encoder, _load_failed
     if _encoder is not None or _load_failed:
         return _encoder
     settings = get_settings()
     try:
-        from fastembed.rerank.cross_encoder import TextCrossEncoder
-
         t0 = time.perf_counter()
-        _encoder = TextCrossEncoder(settings.rerank_model)
+        flag = settings.rerank_backend == "flag" or (
+            settings.rerank_backend == "auto" and "m3" in settings.rerank_model.lower()
+        )
+        if settings.embedding_mode == "mock":
+            return None
+        if flag and settings.embedding_backend == "bge_m3":
+            _encoder = BGEReranker(settings.rerank_model)
+        else:
+            from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+            _encoder = TextCrossEncoder(settings.rerank_model)
         log.info(
             "rerank.loaded",
             extra={"context": {"model": settings.rerank_model,
@@ -62,7 +97,9 @@ def rerank(
     limit = min(settings.rerank_candidates, len(rows))
     head, tail = rows[:limit], rows[limit:]
     try:
-        scores = list(encoder.rerank(query, [r["text"][:1200] for r in head]))
+        scores = [float(s) for s in encoder.rerank(query, [r["text"][:1200] for r in head])]
+        if len(scores) != len(head):
+            return rows
     except Exception as e:  # noqa: BLE001 - 推理失败降级
         log.warning("rerank.failed", extra={"context": {"reason": str(e)[:160]}})
         return rows
@@ -73,6 +110,7 @@ def rerank(
     for row, score in scored:
         item = dict(row)
         item["rerank_score"] = float(score)
+        item["via"] = [*row.get("via", []), "rerank"]
         out.append(item)
     out.extend(tail)
     return out[:top_n] if top_n else out

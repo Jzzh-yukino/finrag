@@ -69,6 +69,90 @@ ON rag.disclosure_history (document_id, revision);
 _MAX_BYTES = 80 * 1024 * 1024
 
 
+def validate_upload(filename: str, size: int | None) -> str:
+    name = Path(filename.replace("\\", "/")).name
+    if size is not None and size > _MAX_BYTES:
+        raise OverflowError("文件超过 80 MiB 上限")
+    if size == 0 or "\x00" in name or Path(name).suffix.lower() not in EXTENSIONS:
+        raise ValueError("文件为空或格式不受支持")
+    return name
+
+
+async def import_uploaded_bytes(
+    data: bytes, filename: str, metadata: dict, *, reparse: bool = False,
+) -> dict:
+    filename = validate_upload(filename, len(data))
+    meta = dict(metadata)
+    for flag in ("external_text_review", "external_vision"):
+        meta[flag] = meta.get(flag) is True
+    doc_id = hashlib.sha256(data).hexdigest()
+    return await _import_original(data, doc_id, filename, meta, reparse)
+
+
+async def list_documents(limit: int = 30, offset: int = 0, q: str | None = None) -> dict:
+    match = """WHERE strpos(lower(a.filename), lower($1)) > 0
+                  OR strpos(lower(a.company), lower($1)) > 0"""
+    term = (q or "").strip()
+    async with store.get_pool().acquire() as conn, conn.transaction(isolation="repeatable_read"):
+        total = await conn.fetchval(
+            f"SELECT count(*) FROM rag.disclosure_documents a {match}", term,
+        )
+        rows = await conn.fetch(
+            f"""WITH page AS MATERIALIZED (
+                   SELECT a.id, a.filename, a.company, a.metadata, a.parser_version,
+                          a.parse_revision, a.created_at
+                   FROM rag.disclosure_documents a {match}
+                   ORDER BY a.created_at DESC, a.id LIMIT $2 OFFSET $3
+                )
+                SELECT p.id, p.filename, p.company,
+                       coalesce(d.document_type,p.metadata->>'document_type','') AS document_type,
+                       coalesce(d.meta->>'report_year',p.metadata->>'report_year')::int
+                           AS report_year,
+                       d.filing_date, p.parser_version, p.parser_version < $4 AS needs_reparse,
+                       p.parse_revision, v.*, chunks.*,
+                       (p.metadata->'external_text_review' = 'true'::jsonb) IS TRUE
+                           AS external_text_review,
+                       (p.metadata->'external_vision' = 'true'::jsonb) IS TRUE AS external_vision,
+                       p.created_at
+                FROM page p LEFT JOIN rag.documents d ON d.disclosure_doc_id=p.id
+                CROSS JOIN LATERAL (
+                    SELECT count(*) AS values_count, count(*) FILTER (
+                        WHERE payload->'uncertain'='true'::jsonb OR coalesce(payload->>'unit','')=''
+                           OR coalesce(payload->>'scope','')=''
+                    ) AS pending_count FROM rag.disclosure_values WHERE document_id=p.id
+                ) v
+                CROSS JOIN LATERAL (
+                    SELECT count(*) AS chunks_count, count(*) FILTER (WHERE EXISTS (
+                           SELECT FROM rag.chunk_sparse_terms st WHERE st.chunk_id=c.id
+                    )) AS sparse_chunks_count FROM rag.chunks c WHERE c.document_id=p.id
+                ) chunks ORDER BY p.created_at DESC, p.id""", term, limit, offset, PARSER_VERSION,
+        )
+    return {"total": total, "limit": limit, "offset": offset, "items": [dict(r) for r in rows]}
+
+
+async def delete_document(doc_id: str) -> bool:
+    if not re.fullmatch(r"[a-f0-9]{64}", doc_id):
+        raise ValueError("需要原件 ID")
+    async with store.get_pool().acquire() as conn, conn.transaction():
+        # Match the row-lock order of reparse and manual corrections.
+        if not await conn.fetchval(
+            "SELECT id FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id,
+        ):
+            return False
+        await conn.execute("SELECT pg_advisory_xact_lock(1734439527, 1)")
+        rows = await conn.fetch(
+            """SELECT c.id FROM rag.chunks c JOIN rag.documents d USING(source)
+               WHERE d.disclosure_doc_id=$1""", doc_id,
+        )
+        if rows:
+            await store._decay_term_df(conn, [r["id"] for r in rows])
+        await conn.execute("DELETE FROM rag.disclosure_documents WHERE id=$1", doc_id)
+        await conn.execute("DELETE FROM rag.term_df WHERE df <= 0")
+        await store._refresh_corpus_stats(conn)
+    store.invalidate_company_cache()
+    return True
+
+
 async def import_directory(
     directory: Path, metadata: dict | None = None, *, reparse: bool = False,
 ) -> list[dict]:
@@ -119,17 +203,23 @@ async def reparse_stored(selection: str) -> list[dict]:
     for item in documents:
         doc_id = item["id"]
         original = await original_document(doc_id)
+        if original is None:
+            results.append({"id": doc_id, "status": "failed", "reason": "原件已删除"})
+            continue
         try:
-            result = await _import_original(original["original"], doc_id, original["filename"],
-                                            {}, True)
+            result = await _import_original(
+                original["original"], doc_id, original["filename"], {}, True, stored_only=True,
+            )
         except Exception as exc:  # noqa: BLE001 - 每份原件保留独立结果
             result = {"id": doc_id, "status": "failed", "reason": type(exc).__name__}
         results.append({"file": original["filename"], **result})
     return results
 
 
-async def _import_original(data: bytes, doc_id: str, filename: str, metadata: dict,
-                           reparse: bool) -> dict:
+async def _import_original(
+    data: bytes, doc_id: str, filename: str, metadata: dict, reparse: bool,
+    *, stored_only: bool = False,
+) -> dict:
     path = Path(filename)
     pool = store.get_pool()
     previous = await pool.fetchrow(
@@ -168,6 +258,11 @@ async def _import_original(data: bytes, doc_id: str, filename: str, metadata: di
     unresolved = []
     async with pool.acquire() as conn, conn.transaction():
         revision = 1
+        # A concurrent delete during parsing must not resurrect a stored original.
+        if stored_only and not await conn.fetchval(
+            "SELECT id FROM rag.disclosure_documents WHERE id=$1 FOR UPDATE", doc_id,
+        ):
+            raise ValueError("原件已删除")
         inserted = await conn.fetchval(
             "INSERT INTO rag.disclosure_documents "
             "(id, filename, company, metadata, original, parser_version) "

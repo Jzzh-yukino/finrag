@@ -14,16 +14,19 @@ SSE 事件契约（扁平 dict，无 data 包装——与 DataCrew 保持一致�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import date
+from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Path, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.config import get_settings
@@ -43,6 +46,7 @@ from app.infra.traces import (
 from app.infra.traces import trace_answer as _trace_answer
 from app.rag import store
 from app.rag.as_of import split_cutoff
+from app.rag.documents import catalog, jobs
 from app.rag.graph import ask, capture_partial_steps, get_rag_graph
 from app.rag.llm import get_usage, reset_usage_scope, start_usage_scope
 
@@ -94,6 +98,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             retry.cancel()
             await asyncio.gather(retry, return_exceptions=True)
             _app.state.starting_store = False
+        await jobs.drain()
         await flush_query_traces()
         obs_shutdown()
         await close_redis()
@@ -111,7 +116,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origin_list,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "X-API-Key"],
     allow_credentials=False,
 )
@@ -206,6 +211,103 @@ async def download_original(
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
                  "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
     )
+
+
+class ReindexRequest(BaseModel):
+    scope: Literal["sparse_only", "all"]
+    document_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+@app.exception_handler(jobs.JobConflict)
+async def job_conflict(_request: Request, exc: jobs.JobConflict) -> Response:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.get("/api/documents")
+async def documents(
+    limit: int = Query(default=30, ge=1, le=100), offset: int = Query(default=0, ge=0),
+    q: str | None = None, _key: str = Depends(require_api_key),
+) -> dict:
+    return await catalog.list_documents(limit, offset, q)
+
+
+@app.post("/api/documents/import", status_code=202)
+async def import_document(
+    file: UploadFile, company: Annotated[str | None, Form()] = None,
+    filing_date: Annotated[date | None, Form()] = None,
+    report_year: Annotated[int | None, Form(ge=1900, le=2099)] = None,
+    external_text_review: Annotated[bool, Form()] = False, reparse: Annotated[bool, Form()] = False,
+    _key: str = Depends(require_api_key),
+) -> dict:
+    try:
+        filename = catalog.validate_upload(file.filename or "", file.size)
+        data = await file.read(catalog._MAX_BYTES + 1)
+        catalog.validate_upload(filename, len(data))
+    except OverflowError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from None
+    metadata: dict = {"external_text_review": external_text_review, "external_vision": False}
+    if company:
+        metadata["company"] = company.strip()
+    if filing_date:
+        metadata["filing_date"] = filing_date.isoformat()
+    if report_year:
+        metadata["report_year"] = report_year
+
+    async def work(_: jobs.Progress) -> dict:
+        result = await catalog.import_uploaded_bytes(data, filename, metadata, reparse=reparse)
+        if "pending" in result:
+            result["pending_count"] = len(result.pop("pending"))
+        return result
+
+    return await jobs.submit("import", work, hashlib.sha256(data).hexdigest())
+
+
+@app.post("/api/documents/{document_id}/reparse", status_code=202)
+async def reparse_document(
+    document_id: str = Path(pattern=r"^[a-f0-9]{64}$"), _key: str = Depends(require_api_key),
+) -> dict:
+    async def work(_: jobs.Progress) -> dict:
+        results = await catalog.reparse_stored(document_id)
+        if not results or results[0]["status"] == "failed":
+            raise ValueError("重解析失败")
+        result = results[0]
+        result["pending_count"] = len(result.pop("pending", []))
+        return result
+
+    return await jobs.submit("reparse", work, document_id)
+
+
+@app.delete("/api/documents/{document_id}")
+async def delete_document(
+    document_id: str = Path(pattern=r"^[a-f0-9]{64}$"), _key: str = Depends(require_api_key),
+) -> dict:
+    if not await catalog.delete_document(document_id):
+        raise HTTPException(status_code=404, detail="找不到该版本原件")
+    return {"deleted": True, "document_id": document_id}
+
+
+@app.get("/api/documents/index-status")
+async def index_status(_key: str = Depends(require_api_key)) -> dict:
+    status = await store.get_index_status()
+    return {**status, "active_reindex_job_id": jobs.active_reindex_job_id()}
+
+
+@app.post("/api/documents/reindex", status_code=202)
+async def reindex(req: ReindexRequest, _key: str = Depends(require_api_key)) -> dict:
+    return await jobs.submit("reindex", lambda progress: store.reindex_embeddings(
+        sparse_only=req.scope == "sparse_only", document_id=req.document_id,
+        batch_size=get_settings().embedding_batch_size, on_progress=progress,
+    ), req.document_id)
+
+
+@app.get("/api/documents/jobs/{job_id}")
+async def document_job(job_id: str, _key: str = Depends(require_api_key)) -> dict:
+    job = jobs.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="未找到该任务")
+    return job
 
 
 @app.get("/api/traces/summary")

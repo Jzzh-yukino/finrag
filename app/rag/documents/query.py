@@ -874,6 +874,11 @@ def _matches_rounding(exact: Decimal, stated: str) -> bool:
     return exact.quantize(amount, rounding=ROUND_HALF_UP) == amount
 
 
+def _ambiguous_targets() -> dict:
+    gap = "问句包含多个指标或期间但运算关系不明确"
+    return _present([], gap + "，请明确所需的计算或比较方式。", missing=gap)
+
+
 async def _answer_values(question: str, documents: list[dict]) -> dict:
     if not documents:
         return _present([], "未找到与问题主体吻合的指定版本。", missing="指定版本未匹配")
@@ -893,6 +898,9 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
     question_without_source, fiscal_labels = normalize_fiscal_years(question_without_source)
     years = list(dict.fromkeys(map(int, YEAR.findall(chinese_year_to_ascii(question_without_source)))))
     operation = _operation(question_without_source)
+    # Fiscal labels and the as-of cutoff have already been resolved to target years.
+    if not operation and len(years) >= 2:
+        return _ambiguous_targets()
     disclosed_prediction = bool(
         re.search(r"预计|预期|预测|展望|预算", question)
         and re.search(r"公司|管理层|报告|披露|研报|年报|预计", question)
@@ -950,6 +958,12 @@ async def _answer_values(question: str, documents: list[dict]) -> dict:
                     and r["prediction"] == disclosed_prediction
                     for r in rows)):
         operation = ""
+    if not operation:
+        keys = {_metric_key(label) for label in metrics}
+        distinct = {k for k in keys if not any(k != other and k in other for other in keys)}
+        if len(distinct) >= 2:
+            return _ambiguous_targets()
+        metrics = [label for label in metrics if _metric_key(label) in distinct]
     scope = _scope(question_without_source, metrics)
     granularity = _granularity(question_without_source)
     period_label = _display_period(year, granularity)

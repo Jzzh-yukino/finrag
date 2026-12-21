@@ -299,7 +299,11 @@ async def test_direct_explanation_intent_traditional_terms_and_neighbor_stitch(m
 
     assert assistance.narrative_intent("AMD管理层对2024财年 Gaming 分部收入同比变化的直接解释是什么？") == "pure"
     weights = await keyword_weights("营销服务收入变动")
-    assert "營銷" in weights and "服務" in weights and "變動" in weights
+    # ADR-21 removes hand-translated query expansion. BM25 keeps the input script.
+    assert {"营销", "服务", "变动"} <= weights.keys()
+    assert "營銷" not in weights
+    traditional = await keyword_weights("營銷服務收入變動")
+    assert {"營銷", "服務", "變動"} <= traditional.keys()
 
     monkeypatch.setattr(
         graph.store,

@@ -8,7 +8,6 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 
-import numpy as np
 from asyncpg import Connection
 
 from app.rag import store
@@ -135,9 +134,9 @@ async def sync_disclosure(conn: Connection, doc_id: str) -> None:
             "accounting_kind": kind, "is_restated": restated, "is_forecast": row["prediction"],
             "uncertain": uncertain or period == "unknown", "location": row["location"],
         })
-    vectors = await asyncio.to_thread(get_embedder().embed, [c.text for c in chunks]) if chunks else np.empty(0)
+    encoded = await asyncio.to_thread(lambda: get_embedder().encode([c.text for c in chunks]))
     await store.write_facts(conn, source, facts)
     count = await conn.fetchval("SELECT count(*) FROM rag.facts WHERE source=$1", source)
     if count != len(facts):
         raise ValueError("披露事实未完整写入")
-    await store.write_chunks(conn, source, chunks, vectors)
+    await store.write_chunks(conn, source, chunks, encoded.dense, encoded.sparse)

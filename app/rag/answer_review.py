@@ -55,6 +55,14 @@ _REVIEW_INSTRUCTIONS = (
     "判 missing 或 contradicted。可以用有据的操作数复算差额。"
     "标题、过渡语、问题复述和删改说明给 non_claim。不要生成答案。"
     '只输出 JSON 对象，coverage 取 "complete"、"partial"、"none"，'
+    'answer_stance 表示草稿的作答立场，正常作答为 "answered"。'
+    '无论语种，若结论是证据缺失、无法确定或无法给出所问数值或原因，'
+    '包括对“能否给出…？”等可行性问题回答不能或无法，'
+    '必须设 answer_stance="declined_missing_evidence"，coverage 只能为 "partial" 或'
+    ' "none"，严禁 "complete"，且 answers=[]。'
+    '对来自表格的每项数值论断，逐词核对该数字所在行的完整表项标签及归属、口径限定词，'
+    '包括归母与含少数股东损益（非控制性权益）、合并与母公司、持续经营与终止经营、'
+    '重述或更正后与原始披露、扣非与未扣非。限定词不符或误引相邻行必须判 contradicted。'
     '衡量受支持的陈述实际回答了多少用户问题。checks 必须覆盖每个编号，'
     '每项含 id（整数）、decision（supported/contradicted/missing/non_claim）、'
     'citations（字符串数组，例如 ["c1"]）和 reason（简短理由）。'
@@ -99,6 +107,7 @@ class ReviewCheck(ReviewConflict):
 
 
 class ReviewPayload(_StrictModel):
+    answer_stance: Literal["answered", "declined_missing_evidence"] = "answered"
     # DeepSeek 偶尔回显 response_format.type。只接受这一固定值，其他额外字段仍拒绝。
     type: Literal["json_object"] = "json_object"
     coverage: Literal["complete", "partial", "none"]
@@ -152,6 +161,7 @@ class DraftReview:
     missing_slot: MissingSlot | None = None
     non_claims: int = 0
     budget: ReviewBudget | None = None
+    answer_stance: str = "answered"
 
     @property
     def publishable(self) -> bool:
@@ -188,6 +198,8 @@ def _normalize_review_payload(raw_json: str) -> object:
         return data
     # DeepSeek occasionally echoes input-only field `previously_supported` back in its JSON.
     data.pop("previously_supported", None)
+    if data.get("answer_stance") is None:
+        data["answer_stance"] = "answered"
     if data.get("failure_class") == "":
         data["failure_class"] = None
     for list_key in ("answers", "previous_conflicts"):
@@ -274,7 +286,8 @@ async def _review_once(question: str, draft: str, chunks: list[dict],
         "question": question,
         "statements": [{"id": i, "text": part} for i, part in enumerate(statements, 1)],
         "evidence": [
-            {k: c[k] for k in ("citation_id", "source", "section_path", "text", "sql_rank") if k in c}
+            {k: c[k] for k in ("citation_id", "source", "section_path", "kind", "text", "sql_rank")
+             if k in c}
             for c in chunks
         ],
     }
@@ -385,13 +398,16 @@ async def _review_once(question: str, draft: str, chunks: list[dict],
             raise ValueError("invalid review conflict")
         withdrawn.add(conflict.id)
     coverage = result.coverage
-    if coverage == "complete" and not _answers_target(targets, supported, question):
+    declined = result.answer_stance == "declined_missing_evidence"
+    if coverage == "complete" and (declined or not _answers_target(targets, supported, question)):
         coverage = "partial" if supported else "none"
     failure = result.failure_class
+    if declined and failure is None:
+        failure = "evidence_gap"
     if not failure and (issues or coverage != "complete" or withdrawn):
         failure = "generation_error"
     return DraftReview(coverage, list(supported.values()), issues, withdrawn,
-                       failure, result.missing_slot, non_claims)
+                       failure, result.missing_slot, non_claims, answer_stance=result.answer_stance)
 
 
 def _answers_target(answers: object, supported: dict[int, str], question: str) -> bool:
@@ -580,6 +596,7 @@ def _review_result(
             **diagnostics,
             "revision_attempts": attempts, "initial_publishable": initial_publishable,
             "coverage": review.coverage if review else "none",
+            "answer_stance": review.answer_stance if review else "answered",
             "revised": bool(attempts),
             "verdict_count": len(result["verdicts"]),
             "failure_class": failure or ("generation_error" if attempts else None),

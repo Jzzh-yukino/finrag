@@ -35,7 +35,14 @@ from app.rag.planner import (
     should_use_planner,
     update_plan_step,
 )
-from app.rag.retrieve import fusion_strategy, hybrid_search, mentioned, prose_first, query_years
+from app.rag.retrieve import (
+    fusion_strategy,
+    hybrid_search,
+    mentioned,
+    prose_first,
+    query_years,
+    retrieval_details,
+)
 from app.rag.verdicts import structured_verdicts
 
 log = get_logger("graph")
@@ -218,16 +225,15 @@ async def retrieve(state: RAGState) -> dict:
         "score": float(row.get("score", 0)),
         "via": list(row.get("via", [])),
         "anchor_hit": bool(row.get("anchor_hit")),
+        **({"rerank_score": float(row["rerank_score"])} if "rerank_score" in row else {}),
     } for row in rows]
+    detail.update(retrieval_details(items))
     out: dict = {
         "retrieved": rows, "re_retrieve_count": 0, "new_evidence_count": 0,
         "trace": [_step(
             "retrieve", started, n=len(rows),
             strategy=first.get("retrieval_strategy", fusion_strategy()),
             anchor=first.get("anchor"),
-            vector_hits=sum("vector" in item["via"] for item in items),
-            keyword_hits=sum("keyword" in item["via"] for item in items),
-            both_hits=sum({"vector", "keyword"}.issubset(item["via"]) for item in items),
             items=items, **detail,
         )],
     }
@@ -330,7 +336,7 @@ async def _search_scoped_documents(
     narrative: bool = False,
 ) -> list[dict]:
     """Run hybrid retrieval strictly scoped to selected authorized document IDs."""
-    terms = english_search_terms(query)
+    terms = english_search_terms(query) if get_settings().lexical_mode == "bm25" else []
     if terms:
         detail["english_search_terms"] = terms
     if len(allowed_doc_ids) == 1:
@@ -359,7 +365,8 @@ async def _search_scoped_documents(
                 f"{row.get('section_path', '')} {row.get('text', '')[:180]}"
             ):
                 row["score"] = float(row.get("score", 0.0)) * 1.25
-        rows.sort(key=lambda r: float(r.get("score", 0.0)), reverse=True)
+        if not any("rerank_score" in r for r in rows):
+            rows.sort(key=lambda r: float(r.get("score", 0.0)), reverse=True)
         selected = prose_first(rows, narrative_k, detail)
         return await _stitch_narrative_neighbors(selected)
     sub_details: list[dict] = [{} for _ in allowed_doc_ids]
@@ -383,7 +390,9 @@ async def _search_scoped_documents(
             if key not in seen:
                 seen.add(key)
                 merged.append(row)
-    merged.sort(key=lambda r: float(r.get("score", 0.0)), reverse=True)
+    merged.sort(key=lambda r: (
+        "rerank_score" in r, float(r.get("rerank_score", r.get("score", 0.0))),
+    ), reverse=True)
     rows = merged[:top_k]
     for i, item in enumerate(rows, 1):
         item["citation_id"] = f"c{i}"
@@ -739,7 +748,9 @@ async def disclosure_fallback_rag(state: RAGState) -> dict:
         "score": float(row.get("score", 0)),
         "via": list(row.get("via", [])),
         "anchor_hit": bool(row.get("anchor_hit")),
+        **({"rerank_score": float(row["rerank_score"])} if "rerank_score" in row else {}),
     } for row in safe_rows]
+    detail.update(retrieval_details(items))
     return {
         "status": "running",
         "refusal_reason": "",
@@ -764,9 +775,6 @@ async def disclosure_fallback_rag(state: RAGState) -> dict:
             n=len(safe_rows),
             retrieval_strategy=first.get("retrieval_strategy", fusion_strategy()),
             strategy=first.get("retrieval_strategy", fusion_strategy()),
-            vector_hits=sum("vector" in item["via"] for item in items),
-            keyword_hits=sum("keyword" in item["via"] for item in items),
-            both_hits=sum({"vector", "keyword"}.issubset(item["via"]) for item in items),
             items=items,
             **detail,
         )],

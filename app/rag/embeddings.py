@@ -1,4 +1,4 @@
-"""Embedding 客户端：本地 ONNX 模型 + 确定性 mock 兜底。
+"""Embedding 客户端：本地 ONNX、可选 BGE-M3 和确定性 mock。
 
 设计决策（ADR-02）：
 - 用 fastembed 跑 bge-small-zh-v1.5（ONNX Runtime），不用 torch：
@@ -12,7 +12,11 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
+import threading
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
@@ -20,8 +24,19 @@ import numpy as np
 from app.core.config import get_settings
 
 
+@dataclass(frozen=True)
+class EncodeResult:
+    dense: np.ndarray
+    sparse: list[dict[int, float]] | None = None
+
+
 class Embedder(Protocol):
     dim: int
+    backend: str
+    model_name: str
+    supports_sparse: bool
+
+    def encode(self, texts: list[str], *, return_sparse: bool = True) -> EncodeResult: ...
 
     def embed(self, texts: list[str]) -> np.ndarray:
         """返回 (n, dim) 的 float32 归一化矩阵。"""
@@ -31,10 +46,14 @@ class Embedder(Protocol):
 class LocalEmbedder:
     """fastembed 本地模型。首次使用会下载模型（走 HF 镜像/代理）。"""
 
+    backend = "fastembed"
+    supports_sparse = False
+
     def __init__(self, model_name: str, dim: int) -> None:
         from fastembed import TextEmbedding  # 延迟导入：mock 模式不装也能跑
 
         self._model = TextEmbedding(model_name=model_name)
+        self.model_name = model_name
         self.dim = dim
         # 启动即校验维度：模型换了 dim 没改，pgvector 建列会静默出错
         probe = self.embed(["维度自检"])
@@ -45,7 +64,12 @@ class LocalEmbedder:
                 "换模型必须同步改配置里的 embedding_dim"
             )
 
+    def encode(self, texts: list[str], *, return_sparse: bool = True) -> EncodeResult:
+        return EncodeResult(self.embed(texts))
+
     def embed(self, texts: list[str]) -> np.ndarray:
+        if not texts:
+            return np.empty((0, self.dim), dtype=np.float32)
         vectors = list(self._model.embed(texts))
         arr = np.asarray(vectors, dtype=np.float32)
         return _l2_normalize(arr)
@@ -64,8 +88,24 @@ class MockEmbedder:
     映射到 [-1, 1] 后分量同量级，向量在高维球面上均匀铺开。
     """
 
+    backend = "mock"
+    model_name = "sha256"
+    supports_sparse = True
+
     def __init__(self, dim: int) -> None:
         self.dim = dim
+
+    def encode(self, texts: list[str], *, return_sparse: bool = True) -> EncodeResult:
+        sparse = None
+        if return_sparse:
+            sparse = []
+            for text in texts:
+                tokens = re.findall(r"[a-z0-9]+|\w", text.casefold())
+                sparse.append({
+                    int.from_bytes(hashlib.sha256(t.encode()).digest()[:4], "big") & 0x7FFFFFFF: 1.0
+                    for t in tokens
+                })
+        return EncodeResult(self.embed(texts), sparse)
 
     def embed(self, texts: list[str]) -> np.ndarray:
         rows = []
@@ -76,7 +116,7 @@ class MockEmbedder:
             ints = struct.unpack("<" + "I" * self.dim, filler)
             # uint32 -> [-1, 1)：除以 2^32 映射到 [0,1)，再平移
             rows.append([(v / 4294967296.0) * 2.0 - 1.0 for v in ints])
-        arr = np.asarray(rows, dtype=np.float32)
+        arr = np.asarray(rows, dtype=np.float32).reshape(len(texts), self.dim)
         return _l2_normalize(arr)
 
 
@@ -94,18 +134,94 @@ def _l2_normalize(arr: np.ndarray) -> np.ndarray:
     return (arr.astype(np.float64) / norms).astype(np.float32)
 
 
+_inference_lock = threading.Lock()
+_load_lock = threading.Lock()
+
+
+class BGEM3Embedder:
+    backend = "bge_m3"
+    supports_sparse = True
+
+    def __init__(
+        self, model_name: str = "BAAI/bge-m3", dim: int = 1024, *, device: str = "auto",
+        fp16: bool = True, batch_size: int = 64,
+    ) -> None:
+        import torch
+        from FlagEmbedding import BGEM3FlagModel
+
+        self.model_name = model_name
+        self.dim = dim
+        self.batch_size = batch_size
+        if device == "auto":
+            device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        self.device = device
+        self.fp16 = fp16 and device.startswith("cuda")
+        self._inference_mode = torch.inference_mode
+        path = model_name
+        if not Path(path).is_dir():
+            try:
+                from huggingface_hub import snapshot_download
+            except ImportError:
+                pass
+            else:
+                path = snapshot_download(
+                    model_name, ignore_patterns=["onnx/*", "*.onnx*", "imgs/*"],
+                )
+        self._model = BGEM3FlagModel(path, devices=[device], use_fp16=self.fp16)
+        self.embed(["维度自检"])
+
+    def embed(self, texts: list[str]) -> np.ndarray:
+        return self.encode(texts, return_sparse=False).dense
+
+    def encode(self, texts: list[str], *, return_sparse: bool = True) -> EncodeResult:
+        if not texts:
+            return EncodeResult(np.empty((0, self.dim), np.float32), [] if return_sparse else None)
+        with _inference_lock, self._inference_mode():
+            result = self._model.encode(
+                texts, batch_size=self.batch_size, return_dense=True,
+                return_sparse=return_sparse, return_colbert_vecs=False,
+            )
+        dense = np.asarray(result["dense_vecs"], dtype=np.float32)
+        if dense.shape != (len(texts), self.dim):
+            raise ValueError(f"embedding 维度不匹配：配置 {self.dim}，实际 {dense.shape}")
+        if not np.isfinite(dense).all() or (np.linalg.norm(dense, axis=1) == 0).any():
+            raise ValueError("BGE-M3 returned invalid vectors")
+        sparse = None
+        if return_sparse:
+            sparse = [
+                {int(k): float(v) for k, v in weights.items() if float(v) > 0}
+                for weights in result["lexical_weights"]
+            ]
+            if len(sparse) != len(texts):
+                raise ValueError("BGE-M3 returned incomplete lexical weights")
+        return EncodeResult(_l2_normalize(dense), sparse)
+
+
 _embedder_singleton: Embedder | None = None
+
+
+def reset_embedder() -> None:
+    global _embedder_singleton
+    with _load_lock:
+        _embedder_singleton = None
 
 
 def get_embedder() -> Embedder:
     """按配置返回 embedder，进程内单例（模型只加载一次，加载要几秒）。"""
     global _embedder_singleton
-    if _embedder_singleton is None:
+    with _load_lock:
+        if _embedder_singleton is not None:
+            return _embedder_singleton
         settings = get_settings()
         if settings.embedding_mode == "mock":
             _embedder_singleton = MockEmbedder(dim=settings.embedding_dim)
+        elif settings.embedding_backend == "bge_m3":
+            _embedder_singleton = BGEM3Embedder(
+                settings.embedding_model, settings.embedding_dim, device=settings.embedding_device,
+                fp16=settings.embedding_fp16, batch_size=settings.embedding_batch_size,
+            )
         else:
             _embedder_singleton = LocalEmbedder(
                 model_name=settings.embedding_model, dim=settings.embedding_dim
             )
-    return _embedder_singleton
+        return _embedder_singleton

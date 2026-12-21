@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections import Counter
@@ -27,6 +28,7 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.rag.accounting_ontology import accounting_kind
 from app.rag.chunker import Chunk
+from app.rag.embeddings import MockEmbedder, get_embedder
 from app.rag.units import normalize_fact
 
 if TYPE_CHECKING:
@@ -138,6 +140,22 @@ CREATE TABLE IF NOT EXISTS rag.chunk_terms (
     PRIMARY KEY (chunk_id, term)
 );
 CREATE INDEX IF NOT EXISTS chunk_terms_term_idx ON rag.chunk_terms(term);
+CREATE TABLE IF NOT EXISTS rag.chunk_sparse_terms (
+    chunk_id BIGINT NOT NULL REFERENCES rag.chunks(id) ON DELETE CASCADE,
+    token_id INTEGER NOT NULL,
+    weight REAL NOT NULL,
+    PRIMARY KEY (chunk_id, token_id)
+);
+CREATE INDEX IF NOT EXISTS chunk_sparse_token_chunk_weight_idx
+    ON rag.chunk_sparse_terms (token_id, chunk_id) INCLUDE (weight);
+CREATE TABLE IF NOT EXISTS rag.index_meta (
+    id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    embedding_backend TEXT NOT NULL DEFAULT '',
+    embedding_model TEXT NOT NULL DEFAULT '',
+    embedding_dim INTEGER NOT NULL DEFAULT 0,
+    sparse_model TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE INDEX IF NOT EXISTS chunk_terms_term_chunk_tf_idx
     ON rag.chunk_terms(term, chunk_id) INCLUDE (tf);
 
@@ -229,6 +247,7 @@ async def _ensure_hnsw_opclass(conn: asyncpg.Connection) -> None:
 
 async def init_store(
     dsn: str | None = None, *,
+    allow_dimension_mismatch: bool = False,
     connection_check: Callable[[asyncpg.Connection], Awaitable[None]] | None = None,
 ) -> asyncpg.Pool:
     """建 schema（幂等）并返回连接池。
@@ -259,27 +278,15 @@ async def init_store(
         )
         # HNSW 索引条件建/纠（在连接内：需要 conn；逻辑见 _ensure_hnsw_opclass）
         await _ensure_hnsw_opclass(conn)
-        # 列宽自检（最终审查修复）：CREATE TABLE IF NOT EXISTS 不会给旧库改列宽，
-        # 换 embedding_dim 后旧 chunks 表还是老宽度，第一次 INSERT 才被 pgvector
-        # 用一句 expected 256 dimensions, not 512 打脸。这里启动时就给干净报错。
-        col = await conn.fetchval(
-            "SELECT format_type(a.atttypid, a.atttypmod) "
-            "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
-            "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            + "WHERE n.nspname = 'rag' AND c.relname = 'chunks' "
-            + "AND a.attname = 'embedding'"
-        )
-        if col:
-            m = re.search(r"vector.(\d+).", col)
-            if m and int(m.group(1)) != settings.embedding_dim:
-                db_dim = int(m.group(1))
-                raise ValueError(
-                    "rag.chunks.embedding 列宽 " + str(db_dim)
-                    + " 与配置 embedding_dim=" + str(settings.embedding_dim)
-                    + " 不一致：换模型/改维度需要先迁移旧列（ALTER TABLE rag.chunks "
-                    + "ALTER COLUMN embedding TYPE vector(" + str(settings.embedding_dim)
-                    + ") 并重建 HNSW 索引），否则要到第一次 INSERT 才报错"
-                )
+        dim = await _db_dimension(conn)
+        if dim != settings.embedding_dim and not allow_dimension_mismatch:
+            raise ValueError(
+                f"rag.chunks.embedding 列宽 {dim} 与配置 embedding_dim={settings.embedding_dim} "
+                "不一致，请先运行 python -m app.rag --reindex-embeddings"
+            )
+        identity = await _indexed_identity(conn)
+        if identity and identity != _index_identity():
+            log.warning("store.embedding_model_mismatch")
     log.info("store.ready", extra={"context": {"dim": settings.embedding_dim}})
     return _pool
 
@@ -448,28 +455,84 @@ async def chunks_for_source(source: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def upsert_chunks(chunks: list[Chunk], vectors: np.ndarray) -> int:
+async def _db_dimension(conn: asyncpg.Connection) -> int:
+    return await conn.fetchval(
+        """SELECT atttypmod FROM pg_attribute
+           WHERE attrelid='rag.chunks'::regclass AND attname='embedding'"""
+    )
+
+
+async def _indexed_identity(conn: asyncpg.Connection) -> tuple[str, str, int] | None:
+    row = await conn.fetchrow(
+        "SELECT embedding_backend, embedding_model, embedding_dim FROM rag.index_meta WHERE id=1"
+    )
+    return tuple(row) if row and row["embedding_model"] else None
+
+
+def _index_identity() -> tuple[str, str, int]:
+    settings = get_settings()
+    if settings.embedding_mode == "mock":
+        return MockEmbedder.backend, MockEmbedder.model_name, settings.embedding_dim
+    return settings.embedding_backend, settings.embedding_model, settings.embedding_dim
+
+
+async def _set_index_meta(
+    conn: asyncpg.Connection, sparse: bool, *, known_dense: bool = True,
+) -> None:
+    backend, model, dim = _index_identity()
+    # A partial write cannot certify dense vectors inherited from an unversioned database.
+    sparse_model = model if sparse else ""
+    if not known_dense:
+        backend, model, dim = "", "", 0
+    await conn.execute(
+        """INSERT INTO rag.index_meta
+               (embedding_backend, embedding_model, embedding_dim, sparse_model)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (id) DO UPDATE SET embedding_backend=EXCLUDED.embedding_backend,
+               embedding_model=EXCLUDED.embedding_model, embedding_dim=EXCLUDED.embedding_dim,
+               sparse_model=EXCLUDED.sparse_model, updated_at=now()""",
+        backend, model, dim, sparse_model,
+    )
+
+
+async def _copy_sparse(
+    conn: asyncpg.Connection, ids: list[int], weights: list[dict[int, float]],
+) -> None:
+    await conn.copy_records_to_table(
+        "chunk_sparse_terms", schema_name="rag", columns=("chunk_id", "token_id", "weight"),
+        records=((cid, token, weight) for cid, row in zip(ids, weights, strict=True)
+                 for token, weight in row.items() if weight > 0),
+    )
+
+
+async def upsert_chunks(
+    chunks: list[Chunk], vectors: np.ndarray, sparse_weights: list[dict[int, float]] | None = None,
+) -> int:
     """批量写入块。先删旧块再插（文档重建时不留孤儿），同步维护词法索引。
 
     FR-4：写块同时更新 `chunk_terms`（chunk→term tf）与 `term_df`（全局 df），
     查询时只查倒排索引，不再对 chunks 全表 ILIKE。删除旧块前先扣减旧词频，
     否则重灌同一篇会让 df 越来越大（IDF 失真、热门词被过度惩罚）。
     """
-    if len(chunks) != len(vectors):
+    if len(chunks) != len(vectors) or (
+        sparse_weights is not None and len(chunks) != len(sparse_weights)
+    ):
         raise ValueError("chunks 与 vectors 数量不一致")
     if not chunks:
         return 0
     async with get_pool().acquire() as conn, conn.transaction():
-        await write_chunks(conn, chunks[0].source, chunks, vectors)
+        await write_chunks(conn, chunks[0].source, chunks, vectors, sparse_weights)
     log.info("chunks.upserted", extra={"context": {"source": chunks[0].source, "n": len(chunks)}})
     return len(chunks)
 
 
 async def write_chunks(
     conn: asyncpg.Connection, source: str, chunks: list[Chunk], vectors: np.ndarray,
+    sparse_weights: list[dict[int, float]] | None = None,
 ) -> None:
     """Replace a complete snapshot, including a reparse that yielded no usable chunks."""
-    if len(chunks) != len(vectors) or any(c.source != source for c in chunks):
+    if (len(chunks) != len(vectors) or any(c.source != source for c in chunks)
+            or (sparse_weights is not None and len(sparse_weights) != len(chunks))):
         raise ValueError("invalid chunk snapshot")
     # Both disclosure and synthetic snapshots take the same transaction lock
     # before touching postings, term_df and the singleton corpus_stats row.
@@ -481,6 +544,12 @@ async def write_chunks(
         await _decay_term_df(conn, old_ids)
     await conn.execute("DELETE FROM rag.chunks WHERE source = $1", source)
     if chunks:
+        identity = await _indexed_identity(conn)
+        consistent = identity == _index_identity() or not await conn.fetchval(
+            "SELECT EXISTS(SELECT FROM rag.chunks)"
+        )
+        if identity and not consistent:
+            raise ValueError("已有向量模型与配置不一致，请先全量重建索引")
         ids: dict[int, int] = {}
         # One server-side insert per batch. RETURNING binds lexical postings to exact IDs.
         for offset in range(0, len(chunks), 512):
@@ -508,7 +577,11 @@ async def write_chunks(
             ids.update({r["chunk_index"]: r["id"] for r in inserted})
         if len(ids) != len(chunks):
             raise ValueError("检索块未完整写入")
-        await _index_chunk_terms(conn, [ids[c.chunk_index] for c in chunks], chunks)
+        ordered = [ids[c.chunk_index] for c in chunks]
+        await _index_chunk_terms(conn, ordered, chunks)
+        if sparse_weights is not None:
+            await _copy_sparse(conn, ordered, sparse_weights)
+        await _set_index_meta(conn, sparse_weights is not None, known_dense=consistent)
     await _refresh_corpus_stats(conn)
     await conn.execute("DELETE FROM rag.term_df WHERE df <= 0")
 
@@ -580,8 +653,10 @@ async def _refresh_corpus_stats(conn) -> None:
 async def reset_lexical_index() -> None:
     """清空词法索引（评测/测试 TRUNCATE 文档后必须调用，否则 df 是脏的）。"""
     pool = get_pool()
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(1734439527, 1)")
         await conn.execute("TRUNCATE rag.chunk_terms")
+        await conn.execute("TRUNCATE rag.chunk_sparse_terms")
         await conn.execute("TRUNCATE rag.term_df")
         await conn.execute("TRUNCATE rag.corpus_stats")
         await conn.execute(
@@ -722,6 +797,41 @@ async def vector_search(
     async with get_pool().acquire() as conn, conn.transaction():
         await conn.execute(f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}")
         rows = await conn.fetch(sql, _vec_literal(query_vec), top_k, *filter_params)
+    return _search_hits(rows)
+
+
+async def sparse_search(
+    query_weights: dict[int, float], top_k: int, industry: str | None = None,
+    *, as_of_date: date | None = None, industries: list[str] | None = None,
+    document_id: str | None = None, company: str | None = None, years: list[int] | None = None,
+    prose_only: bool = False,
+) -> list[dict]:
+    if not query_weights or top_k <= 0:
+        return []
+    where_sql, params = _build_search_filters(
+        selected=industries or ([industry] if industry else None), as_of_date=as_of_date,
+        document_id=document_id, company=company, years=years, prose_only=prose_only, start_idx=4,
+    )
+    candidates = ""
+    query = "unnest($1::int[], $2::real[]) AS q(token_id, weight)"
+    postings = f"{query} JOIN rag.chunk_sparse_terms st ON st.token_id=q.token_id"
+    if where_sql:
+        candidates = f"""candidates AS MATERIALIZED (
+            SELECT c.id FROM rag.chunks c {_SEARCH_JOINS} {where_sql}
+        ),"""
+        postings = f"""candidates ca JOIN rag.chunk_sparse_terms st ON st.chunk_id=ca.id
+                       JOIN {query} ON q.token_id=st.token_id"""
+    rows = await get_pool().fetch(
+        f"""WITH {candidates} scored AS (
+                SELECT st.chunk_id, SUM(q.weight * st.weight) AS score
+                FROM {postings} GROUP BY st.chunk_id
+                ORDER BY score DESC, st.chunk_id LIMIT $3
+            )
+            SELECT {_SEARCH_FIELDS}, s.score
+            FROM scored s JOIN rag.chunks c ON c.id=s.chunk_id {_SEARCH_JOINS}
+            ORDER BY s.score DESC, s.chunk_id""",
+        list(query_weights), list(query_weights.values()), top_k, *params,
+    )
     return _search_hits(rows)
 
 
@@ -1049,3 +1159,124 @@ def lexical_weights(query: str, aliases: dict[str, str], weights: dict[str, floa
         # unrelated company's chunk outrank the explicitly requested company.
         result[term] = max(float(weights.get(term, 1.0)), float(boost))
     return result
+
+
+async def get_index_status() -> dict:
+    from app.rag.documents.catalog import PARSER_VERSION
+
+    settings = get_settings()
+    async with get_pool().acquire() as conn, conn.transaction(isolation="repeatable_read"):
+        db_dim = await _db_dimension(conn)
+        meta = await conn.fetchrow("SELECT * FROM rag.index_meta WHERE id=1") or {}
+        counts = await conn.fetchrow(
+            """SELECT (SELECT count(*) FROM rag.documents) AS total_documents,
+                count(*) AS disclosure_documents,
+                count(*) FILTER (WHERE parser_version < $1) AS outdated_parser_docs,
+                (SELECT count(*) FROM rag.chunks) AS total_chunks,
+                (SELECT count(DISTINCT chunk_id) FROM rag.chunk_terms) AS bm25_chunks,
+                (SELECT count(DISTINCT chunk_id) FROM rag.chunk_sparse_terms) AS sparse_chunks
+               FROM rag.disclosure_documents""", PARSER_VERSION,
+        )
+    reasons = []
+    backend, model, dim = _index_identity()
+    if db_dim != dim:
+        reasons.append("数据库向量维度与配置不一致")
+    if counts["total_chunks"]:
+        if (meta.get("embedding_backend"), meta.get("embedding_model"),
+                meta.get("embedding_dim")) != (backend, model, dim):
+            reasons.append("向量模型元数据缺失或与当前配置不一致")
+        if counts["bm25_chunks"] != counts["total_chunks"]:
+            reasons.append("BM25 未覆盖全部块")
+        if settings.lexical_mode == "bge_m3_sparse":
+            if meta.get("sparse_model") != model:
+                reasons.append("稀疏索引模型与配置不一致")
+            if counts["sparse_chunks"] != counts["total_chunks"]:
+                reasons.append("稀疏索引未覆盖全部块")
+    return {
+        "embedding_mode": settings.embedding_mode, "embedding_backend": settings.embedding_backend,
+        "embedding_model": settings.embedding_model, "embedding_dim": dim,
+        "db_embedding_dim": db_dim, "indexed_embedding_backend": meta.get("embedding_backend", ""),
+        "indexed_embedding_model": meta.get("embedding_model", ""),
+        "indexed_sparse_model": meta.get("sparse_model", ""), "lexical_mode": settings.lexical_mode,
+        "rerank_model": settings.rerank_model, "parser_version": PARSER_VERSION, **counts,
+        "index_consistent": not reasons, "inconsistency_reasons": reasons,
+        "active_reindex_job_id": None,
+    }
+
+
+async def reindex_embeddings(
+    *, batch_size: int = 64, sparse_only: bool = False, document_id: str | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> dict:
+    """Rebuild from stored text. Roll back DDL and all postings together on failure."""
+    if batch_size < 1:
+        raise ValueError("batch_size 必须为正数")
+    embedder = await asyncio.to_thread(get_embedder)
+    if sparse_only and not embedder.supports_sparse:
+        raise ValueError("当前模型不支持稀疏索引")
+    identity = _index_identity()
+    if (embedder.backend, embedder.model_name, embedder.dim) != identity:
+        raise ValueError("模型实例与当前配置不一致")
+    dim = embedder.dim
+    partial = sparse_only or document_id is not None
+    async with get_pool().acquire() as conn:
+        await conn.execute("SELECT pg_advisory_lock(1734439527, 2)")
+        try:
+            async with conn.transaction():
+                # Serialize with imports, corrections and deletes for a stable id cursor.
+                await conn.execute("SELECT pg_advisory_xact_lock(1734439527, 1)")
+                old_dim = await _db_dimension(conn)
+                current = await _indexed_identity(conn)
+                if partial and (old_dim != dim or (current and current != identity)):
+                    raise ValueError("更换向量模型或维度必须全量重建")
+                if not partial:
+                    await conn.execute("DROP INDEX IF EXISTS rag.chunks_embedding_hnsw")
+                    if old_dim != dim:
+                        await conn.execute(
+                            "ALTER TABLE rag.chunks ALTER COLUMN embedding "
+                            f"TYPE vector({dim}) USING NULL"
+                        )
+                total = await conn.fetchval(
+                    "SELECT count(*) FROM rag.chunks WHERE $1::text IS NULL OR document_id=$1",
+                    document_id,
+                )
+                if document_id is not None and not total:
+                    raise ValueError("指定文档没有可重建的块")
+                processed = cursor = 0
+                if on_progress:
+                    on_progress(0, total)
+                while processed < total:
+                    rows = await conn.fetch(
+                        """SELECT id, text FROM rag.chunks WHERE id > $1
+                           AND ($2::text IS NULL OR document_id=$2) ORDER BY id LIMIT $3""",
+                        cursor, document_id, batch_size,
+                    )
+                    ids = [r["id"] for r in rows]
+                    encoded = await asyncio.to_thread(embedder.encode, [r["text"] for r in rows])
+                    if not sparse_only:
+                        await conn.execute(
+                            """UPDATE rag.chunks c SET embedding=v.vec::vector
+                               FROM unnest($1::bigint[], $2::text[]) AS v(id, vec)
+                               WHERE c.id=v.id""", ids, [_vec_literal(v) for v in encoded.dense],
+                        )
+                    await conn.execute(
+                        "DELETE FROM rag.chunk_sparse_terms WHERE chunk_id=ANY($1::bigint[])", ids,
+                    )
+                    if encoded.sparse is not None:
+                        await _copy_sparse(conn, ids, encoded.sparse)
+                    elif embedder.supports_sparse:
+                        raise ValueError("模型缺少稀疏权重")
+                    processed += len(rows)
+                    cursor = ids[-1]
+                    if on_progress:
+                        on_progress(processed, total)
+                if not partial:
+                    await _ensure_hnsw_opclass(conn)
+                await conn.execute("ANALYZE rag.chunks; ANALYZE rag.chunk_sparse_terms")
+                await _set_index_meta(
+                    conn, embedder.supports_sparse, known_dense=not partial or current is not None,
+                )
+        finally:
+            await conn.execute("SELECT pg_advisory_unlock(1734439527, 2)")
+    return {"processed": processed, "total": total, "sparse_only": sparse_only,
+            "document_id": document_id}
