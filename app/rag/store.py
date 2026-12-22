@@ -1346,6 +1346,10 @@ async def reindex_embeddings(
                 await _set_index_meta(
                     conn, embedder.supports_sparse, known_dense=not partial or current is not None,
                 )
+            if not partial and old_dim != dim and _pool is not None:
+                # Refresh pooled connections so cached prepared statements do not fail
+                # with InvalidCachedStatementError after ALTER COLUMN embedding TYPE.
+                await _pool.expire_connections()
         finally:
             await conn.execute(
                 "DROP TABLE IF EXISTS _reindex_vecs; DROP TABLE IF EXISTS _reindex_sparse"

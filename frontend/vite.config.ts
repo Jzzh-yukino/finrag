@@ -15,7 +15,7 @@ export default defineConfig({
     proxy: {
       '/ask': { target: 'http://127.0.0.1:8001', changeOrigin: true },
       '/health': { target: 'http://127.0.0.1:8001', changeOrigin: true },
-      '/documents': { target: 'http://127.0.0.1:8001', changeOrigin: true },
+      '^/documents/[a-f0-9]{64}/original$': { target: 'http://127.0.0.1:8001', changeOrigin: true },
       '/api': { target: 'http://127.0.0.1:8001', changeOrigin: true },
     },
   },

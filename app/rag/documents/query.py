@@ -362,7 +362,7 @@ def _operation(question: str) -> str:
         q,
     ):
         return "subtract"
-    if re.search(r"差额|相差|差多少", q):
+    if re.search(r"差额|相差|差多少|之差", q):
         return "difference"
     if re.search(r"合计|之和|加总", q):
         return "sum"
@@ -489,7 +489,7 @@ _ABSENT_CORE_TARGETS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("__absent__:cost", ("cost", "costs")),
     ("__absent__:expense", ("expense", "expenses")),
     ("__absent__:asset", ("assets", "asset")),
-    ("__absent__:liability", ("liabilities", "liability")),
+    ("__absent__:liability", ("liabilities", "liability", "负债")),
     ("__absent__:equity", ("equity",)),
     ("__absent__:debt", ("debt",)),
     ("__absent__:cash", ("cash",)),
@@ -517,6 +517,14 @@ def _target_years(question: str) -> list[int]:
     return years
 
 
+_NON_METRIC_ROW_LABELS = frozenset({
+    "合计", "总计", "小计",
+    "年初", "年末", "期初", "期末", "上年", "本年", "上期", "本期", "年度",
+    "金额", "余额", "项目",
+    "合并", "母公司", "本公司", "集团",
+})
+
+
 def _scan_metrics(question: str, rows: list[dict]) -> tuple[list[str], int]:
     """Scan non-overlapping metric spans, returning matched row labels and total distinct targets."""
     variants: dict[str, str] = {}
@@ -533,7 +541,7 @@ def _scan_metrics(question: str, rows: list[dict]) -> tuple[list[str], int]:
             norm_key = _metric_key(raw_metric)
             if requested_scope and r["scope"] == requested_scope:
                 scoped_keys.add(norm_key)
-            if len(norm_key) >= 2 and norm_key not in {"合计", "总计", "小计"} and norm_key not in variants:
+            if len(norm_key) >= 2 and norm_key not in _NON_METRIC_ROW_LABELS and norm_key not in variants:
                 variants[norm_key] = raw_metric
                 literal_keys.add(norm_key)
             for paren_en in re.findall(r"[（(]([A-Za-z][A-Za-z0-9 &/-]{3,})[）)]", raw_metric):

@@ -210,3 +210,33 @@ async def test_answer_stance_is_none_when_review_did_not_run(
     )
     assert unavail["refusal_reason"] == "answer_review_unavailable"
     assert unavail["trace"][0]["detail"]["answer_stance"] is None
+
+
+async def test_difference_phrase_and_rollforward_year_end_label_invariants() -> None:
+    """'之差' never silently answers one metric; a '年末' rollforward row never blocks single-metric lookup."""
+    cat = InMemoryDisclosureCatalog()
+    cat.import_bytes(
+        "balance.html",
+        (
+            "<h1>合并资产负债表</h1><p>单位：人民币千元</p>"
+            "<table><tr><th>项目</th><th>2024年度</th></tr>"
+            "<tr><td>年末</td><td>12</td></tr>"
+            "<tr><td>存货</td><td>345</td></tr>"
+            "<tr><td>总资产</td><td>1000</td></tr></table>"
+        ).encode(),
+        {"external_text_review": False, "company": "丙公司", "report_year": 2024},
+    )
+    with cat.patch_disclosure_query():
+        # A generic rollforward row labeled "年末" must not collide with "2024年末" as a 2nd metric.
+        inv = await answer_disclosure("丙公司2024年末的存货为多少？", cat.documents)
+        assert inv["status"] == "done" and "345" in inv["answer"]
+
+        # "总资产与负债之差" with missing second operand must refuse, never return only Total Assets.
+        diff = await answer_disclosure("丙公司2024年总资产与负债之差是多少？", cat.documents)
+        assert diff["status"] == "insufficient"
+        assert "1000" not in diff["answer"] or "缺少" in diff["answer"]
+
+        # Non-operation multi-metric with bare "负债" also refuses instead of returning only Total Assets.
+        both = await answer_disclosure("丙公司2024年总资产和负债分别是多少？", cat.documents)
+        assert both["status"] == "insufficient"
+        assert both["evidence_gap"] == "问句包含多个指标或期间但运算关系不明确"
