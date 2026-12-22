@@ -156,7 +156,9 @@ def test_ask_routes_and_usage_without_trace_store(
     detail = steps["retrieve"]
     assert detail["strategy"] == "rrf" and detail["anchor"] == "示例公司"
     assert [detail[k] for k in ("n", "vector_hits", "keyword_hits", "both_hits")] == [3, 2, 2, 1]
+    assert detail["raw_table_hits"] == 0
     assert detail["items"][0] == {
+        "kind": "text",
         "citation_id": "c1",
         "source": "示例公司",
         "section_path": "利润表",

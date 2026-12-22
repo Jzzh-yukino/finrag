@@ -564,9 +564,11 @@ def _citations(final: dict) -> list[dict]:
             "section_path": c.get("section_path", ""),
             "text": c["text"],
             "score": round(c["score"], 4),
+            **({"chunk_kind": c["kind"]} if c.get("kind") else {}),
             **{key: c[key] for key in (
                 "document_id", "location", "original_url", "company", "period", "scope",
                 "filing_date", "is_restated", "is_forecast", "fiscal_year_label",
+                "parent_metric", "accounting_basis", "uncertainty_kind", "locations",
             ) if c.get(key) is not None},
         }
         for c in (final.get("retrieved") or [])

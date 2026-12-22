@@ -282,7 +282,7 @@ def prose_first(rows: list[dict], top_k: int, detail: dict) -> list[dict]:
     """Reserve prose slots even when there are too few passages to fill the window."""
     prose, tables = [], []
     for row in rows:
-        if row.get("kind") != "table":
+        if row.get("kind") not in {"table", "raw_table"}:
             prose.append(row)
         elif explanatory_table_text(row["text"]):
             tables.append(row)
@@ -301,6 +301,7 @@ def retrieval_details(rows: list[dict]) -> dict:
         "embedding_backend": settings.embedding_backend,
         "embedding_model": settings.embedding_model,
         "lexical_mode": settings.lexical_mode,
+        "raw_table_hits": sum(row.get("kind") == "raw_table" for row in rows),
         "vector_hits": sum("vector" in via for via in routes),
         "keyword_hits": sum(route in via for via in routes),
         "sparse_hits": sum("sparse" in via for via in routes),

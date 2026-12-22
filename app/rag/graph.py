@@ -200,6 +200,22 @@ async def aggregate_node(state: RAGState) -> dict:
     }
 
 
+_TABLE_CHUNK_KINDS = frozenset({"table", "raw_table"})
+
+
+def _inspect_items(rows: list[dict]) -> list[dict]:
+    return [{
+        "citation_id": row["citation_id"],
+        "kind": row.get("kind", "text"),
+        "source": row.get("source", ""),
+        "section_path": row.get("section_path", ""),
+        "score": float(row.get("score", 0)),
+        "via": list(row.get("via", [])),
+        "anchor_hit": bool(row.get("anchor_hit")),
+        **({"rerank_score": float(row["rerank_score"])} if "rerank_score" in row else {}),
+    } for row in rows]
+
+
 async def retrieve(state: RAGState) -> dict:
     """混合检索：向量 + 关键词并集，融合重排，挂引用编号。"""
     started = time.perf_counter()
@@ -218,15 +234,7 @@ async def retrieve(state: RAGState) -> dict:
             for name in detail["per_entity_counts"]
         }
     first = rows[0] if rows else {}
-    items = [{
-        "citation_id": row["citation_id"],
-        "source": row["source"],
-        "section_path": row.get("section_path", ""),
-        "score": float(row.get("score", 0)),
-        "via": list(row.get("via", [])),
-        "anchor_hit": bool(row.get("anchor_hit")),
-        **({"rerank_score": float(row["rerank_score"])} if "rerank_score" in row else {}),
-    } for row in rows]
+    items = _inspect_items(rows)
     detail.update(retrieval_details(items))
     out: dict = {
         "retrieved": rows, "re_retrieve_count": 0, "new_evidence_count": 0,
@@ -272,12 +280,12 @@ _MDA_SECTION = re.compile(
 
 
 async def _stitch_narrative_neighbors(rows: list[dict]) -> list[dict]:
-    """Heal mid-sentence PDF prose splits by stitching immediate sibling prose chunks."""
+    """Heal legacy prose splits. Parser v11 windows already overlap within a section."""
     if not rows:
         return rows
     by_source: dict[str, set[int]] = {}
     for row in rows:
-        if row.get("kind") == "table":
+        if row.get("locations") or row.get("kind") in _TABLE_CHUNK_KINDS:
             continue
         idx = row.get("chunk_index")
         src = row.get("source")
@@ -296,7 +304,7 @@ async def _stitch_narrative_neighbors(rows: list[dict]) -> list[dict]:
             neighbors[src] = {}
     out: list[dict] = []
     for row in rows:
-        if row.get("kind") == "table":
+        if row.get("locations") or row.get("kind") in _TABLE_CHUNK_KINDS:
             out.append(row)
             continue
         idx = row.get("chunk_index")
@@ -308,7 +316,7 @@ async def _stitch_narrative_neighbors(rows: list[dict]) -> list[dict]:
         text = (row.get("text") or "").strip()
         parts = [text]
         prev = sibs.get(idx - 1)
-        if prev and prev.get("kind") != "table":
+        if prev and prev.get("kind") not in _TABLE_CHUNK_KINDS:
             prev_text = (prev.get("text") or "").strip()
             if prev_text and not _SENTENCE_END.search(prev_text):
                 parts.insert(0, prev_text)
@@ -316,7 +324,7 @@ async def _stitch_narrative_neighbors(rows: list[dict]) -> list[dict]:
             if len(" ".join(parts)) >= 900 or _SENTENCE_END.search(parts[-1]):
                 break
             nxt = sibs.get(nxt_idx)
-            if not nxt or nxt.get("kind") == "table":
+            if not nxt or nxt.get("kind") in _TABLE_CHUNK_KINDS:
                 break
             nxt_text = (nxt.get("text") or "").strip()
             if nxt_text and nxt_text not in parts[-1]:
@@ -352,8 +360,8 @@ async def _search_scoped_documents(
                 and r.get("external_text_review") is True]
         # If even a wider candidate set is table-dominated, constrain both
         # vector and lexical SQL before their LIMIT, retaining the document pin.
-        if sum(r.get("kind") != "table" for r in rows) < narrative_k - narrative_k // 4 and any(
-            r.get("kind") == "table" for r in rows
+        if sum(r.get("kind") not in _TABLE_CHUNK_KINDS for r in rows) < narrative_k - narrative_k // 4 and any(
+            r.get("kind") in _TABLE_CHUNK_KINDS for r in rows
         ):
             more = await hybrid_search(query, **options, top_k=narrative_k, prose_only=True)
             seen = {chunk_identity(r) for r in rows}
@@ -361,7 +369,7 @@ async def _search_scoped_documents(
                         and r.get("external_text_review") is True
                         and chunk_identity(r) not in seen)
         for row in rows:
-            if row.get("kind") != "table" and _MDA_SECTION.search(
+            if row.get("kind") not in _TABLE_CHUNK_KINDS and _MDA_SECTION.search(
                 f"{row.get('section_path', '')} {row.get('text', '')[:180]}"
             ):
                 row["score"] = float(row.get("score", 0.0)) * 1.25
@@ -532,8 +540,15 @@ async def re_retrieve(state: RAGState) -> dict:
         if key not in seen and row["text"].strip():
             seen.add(key)
             additions.append({**row, "citation_id": f"c{next_id + len(additions)}"})
+    merged = [*additions, *chunks] if additions else chunks
+    step_detail = {
+        **detail,
+        "new_evidence_count": len(additions),
+        "raw_table_hits": sum(r.get("kind") == "raw_table" for r in merged),
+        "items": _inspect_items(merged),
+    }
     result = {
-        "trace": [_step("re_retrieve", started, new_evidence_count=len(additions), **detail)],
+        "trace": [_step("re_retrieve", started, **step_detail)],
         "re_retrieve_count": 1, "new_evidence_count": len(additions), "partial_result": None,
     }
     if additions:
@@ -741,15 +756,7 @@ async def disclosure_fallback_rag(state: RAGState) -> dict:
     for i, item in enumerate(safe_rows, 1 + offset):
         item["citation_id"] = f"c{i}"
     first = safe_rows[0]
-    items = [{
-        "citation_id": row["citation_id"],
-        "source": row.get("source", ""),
-        "section_path": row.get("section_path", ""),
-        "score": float(row.get("score", 0)),
-        "via": list(row.get("via", [])),
-        "anchor_hit": bool(row.get("anchor_hit")),
-        **({"rerank_score": float(row["rerank_score"])} if "rerank_score" in row else {}),
-    } for row in safe_rows]
+    items = _inspect_items(safe_rows)
     detail.update(retrieval_details(items))
     return {
         "status": "running",

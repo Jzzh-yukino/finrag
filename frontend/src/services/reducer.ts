@@ -58,6 +58,7 @@ export interface RetrievalMeta {
   prose_quota_applied?: boolean
   prose_chunks?: number
   table_chunks?: number
+  raw_table_hits?: number
 }
 
 export interface ContextMeta {
@@ -165,6 +166,17 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+function normalizeInspectItems(raw: unknown[]): RetrievalInspectItem[] {
+  return raw.map((entry) => {
+    if (!isPlainRecord(entry)) return entry as RetrievalInspectItem
+    const item = { ...(entry as unknown as RetrievalInspectItem) }
+    if ('kind' in entry && typeof entry.kind !== 'string') {
+      delete item.kind
+    }
+    return item
+  })
+}
+
 function extractNodeMeta(
   node: string,
   detail: Record<string, unknown> | undefined,
@@ -218,7 +230,7 @@ function extractNodeMeta(
     const lexical_mode = asOptionalStr(detail.lexical_mode) as LexicalMode | undefined
     const rerank_model = detail.rerank_model === null ? null : asOptionalStr(detail.rerank_model)
     const items = Array.isArray(detail.items)
-      ? (detail.items as RetrievalInspectItem[])
+      ? normalizeInspectItems(detail.items)
       : undefined
     const filters_applied = isPlainRecord(detail.filters_applied)
       ? (detail.filters_applied as RetrievalFiltersApplied)
@@ -230,6 +242,7 @@ function extractNodeMeta(
     const prose_quota_applied = asOptionalBool(detail.prose_quota_applied)
     const prose_chunks = asOptionalNum(detail.prose_chunks)
     const table_chunks = asOptionalNum(detail.table_chunks)
+    const raw_table_hits = asOptionalNum(detail.raw_table_hits)
 
     if (
       strategy === undefined &&
@@ -248,7 +261,8 @@ function extractNodeMeta(
       per_entity_counts === undefined &&
       prose_quota_applied === undefined &&
       prose_chunks === undefined &&
-      table_chunks === undefined
+      table_chunks === undefined &&
+      raw_table_hits === undefined
     ) {
       return {}
     }
@@ -275,6 +289,7 @@ function extractNodeMeta(
     if (prose_quota_applied !== undefined) base.prose_quota_applied = prose_quota_applied
     if (prose_chunks !== undefined) base.prose_chunks = prose_chunks
     if (table_chunks !== undefined) base.table_chunks = table_chunks
+    if (raw_table_hits !== undefined) base.raw_table_hits = raw_table_hits
 
     return { retrievalMeta: base }
   }
@@ -473,6 +488,12 @@ export const ANSWER_STANCE_LABELS: Record<string, string> = {
   declined_missing_evidence: '证据不足拒答',
 }
 
+export const CHUNK_KIND_LABELS: Record<string, string> = {
+  raw_table: '原表 Markdown',
+  table: '结构化值',
+  text: '正文段落',
+}
+
 export function planOpLabel(op: string): string {
   return PLAN_OP_LABELS[op] ?? op
 }
@@ -503,6 +524,11 @@ export function lexicalModeLabel(mode?: string): string {
 export function answerStanceLabel(stance?: string): string {
   if (!stance) return '未知'
   return ANSWER_STANCE_LABELS[stance] ?? stance
+}
+
+export function chunkKindLabel(kind?: string): string {
+  if (!kind) return ''
+  return CHUNK_KIND_LABELS[kind] ?? ''
 }
 
 export function shouldShowCoverageDisclosure(state: AskState): boolean {

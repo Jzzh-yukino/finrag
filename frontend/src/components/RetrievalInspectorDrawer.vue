@@ -4,6 +4,7 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import {
   answerStanceLabel,
+  chunkKindLabel,
   hasProseQuota as checkProseQuota,
   hasRetrievalConstraints as checkRetrievalConstraints,
   lexicalModeLabel,
@@ -54,6 +55,7 @@ const coverageLabel = reviewCoverageLabel
 const viaLabel = retrievalViaLabel
 const lexModeLabel = lexicalModeLabel
 const stanceLabel = answerStanceLabel
+const kindLabel = chunkKindLabel
 const reviewReasonLabel = reviewUnavailableReasonLabel
 
 const isSparseLexical = computed(
@@ -238,6 +240,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                 </template>
                 <template v-else>正文优先配额</template>
               </span>
+              <span
+                v-if="(state.retrievalMeta.raw_table_hits ?? 0) > 0"
+                class="chip raw-table-chip"
+              >
+                原表块命中 {{ state.retrievalMeta.raw_table_hits }}
+              </span>
             </div>
           </div>
 
@@ -322,7 +330,16 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                 <tr v-for="item in state.retrievalMeta.items" :key="item.citation_id">
                   <td><span class="cid">[{{ item.citation_id }}]</span></td>
                   <td>
-                    <div class="ev-src">{{ item.source }}</div>
+                    <div class="ev-src-row">
+                      <span class="ev-src">{{ item.source }}</span>
+                      <span
+                        v-if="kindLabel(item.kind)"
+                        class="kind-tag"
+                        :class="item.kind"
+                      >
+                        {{ kindLabel(item.kind) }}
+                      </span>
+                    </div>
                     <div v-if="item.section_path" class="ev-sec">{{ item.section_path }}</div>
                   </td>
                   <td>
@@ -625,6 +642,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   color: #6d28d9;
   border: 1px solid rgba(109, 40, 217, 0.24);
 }
+.chip.raw-table-chip {
+  background: var(--teal-soft);
+  color: var(--teal);
+  border: 1px solid var(--teal-border);
+}
 
 .overview-grid, .review-grid {
   display: grid;
@@ -764,8 +786,31 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 .evidence-table th.num, .evidence-table td.num { text-align: right; }
 .cid { font-weight: 700; color: var(--accent); }
+.ev-src-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ev-src { font-weight: 500; color: var(--ink); }
 .ev-sec { font-size: 0.75rem; color: var(--ink-dim); }
+.kind-tag {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--paper-2);
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+.kind-tag.raw_table {
+  background: var(--teal-soft);
+  color: var(--teal);
+  border: 1px solid var(--teal-border);
+}
+.kind-tag.table {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.kind-tag.text {
+  background: var(--paper-2);
+  color: var(--ink-dim);
+}
 .via-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .via-tag {
   padding: 1px 6px;

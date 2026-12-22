@@ -193,7 +193,18 @@ def _coerce_int(value: object) -> object:
 
 
 def _normalize_review_payload(raw_json: str) -> object:
-    data = json.loads(raw_json)
+    fence = re.fullmatch(r"\s*(`{3,})(?:json)?\s*(.*?)\s*\1\s*", raw_json, re.DOTALL | re.IGNORECASE)
+    if fence:
+        raw_json = fence[2]
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError:
+        # Keep quoted strings (including escaped quotes) byte-for-byte intact.
+        cleaned = re.sub(
+            r'("(?:[^"\\]|\\.)*")|(?<=[\d"e}\]l])\s*,(?=\s*[}\]])',
+            lambda match: match[1] or "", raw_json,
+        )
+        data = json.loads(cleaned)
     if not isinstance(data, dict):
         return data
     # DeepSeek occasionally echoes input-only field `previously_supported` back in its JSON.

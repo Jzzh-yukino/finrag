@@ -52,7 +52,7 @@ def read_image(
         box = [x0 / scale + offset[0], y0 / scale + offset[1],
                x1 / scale + offset[0], y1 / scale + offset[1]]
         cells.append(Cell(value, {**location, "bbox": [round(float(v), 2) for v in box]},
-                          uncertain=score < 0.9))
+                          uncertainty_kind="ocr_uncertain" if score < 0.9 else ""))
     return cells
 
 

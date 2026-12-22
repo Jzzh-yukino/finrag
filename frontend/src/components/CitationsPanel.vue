@@ -4,8 +4,16 @@
 import { computed, ref } from 'vue'
 import type { Citation } from '@/types/events'
 import { downloadOriginal } from '@/services/api'
-import { formatSourceLocation, scopeDisplayLabel } from '@/services/location'
+import {
+  accountingBasisLabel,
+  formatMultiLocations,
+  formatSourceLocation,
+  hasCitationMeta,
+  scopeDisplayLabel,
+  uncertaintyKindLabel,
+} from '@/services/location'
 import { isPdfCitation } from '@/services/pdf'
+import { chunkKindLabel } from '@/services/reducer'
 
 const props = defineProps<{
   citations: Citation[]
@@ -17,7 +25,12 @@ const maxScore = computed(() => Math.max(...props.citations.map((c) => c.score),
 const downloadError = ref('')
 
 const position = formatSourceLocation
+const multiPosition = formatMultiLocations
 const scopeLabel = scopeDisplayLabel
+const basisLabel = accountingBasisLabel
+const uncertaintyLabel = uncertaintyKindLabel
+const kindLabel = chunkKindLabel
+const showCitationMeta = hasCitationMeta
 
 async function download(citation: Citation) {
   if (!citation.document_id) return
@@ -55,19 +68,11 @@ async function download(citation: Citation) {
           </span>
         </span>
       </div>
-      <div
-        v-if="
-          c.company ||
-          c.period ||
-          c.fiscal_year_label ||
-          c.scope ||
-          c.filing_date ||
-          c.is_restated ||
-          c.is_forecast
-        "
-        class="cite-gov-meta"
-      >
+      <div v-if="showCitationMeta(c)" class="cite-gov-meta">
         <span v-if="c.company" class="gov-chip">{{ c.company }}</span>
+        <span v-if="c.parent_metric" class="gov-chip parent-metric">
+          所属分组：{{ c.parent_metric }}
+        </span>
         <span v-if="c.period" class="gov-chip">{{ c.period }}</span>
         <span
           v-if="c.fiscal_year_label && c.fiscal_year_label !== c.period"
@@ -76,13 +81,26 @@ async function download(citation: Citation) {
           财年 {{ c.fiscal_year_label }}
         </span>
         <span v-if="c.scope" class="gov-chip scope">{{ scopeLabel(c.scope) }}</span>
+        <span v-if="c.accounting_basis === 'non_gaap'" class="gov-chip non-gaap">
+          {{ basisLabel(c.accounting_basis) }}
+        </span>
+        <span v-if="c.chunk_kind === 'raw_table'" class="gov-chip raw-table">
+          {{ kindLabel(c.chunk_kind) }}
+        </span>
+        <span
+          v-if="uncertaintyLabel(c.uncertainty_kind)"
+          class="gov-chip uncertainty"
+          :class="c.uncertainty_kind"
+        >
+          {{ uncertaintyLabel(c.uncertainty_kind) }}
+        </span>
         <span v-if="c.filing_date" class="gov-chip">披露日 {{ c.filing_date }}</span>
         <span v-if="c.is_restated" class="gov-chip restated">经重述</span>
         <span v-if="c.is_forecast" class="gov-chip forecast">管理层预测</span>
       </div>
       <blockquote class="text">{{ c.text }}</blockquote>
       <div v-if="c.location" class="location">
-        <div>{{ position(c.location) }}</div>
+        <div>{{ multiPosition(c.location) }}</div>
         <div v-if="c.location.headers?.length">
           表头与口径出处 {{ [...new Set(c.location.headers.map(position).filter(Boolean))].join(' / ') }}
         </div>
@@ -169,6 +187,33 @@ async function download(citation: Citation) {
   background: rgba(109, 40, 217, 0.08);
   color: #6d28d9;
   font-weight: 600;
+}
+.gov-chip.parent-metric {
+  border-color: var(--line-strong);
+  background: var(--paper-2);
+  color: var(--ink);
+}
+.gov-chip.non-gaap {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+  color: var(--red);
+  font-weight: 600;
+}
+.gov-chip.raw-table {
+  border-color: var(--teal-border);
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+.gov-chip.uncertainty {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-weight: 600;
+}
+.gov-chip.uncertainty.ocr_uncertain {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+  color: var(--red);
 }
 .text {
   margin: 14px 0;

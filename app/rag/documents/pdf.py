@@ -150,6 +150,13 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                      for value, box in zip(values, row.cells)]
                     for values, row in zip(tab.extract(), tab.rows)
                 ]
+                for row in rows:
+                    if row and (box := row[0].location.get("bbox")):
+                        row[0].indent = min(
+                            (w.location["bbox"][0] - box[0] for w in words
+                             if box[0] <= w.location["bbox"][0] < box[2]
+                             and box[1] <= w.location["bbox"][1] < box[3]), default=0,
+                        )
                 if _is_multi_column_native(rows):
                     native.append((tab, rows))
             if native:
@@ -247,8 +254,11 @@ def parse_pdf(data: bytes, *, external: bool = False, native_only: bool = False,
                 continue
             continuation = any(CONTINUED.search(c.text) for c in words[:12])
             rows, columns = layout(words, anchors if continuation else None)
+            for row in rows:
+                if row and row[0].location.get("bbox"):
+                    row[0].indent = row[0].location["bbox"][0]
             if not columns:
-                title = next((c.text for c in words if SCOPES.search(c.text)), "")
+                title = next((c.text for c in words if not c.uncertain and SCOPES.search(c.text)), "")
                 context = [r[0] for r in rows if r]
                 tables.extend(
                     printed_values(words, title, context) or chart_values(words, title, context)

@@ -6,6 +6,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from app.rag.documents.legends import (
     INLINE_UNIT,
@@ -286,6 +287,13 @@ class Cell:
     indent: float = 0
     bold: bool = False
     continuation: dict | None = None
+    uncertainty_kind: Literal["", "ocr_uncertain", "parse_incomplete"] = ""
+
+    def __post_init__(self) -> None:
+        # Legacy source readers used True only for unreadable cells.
+        if self.uncertain and not self.uncertainty_kind:
+            self.uncertainty_kind = "ocr_uncertain"
+        self.uncertain = bool(self.uncertainty_kind)
 
 
 @dataclass
@@ -616,6 +624,41 @@ def _parallel_scopes(row: list[Cell], periods: dict[int, Cell]) -> dict[int, Cel
     return aligned
 
 
+_STANDARD = r"国际财务报告准则|國際財務報告準則|公认会计准则|公認會計準則|通用会计准则|通用會計準則"
+BASIS_MARKER = re.compile(
+    rf"(?P<non_gaap>非(?:{_STANDARD})|非准则|经调整|經調整|"
+    r"(?<![a-z])(?:non[\s\-‐‑–]*(?:ifrs|gaap)|adjusted)(?![a-z]))"
+    rf"|(?P<gaap>{_STANDARD}|法定(?:准则|口径)?|(?<![a-z])(?:ifrs|gaap)(?![a-z]))",
+    re.IGNORECASE,
+)
+
+
+def _explicit_basis(text: str, *, reject_dual: bool = False) -> Literal["", "gaap", "non_gaap"]:
+    found = {m.lastgroup for m in BASIS_MARKER.finditer(text)}
+    if reject_dual and len(found) > 1:
+        return ""
+    if "non_gaap" in found:
+        return "non_gaap"
+    if "gaap" in found:
+        return "gaap"
+    return ""
+
+
+def accounting_basis(text: str) -> Literal["gaap", "non_gaap"]:
+    return "non_gaap" if _explicit_basis(text) == "non_gaap" else "gaap"
+
+
+def _resolve_accounting_basis(
+    row_text: str, col_text: str, table_text: str,
+) -> Literal["gaap", "non_gaap"]:
+    """Resolve basis by specificity: row label > column/parent header > table context."""
+    for layer, reject_dual in ((row_text, False), (col_text, True), (table_text, True)):
+        resolved = _explicit_basis(layer, reject_dual=reject_dual)
+        if resolved:
+            return resolved
+    return "gaap"
+
+
 def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
     out = []
     declared_end = ""
@@ -636,11 +679,11 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
         period_captions: dict[int, Cell] | None = None
         column_periods: dict[int, Cell] = {}
         column_context: dict[int, list[Cell]] = {}
+        basis_header: Cell | None = None
         scope_headers: dict[int, Cell] = {}
         column_percent: set[int] = set()
-        group_label = ""
-        group_cell = None
-        indented_group = False
+        parents: list[Cell] = []
+        parents_with_indented_children: set[int] = set()
         year_end = ""
         currency = html_info.get("currency") or metadata.get("currency", "")
         usd_evidence = table.usd_evidence if not currency else []
@@ -675,7 +718,8 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 row, fiscal=label_period is not None, worksheet=table.is_worksheet,
             )
             if found:
-                group_label, group_cell = "", None
+                parents.clear()
+                basis_header = row[0] if BASIS_MARKER.search(label) else None
                 column_periods = dict.fromkeys(found, row[0]) if label_period else (period_captions or {})
                 periods = found if period_captions is None else {
                     i: c for i, c in found.items() if i in column_periods
@@ -732,6 +776,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
             if periods and any(_clean_text(c.text) for c in row[1:]) and all(
                 not _clean_text(c.text)
                 or _clean_text(c.text) in _COLUMN_QUALIFIERS
+                or BASIS_MARKER.fullmatch(_clean_text(c.text))
                 or restatement_label(c.text)
                 for c in row[1:]
             ) and not any(number_of(c.text)[0] is not None for c in row[1:]):
@@ -766,12 +811,29 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 if alt and not _NON_LABEL_HEADER.fullmatch(alt) and number_of(alt)[0] is None:
                     label = alt
                     label_cell = row[1]
+            if periods and label and label_cell is row[0]:
+                total = re.search(r"^(?:sub)?total\b|合计|合計|小计|小計|总计|總計", label, re.IGNORECASE)
+                empty = all(c is label_cell or not _clean_text(c.text) for c in row[1:])
+                if total:
+                    parents.clear()
+                elif (empty and not html_unit_legend(label) and not UNIT.search(label)
+                      and not _is_pure_period_label(label) and not _is_date_header(label)
+                      and not _NON_LABEL_HEADER.fullmatch(label)
+                      and not scope_of(label) and not _MAIN_STATEMENT.search(label)
+                      and number_of(label)[0] is None):
+                    while parents and label_cell.indent <= parents[-1].indent:
+                        parents.pop()
+                    parents.append(label_cell)
+                    continue
+                elif not empty:
+                    while parents and label_cell.indent <= parents[-1].indent and (
+                        id(parents[-1]) in parents_with_indented_children or label_cell.bold
+                        or label_cell.indent < parents[-1].indent
+                    ):
+                        parents.pop()
+                if parents and label_cell.indent > parents[-1].indent:
+                    parents_with_indented_children.add(id(parents[-1]))
             if not periods or len(row) == 1 or not label or not any(_clean_text(c.text) for c in row[1:]):
-                if (table.html_index is not None and periods and label
-                        and not html_unit_legend(label) and not UNIT.search(label)):
-                    indented_group = False
-                    group_label = label.rstrip(":：").strip().casefold()
-                    group_cell = label_cell
                 context.extend(c for c in row if _clean_text(c.text))
                 continue
             if (UNIT.search(" ".join(_clean_text(c.text) for c in row))
@@ -800,16 +862,8 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 metric = _EXCEL_PERCENT_LABEL.sub("", metric)
             if _is_pure_period_label(metric):
                 continue
-            if group_cell:
-                deeper = label_cell.indent > group_cell.indent
-                if (indented_group and not deeper) or (not deeper and (
-                    label_cell.bold or re.match(r"total\b|合计|合計|小计|小計|总计|總計", metric, re.IGNORECASE)
-                )):
-                    group_label, group_cell = "", None
-                indented_group = deeper
-            uses_group = bool(group_label and group_cell and group_cell is not label_cell)
-            if uses_group:
-                metric = f"{metric} {group_label}"
+            parent_metric = " > ".join(_clean_text(c.text).rstrip(":：").strip() for c in parents)
+            unit_metric = f"{metric} {parent_metric}".strip()
             cell_periods: dict[int, set[tuple[int, int]]] = {}
             for i, period in periods.items():
                 if i < len(row):
@@ -837,12 +891,12 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                 explicit_unit = "".join(unicodedata.normalize("NFKC", row_unit[1]).split()) \
                     if row_unit else ""
                 row_pct = "%" if (not explicit_unit and re.search(r"[%％]", metric_label)) else ""
-                col_units = [(c, metric_unit(metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
+                col_units = [(c, metric_unit(unit_metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
                              for c in col_headers]
-                ctx_units = [(c, metric_unit(metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
+                ctx_units = [(c, metric_unit(unit_metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
                              for c in [label_cell, *context]]
                 inherited_units = [
-                    (c, metric_unit(metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
+                    (c, metric_unit(unit_metric, c.text, currency, allow_bare_dollar=allow_bare_dollar))
                     for c in table.inherited_context
                 ]
                 used_inherited = False
@@ -883,10 +937,10 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     # A document declaration supplies the currency only, never the table scale.
                     default, _ = declaration
                     candidates = [*col_headers, *context, *table.inherited_context]
-                    inferred = [(c, metric_unit(metric, c.text, default)) for c in candidates
+                    inferred = [(c, metric_unit(unit_metric, c.text, default)) for c in candidates
                                 if not unit_in_legend(c.text, allow_bare_dollar=False)]
                     if not any(u for _, u in inferred) and re.match(r"^\(?[+-]?\s*\$", cell_text):
-                        inferred.append((cell, metric_unit(metric, "$", default)))
+                        inferred.append((cell, metric_unit(unit_metric, "$", default)))
                     options = {u for _, u in inferred if u}
                     if len(options) == 1 and not any(u for _, u in [*col_units, *ctx_units, *inherited_units]):
                         unit = options.pop()
@@ -944,8 +998,7 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                     supporting.append(scope_headers[i].location)
                 if label_cell.continuation:
                     supporting.append(label_cell.continuation)
-                if uses_group and group_cell is not None:
-                    supporting.append(group_cell.location)
+                supporting.extend(c.location for c in parents)
                 supporting.extend(c.location for c, match in units if match)
                 if (usd_evidence and unit and any(
                     match and not unit_in_legend(c.text) for c, match in units
@@ -1017,17 +1070,46 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
                             period_end = f"{_MONTH_ABBR[mon_word]}月{day}日"
                             period_kind = "point"
                 fiscal_info = {"fiscal_year_label": label_year} if label_year else {}
+                evidence = [cell, label_cell, *parents, *extra_label_cells, *qualifiers,
+                            *(c for c, match in units if match)]
+                if basis_header:
+                    evidence.append(basis_header)
+                    supporting.append(basis_header.location)
+                if caption_cell:
+                    evidence.append(caption_cell)
+                if i in scope_headers:
+                    evidence.append(scope_headers[i])
+                if any(c.uncertainty_kind == "ocr_uncertain" for c in evidence):
+                    uncertainty = "ocr_uncertain"
+                elif (any(c.uncertain for c in evidence) or len(metric.strip()) < 2
+                      or (isolated_scope and not scope) or value is None
+                      or len(cell_periods[id(cell)]) > 1 or not period_year):
+                    uncertainty = "parse_incomplete"
+                else:
+                    uncertainty = ""
                 location = {**cell.location, **fiscal_info, "headers": _unique(supporting)}
+                basis = _resolve_accounting_basis(
+                    " ".join([metric, *(_clean_text(c.text) for c in extra_label_cells)]),
+                    " ".join([
+                        parent_metric,
+                        basis_header.text if basis_header else "",
+                        caption_cell.text if caption_cell else "",
+                        *(_clean_text(c.text) for c in col_headers),
+                    ]),
+                    " ".join([
+                        table.section,
+                        *(_clean_text(c.text) for c in context),
+                        *(c.text for c in table.inherited_context),
+                    ]),
+                )
                 out.append({
-                    "metric": metric, "period": period_text, **fiscal_info,
+                    "accounting_basis": basis,
+                    "metric": metric, "parent_metric": parent_metric, "period": period_text, **fiscal_info,
                     **({"fiscal_year_end": fiscal_end} if fiscal_end else {}),
                     **({"period_end": period_end, "period_kind": period_kind} if period_end else {}),
                     "year": int(period_year) if period_year else None,
                     "value": value, "raw": cell.text, "unit": unit, "scope": scope,
-                    "uncertain": len(metric.strip()) < 2 or (isolated_scope and not scope)
-                    or cell.uncertain or period.uncertain or label_cell.uncertain
-                    or any(c.uncertain for c, match in units if match) or value is None
-                    or len(cell_periods[id(cell)]) > 1,
+                    "uncertain": bool(uncertainty), "uncertainty_kind": uncertainty,
                     "prediction": bool((column_forecast or forecast) and not explicit_actual),
                     "restated": is_restated,
                     "version_tag": version_tag,
@@ -1037,6 +1119,8 @@ def extract_values(tables: list[Table], metadata: dict) -> list[dict]:
     for row in out:
         if row["prediction"] and not row["scope"] and not row["uncertain"]:
             row["scope"] = default_scope
+        if not row["uncertain"] and not (row["unit"] and row["scope"]):
+            row.update(uncertain=True, uncertainty_kind="parse_incomplete")
     return out
 
 

@@ -19,7 +19,14 @@ export interface SourceLocation {
   text?: string
   heading?: SourceLocation
   headers?: SourceLocation[]
+  locations?: SourceLocation[]
 }
+
+export type AccountingBasis = 'gaap' | 'non_gaap' | (string & {})
+
+export type UncertaintyKind = '' | 'ocr_uncertain' | 'parse_incomplete' | (string & {})
+
+export type ChunkKind = 'text' | 'table' | 'raw_table' | (string & {})
 
 export interface Citation {
   citation_id: string
@@ -38,6 +45,11 @@ export interface Citation {
   filing_date?: string
   is_restated?: boolean
   is_forecast?: boolean
+  // v2.2 层级科目、口径隔离、不确定性分层与证据轨
+  parent_metric?: string
+  accounting_basis?: AccountingBasis
+  uncertainty_kind?: UncertaintyKind
+  chunk_kind?: ChunkKind
 }
 
 export type ReviewUnavailableReason =
@@ -124,6 +136,7 @@ export interface RetrievalInspectItem {
   via: string[]
   anchor_hit: boolean
   rerank_score?: number
+  kind?: ChunkKind
 }
 
 export interface NodeEvent {

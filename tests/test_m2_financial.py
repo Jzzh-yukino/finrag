@@ -40,7 +40,8 @@ def test_local_parser_units_and_parent_group(legend: str, code: str, unit: str) 
     <tr><td>Net income</td><td>4</td></tr></table>"""
     parsed = parser.parse(html.encode(), "regional.html", {})
     first, second = extract_values(parsed.tables, meta)
-    assert first["metric"] == "Asia regional sales" and second["metric"] == "Net income"
+    assert first["metric"] == "Asia" and second["metric"] == "Net income"
+    assert first["parent_metric"] == "Regional sales" and second["parent_metric"] == ""
     assert first["unit"] == second["unit"] == unit
     assert first["scope"] == "合并" and not first["uncertain"]
     assert any(loc.get("row") == 2 for loc in first["location"]["headers"])

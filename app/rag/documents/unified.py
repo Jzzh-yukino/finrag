@@ -5,13 +5,15 @@ import asyncio
 import calendar
 import json
 import re
+from collections.abc import Iterator
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import groupby
 
-from asyncpg import Connection
+from asyncpg import Connection, Record
 
 from app.rag import store
-from app.rag.chunker import Chunk, chunk_document
+from app.rag.chunker import Chunk, _split_long_paragraph, _split_table
 from app.rag.documents.tables import primary_scope
 from app.rag.embeddings import get_embedder
 from app.rag.units import FACT_UNITS, MONEY_CODES
@@ -87,6 +89,79 @@ def _metadata(meta: dict, values: list[dict], filename: str) -> dict:
     }
 
 
+def _passage_chunks(passages: list[Record], source: str, filename: str) -> list[Chunk]:
+    chunks: list[Chunk] = []
+
+    def append(text: str, section: str, locations: list[dict], kind: str = "text") -> None:
+        chunks.append(Chunk(text, source, section, len(chunks), kind,
+                            {"location": locations[0], "locations": locations}))
+
+    def records() -> Iterator[tuple[tuple[str, str, int | None], str, dict]]:
+        for i, passage in enumerate(passages):
+            loc = json.loads(passage["location"])
+            section = (loc.get("heading", {}).get("text") or loc.get("section")
+                       or loc.get("sheet") or filename)
+            kind = loc.get("chunk_kind", "text")
+            text = passage["text"].strip()
+            if text:
+                # Long paragraphs and table annotations form their own boundaries.
+                isolated = i if kind != "text" or len(text) > 1000 else None
+                yield (section, kind, isolated), text, loc
+
+    for (section, kind, isolated), group in groupby(records(), key=lambda r: r[0]):
+        if isolated is not None:
+            _, text, loc = next(group)
+            for part in _split_long_paragraph(text, 1000, 120):
+                append(part, section, [loc], kind)
+            continue
+        paragraphs, spans = [], []
+        offset = 0
+        for _, text, loc in group:
+            paragraphs.append(text)
+            spans.append((offset, offset + len(text), loc))
+            offset += len(text) + 1
+        body = "\n".join(paragraphs)
+        start = first = 0
+        while start < len(body):
+            end = min(start + 1000, len(body))
+            if end < len(body):
+                boundary = body.rfind("\n", start + 800, end)
+                if boundary >= 0:
+                    end = boundary
+            while spans[first][1] <= start:
+                first += 1
+            locations = []
+            for idx in range(first, len(spans)):
+                if spans[idx][0] >= end:
+                    break
+                locations.append(spans[idx][2])
+            append(body[start:end], section, locations)
+            if end == len(body):
+                break
+            start = end - 120
+    return chunks
+
+
+def _raw_table_chunks(markdown: str) -> list[str]:
+    lines = markdown.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith("|")), len(lines))
+    if start == len(lines):
+        return []
+    end = min(start + 2, len(lines))
+    # Repeat column subheadings as well as the year header. Never repeat
+    # data rows just because the first column was blank.
+    while end < len(lines):
+        line = lines[end]
+        if not (re.match(r"^\|\s*\|", line) and not re.search(r"\d", line)
+                and line.strip("| ") and "[OCR待核验]" not in line):
+            break
+        end += 1
+    header = "\n".join(lines[:end])
+    # A pathological wide header cannot fit in 1200 chars. Reserve room for
+    # rows instead of slicing the body into individual characters.
+    return _split_table([header, *lines[end:]], max(1200, len(header) + 300))
+
+
 async def sync_disclosure(conn: Connection, doc_id: str) -> None:
     """Read after manual edits or review carry-over, never from a stale parser buffer."""
     doc = await conn.fetchrow(
@@ -102,38 +177,45 @@ async def sync_disclosure(conn: Connection, doc_id: str) -> None:
         conn, source, doc["filename"], meta.get("industry"), meta.get("report_date"),
         {**meta, "company": company}, disclosure_id=doc_id,
     )
-    chunks: list[Chunk] = []
-    facts: list[dict] = []
-    for passage in await conn.fetch(
+    passages = await conn.fetch(
         "SELECT text, location FROM rag.disclosure_passages WHERE document_id=$1 ORDER BY ordinal",
         doc_id,
-    ):
-        location = json.loads(passage["location"])
-        section = location.get("heading", {}).get("text") or location.get("sheet") or doc["filename"]
-        for part in chunk_document(passage["text"], source):
-            chunks.append(Chunk(part.text, source, section, len(chunks),
-                                location.get("chunk_kind", part.kind), {"location": location}))
+    )
+    chunks = _passage_chunks(passages, source, doc["filename"])
+    facts: list[dict] = []
     for ordinal, row in enumerate(values, 1):
         if row["value"] is None or not row["year"]:
             continue
         unit = row["unit"]
-        uncertain = bool(row["uncertain"] or not (unit and row["scope"] and row["location"]))
+        if row["uncertain"] or not (unit and row["scope"] and row["location"]):
+            continue
         kind = store.fact_kind(row["metric"], unit, row["section"])
         period, start, end = _period(row, kind)
         index = len(chunks)
         answer = row["value"] + unit
         restated = bool(row["restated"])
         label = ("预测" if row["prediction"] else "实际") + ("（重述）" if restated else "")
+        if row.get("accounting_basis") == "non_gaap":
+            label += "（Non-GAAP）"
+        path = " > ".join(filter(None, [row.get("parent_metric"), row["metric"]]))
         text = (f"{company} {row['scope']} {row['period']} {label} "
-                f"{row['metric']}：{'待核验' if uncertain else answer}")
+                f"{path}：{answer}")
         chunks.append(Chunk(text, source, row["section"], index, "table", {"location": row["location"]}))
         facts.append({
             "fact_id": f"{source}:{ordinal}", "year": row["year"], "metric": row["metric"],
             "value": Decimal(row["value"]), "unit": unit, "answer": answer, "chunk_index": index,
             "period_start": start, "period_end": end, "period_kind": period, "scope": row["scope"],
             "accounting_kind": kind, "is_restated": restated, "is_forecast": row["prediction"],
-            "uncertain": uncertain or period == "unknown", "location": row["location"],
+            "uncertain": period == "unknown", "location": row["location"],
         })
+    for table in await conn.fetch(
+        "SELECT section, markdown, location FROM rag.disclosure_tables "
+        "WHERE document_id=$1 ORDER BY ordinal", doc_id,
+    ):
+        location = json.loads(table["location"])
+        for part in _raw_table_chunks(table["markdown"]):
+            chunks.append(Chunk(part, source, table["section"], len(chunks),
+                                "raw_table", {"location": location}))
     encoded = await asyncio.to_thread(lambda: get_embedder().encode([c.text for c in chunks]))
     await store.write_facts(conn, source, facts)
     count = await conn.fetchval("SELECT count(*) FROM rag.facts WHERE source=$1", source)

@@ -267,9 +267,9 @@ async def init_store(
         # 用字面替换而不是 .format()：SQL 里有 JSONB 默认值的花括号，
         # format 会把它们当占位符直接炸（IndexError）
         await conn.execute(SCHEMA_SQL.replace("{dim}", str(settings.embedding_dim)))
-        from app.rag.documents.catalog import SCHEMA_SQL as DISCLOSURE_SCHEMA_SQL
+        from app.rag.documents.catalog import ensure_schema
 
-        await conn.execute(DISCLOSURE_SCHEMA_SQL)
+        await ensure_schema(conn)
         await conn.execute(UNIFIED_SCHEMA_SQL)
         # 旧库升级：RW-1 给 rag.facts 增加 chunk_index（CREATE IF NOT EXISTS 不改旧表）
         await conn.execute(
@@ -546,6 +546,13 @@ async def upsert_chunks(
     return len(chunks)
 
 
+def _chunk_location(chunk: Chunk) -> str | None:
+    location = chunk.meta.get("location")
+    if chunk.meta.get("locations"):
+        location = {**(location or {}), "locations": chunk.meta["locations"]}
+    return json.dumps(location) if location else None
+
+
 async def write_chunks(
     conn: asyncpg.Connection, source: str, chunks: list[Chunk], vectors: np.ndarray,
     sparse_weights: list[dict[int, float]] | None = None,
@@ -592,7 +599,7 @@ async def write_chunks(
                 """, source, [c.section_path for c in batch], [c.chunk_index for c in batch],
                 [c.kind for c in batch], [c.text for c in batch],
                 [_vec_literal(vec) for vec in vectors[offset:offset + len(batch)]],
-                [json.dumps(c.meta["location"]) if c.meta.get("location") else None for c in batch],
+                [_chunk_location(c) for c in batch],
             )
             ids.update({r["chunk_index"]: r["id"] for r in inserted})
         if len(ids) != len(chunks):
@@ -727,7 +734,7 @@ def _build_search_filters(
     params: list[Any] = []
     idx = start_idx
     if prose_only:
-        clauses.append("c.kind <> 'table'")
+        clauses.append("c.kind NOT IN ('table', 'raw_table')")
     if selected:
         clauses.append(f"d.industry = ANY(${idx}::text[])")
         params.append(selected)
@@ -770,6 +777,8 @@ def _search_hits(rows: list[asyncpg.Record]) -> list[dict]:
             item["period"] = f"{item['report_year']}年"
         loc = item.get("location")
         if isinstance(loc, dict):
+            if loc.get("locations"):
+                item["locations"] = loc["locations"]
             if loc.get("fiscal_year_label"):
                 item["fiscal_year_label"] = loc["fiscal_year_label"]
             if loc.get("period") and not item.get("period"):

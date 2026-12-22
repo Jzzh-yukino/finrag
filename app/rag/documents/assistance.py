@@ -343,7 +343,7 @@ def is_authorized(documents: list[dict]) -> bool:
     )
 
 
-def _metric_key(row: dict) -> tuple[str, str, int, str, str, str, str]:
+def _metric_key(row: dict) -> tuple[str, str, int, str, str, str, str, str, str]:
     return (
         to_simplified(row.get("metric", "")),
         to_simplified(row.get("section", "")),
@@ -352,6 +352,8 @@ def _metric_key(row: dict) -> tuple[str, str, int, str, str, str, str]:
         row.get("scope", ""),
         row.get("unit", ""),
         row.get("version_tag", ""),
+        to_simplified(row.get("parent_metric", "")),
+        row.get("accounting_basis", "gaap"),
     )
 
 
@@ -459,7 +461,7 @@ def coarse_rank_rows(
         return []
     # Deduplicate candidate descriptors while scoring ALL distinct rows.
     unique_rows: list[dict] = []
-    seen_keys: set[tuple[str, str, int, str, str, str, str]] = set()
+    seen_keys: set[tuple[str, str, int, str, str, str, str, str, str]] = set()
     for row in rows:
         key = _metric_key(row)
         if key not in seen_keys:
@@ -479,7 +481,7 @@ def coarse_rank_rows(
             q_tokens,
             expanded_terms,
             to_simplified(r.get("metric", "")),
-            to_simplified(r.get("section", "")),
+            to_simplified(f"{r.get('section', '')} {r.get('parent_metric', '')}"),
         )
         for r in unique_rows
     ]
@@ -488,7 +490,7 @@ def coarse_rank_rows(
     if get_settings().embedding_mode != "mock":
         query_text = cleaned_query
         cand_texts = [
-            " ".join(filter(None, (r.get("metric", ""), r.get("section", ""))))
+            " ".join(filter(None, (r.get("section"), r.get("parent_metric"), r.get("metric"))))
             for r in unique_rows
         ]
         vecs = _embed_texts([query_text, *cand_texts])
@@ -511,6 +513,8 @@ def _metadata_payload(candidates: list[dict]) -> list[dict[str, Any]]:
         {
             "id": i,
             "metric": (r.get("metric") or "")[:120],
+            **({"parent": r["parent_metric"][:120]} if r.get("parent_metric") else {}),
+            **({"accounting_basis": r["accounting_basis"]} if r.get("accounting_basis") else {}),
             "section": (r.get("section") or "")[:80],
             "year": r.get("year"),
             "period": (r.get("period") or "")[:40],

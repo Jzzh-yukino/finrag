@@ -496,6 +496,8 @@ onMounted(() => {
                   <button
                     type="button"
                     class="btn btn-sm"
+                    :class="{ 'reparse-warn-btn': doc.needs_reparse }"
+                    :title="doc.needs_reparse ? '当前解析器版本已升级，点击一键重解析' : undefined"
                     :disabled="reparsingId === doc.id || deletingId === doc.id || hasActiveJob"
                     @click="reparseDocument(doc.id)"
                   >
@@ -870,6 +872,8 @@ onMounted(() => {
 .row-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .ask-link { text-decoration: none; color: var(--accent); border-color: var(--accent-ring); }
 .ask-link:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.reparse-warn-btn { color: var(--gold); border-color: var(--gold-border); background: var(--gold-soft); }
+.reparse-warn-btn:hover:enabled { background: var(--gold); border-color: var(--gold); color: #FFFFFF; }
 .danger-btn { color: var(--red); border-color: var(--red-border); }
 .danger-btn:hover:enabled { background: var(--red-soft); border-color: var(--red); color: var(--red); }
 

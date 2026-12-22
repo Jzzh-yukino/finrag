@@ -126,7 +126,7 @@ def test_native_pdf_chapter_and_currency_cross_page():
 
 
 def test_parser_version_and_manifest():
-    assert catalog.PARSER_VERSION == 10
+    assert catalog.PARSER_VERSION == 11
     catalog._validate_metadata({"scope": "single_entity", "currency": "AUD"})
 
 

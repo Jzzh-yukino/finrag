@@ -15,17 +15,18 @@ from app.core.logging import get_logger
 from app.rag import store
 from app.rag.documents.parsers import EXTENSIONS, NATIVE_EXTENSIONS, parse
 from app.rag.documents.protocol import DocumentParser, LocalDocumentParser
-from app.rag.documents.tables import extract_values, number_of
+from app.rag.documents.tables import Cell, Table, extract_values, number_of, period_headers
 from app.rag.documents.unified import sync_disclosure
 from app.rag.units import MONEY_CODES
 
-PARSER_VERSION = 10
+PARSER_VERSION = 11
 parser: DocumentParser = LocalDocumentParser()
 _VALUE_PARSER_VERSION = 1
 _HTML_PERIOD_PARSER_VERSION = 5
 log = get_logger("disclosure.catalog")
 
 SCHEMA_SQL = """
+CREATE SCHEMA IF NOT EXISTS rag;
 CREATE TABLE IF NOT EXISTS rag.disclosure_documents (
     id TEXT PRIMARY KEY,
     filename TEXT NOT NULL,
@@ -37,6 +38,15 @@ CREATE TABLE IF NOT EXISTS rag.disclosure_documents (
 CREATE INDEX IF NOT EXISTS disclosure_company_idx ON rag.disclosure_documents(company);
 ALTER TABLE rag.disclosure_documents ADD COLUMN IF NOT EXISTS parser_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE rag.disclosure_documents ADD COLUMN IF NOT EXISTS parse_revision INTEGER NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS rag.disclosure_tables (
+    document_id TEXT NOT NULL REFERENCES rag.disclosure_documents(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    section TEXT NOT NULL DEFAULT '',
+    markdown TEXT NOT NULL,
+    location JSONB NOT NULL DEFAULT '{}'::jsonb,
+    PRIMARY KEY (document_id, ordinal)
+);
 
 CREATE TABLE IF NOT EXISTS rag.disclosure_passages (
     document_id TEXT NOT NULL REFERENCES rag.disclosure_documents(id) ON DELETE CASCADE,
@@ -68,6 +78,39 @@ ON rag.disclosure_history (document_id, revision);
 
 MAX_UPLOAD_BYTES = 80 * 1024 * 1024
 _MAX_BYTES = MAX_UPLOAD_BYTES
+
+
+async def ensure_schema(conn: Connection) -> None:
+    await conn.execute(SCHEMA_SQL)
+
+
+def _markdown_table(table: Table) -> str:
+    def render(cell: Cell) -> str:
+        if cell.uncertainty_kind == "ocr_uncertain":
+            return "[OCR待核验]"
+        return " ".join(cell.text.split()).replace("\\", "\\\\").replace("|", "\\|")
+
+    def line(values: list[str]) -> str:
+        return "| " + " | ".join(values) + " |"
+
+    prefix = ["## " + " ".join(table.section.split())] if table.section else []
+    prefix.extend(dict.fromkeys(render(c) for c in [*table.context, *table.inherited_context]
+                                if c.text.strip()))
+    width = max((len(row) for row in table.rows), default=0)
+    if not width:
+        return ""
+    # Some native tables start with a merged caption or a group of period headers.
+    header = next((i for i, row in enumerate(table.rows)
+                   if period_headers(row, worksheet=table.is_worksheet)), 0)
+    for i, row in enumerate(table.rows):
+        values = [render(c) for c in row]
+        if i < header:
+            prefix.append(" · ".join(dict.fromkeys(filter(None, values))))
+            continue
+        prefix.append(line(values + [""] * (width - len(row))))
+        if i == header:
+            prefix.append(line(["---"] * width))
+    return "\n".join(prefix)
 
 
 def validate_upload(filename: str, size: int | None) -> str:
@@ -288,6 +331,16 @@ async def _import_original(
                 doc_id, json.dumps(metadata, ensure_ascii=False), company, PARSER_VERSION, revision,
             )
             await conn.execute("DELETE FROM rag.disclosure_passages WHERE document_id=$1", doc_id)
+            await conn.execute("DELETE FROM rag.disclosure_tables WHERE document_id=$1", doc_id)
+        await conn.copy_records_to_table(
+            "disclosure_tables", schema_name="rag",
+            columns=("document_id", "ordinal", "section", "markdown", "location"),
+            records=[
+                (doc_id, i, table.section, markdown,
+                 json.dumps(next((c.location for row in table.rows for c in row if c.location), {})))
+                for i, table in enumerate(tables, 1) if (markdown := _markdown_table(table))
+            ],
+        )
         await conn.copy_records_to_table(
             "disclosure_values", schema_name="rag",
             columns=("document_id", "ordinal", "year", "metric", "payload"),
@@ -344,14 +397,26 @@ async def _prepare_reparse(conn: Connection, doc_id: str, values: list[dict]) ->
     new_positions = set()
     for value, locator in zip(values, locators):
         matches = reviewed.get(locator, [])
+        # v10 HTML used "leaf lowercased-parent" as the metric. Accept that
+        # spelling only at the identical original cell, period and scope.
+        if (not matches and value.get("parent_metric")
+                and value["location"].get("kind") == "html"):
+            parent = value["parent_metric"].split(" > ")[-1].casefold()
+            legacy = {**_locator(value), "metric": f"{value['metric']} {parent}"}
+            matches = [m for m in reviewed.get(json.dumps(legacy, sort_keys=True), [])
+                       if "parent_metric" not in m]
         position = json.dumps(_position(value), sort_keys=True)
         new_positions.add(position)
         if (len(matches) == 1 and matches[0].get("reviewed") and locator_counts[locator] == 1
-                and value["unit"] in ("", matches[0]["unit"])):
+                and value["unit"] in ("", matches[0]["unit"])
+                and all(matches[0].get(key, value.get(key)) == value.get(key)
+                        for key in ("parent_metric", "accounting_basis"))):
             for name in ("value", "unit", "uncertain", "reviewed"):
                 value[name] = matches[0][name]
+            value["uncertainty_kind"] = ""
         elif position in reviewed_positions:
-            value.update(uncertain=True, recheck_required=True)
+            value.update(uncertain=True, recheck_required=True,
+                         uncertainty_kind=value.get("uncertainty_kind") or "parse_incomplete")
     unresolved = [{"ordinal": row["ordinal"], "parse_revision": revision, "locator": _locator(old),
                    "reason": "新解析结果无法定位旧核验位置", **old["location"]}
                   for row, old in zip(raw, before)
@@ -396,7 +461,8 @@ async def apply_corrections(items: list[dict]) -> list[dict]:
             if not unit:
                 results.append({**result, "status": "failed", "reason": "核验值缺少单位"})
                 continue
-            after = {**before, "value": value, "unit": unit, "uncertain": False, "reviewed": True}
+            after = {**before, "value": value, "unit": unit, "uncertain": False,
+                     "uncertainty_kind": "", "reviewed": True}
             after.pop("recheck_required", None)
             await _record(conn, doc_id, {
                 "type": "correction", "ordinal": ordinal, "reason": reason.strip(),

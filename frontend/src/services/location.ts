@@ -1,13 +1,49 @@
 // 原文位置与口径格式化（纯函数）：供 CitationsPanel 与 VerdictsPanel 共用。
-import type { SourceLocation } from '@/types/events'
+import type { Citation, SourceLocation } from '@/types/events'
 
 export const SCOPE_DISPLAY_LABELS: Record<string, string> = {
   single_entity: '单主体口径',
 }
 
+export const ACCOUNTING_BASIS_LABELS: Record<string, string> = {
+  non_gaap: '非准则口径 (Non-GAAP/IFRS)',
+  gaap: '法定准则口径',
+}
+
+export const UNCERTAINTY_KIND_LABELS: Record<string, string> = {
+  ocr_uncertain: 'OCR 读数待核验',
+  parse_incomplete: '解析不完整（原文待复核）',
+}
+
+export function hasCitationMeta(c: Citation): boolean {
+  return Boolean(
+    c.company ||
+      c.period ||
+      c.fiscal_year_label ||
+      c.scope ||
+      c.filing_date ||
+      c.is_restated ||
+      c.is_forecast ||
+      c.parent_metric ||
+      c.accounting_basis === 'non_gaap' ||
+      c.chunk_kind === 'raw_table' ||
+      uncertaintyKindLabel(c.uncertainty_kind),
+  )
+}
+
 export function scopeDisplayLabel(scope?: string | null): string {
   if (!scope) return ''
   return SCOPE_DISPLAY_LABELS[scope] ?? scope
+}
+
+export function accountingBasisLabel(basis?: string): string {
+  if (!basis) return ''
+  return ACCOUNTING_BASIS_LABELS[basis] ?? ''
+}
+
+export function uncertaintyKindLabel(kind?: string): string {
+  if (!kind) return ''
+  return UNCERTAINTY_KIND_LABELS[kind] ?? ''
 }
 
 export function formatSourceLocation(loc: SourceLocation): string {
@@ -28,4 +64,13 @@ export function formatSourceLocation(loc: SourceLocation): string {
   }
   if (loc.bbox) parts.push('区域 ' + loc.bbox.join(', '))
   return parts.join(' · ')
+}
+
+export function formatMultiLocations(location?: SourceLocation): string {
+  if (!location) return ''
+  if (location.locations?.length) {
+    const labels = [...new Set(location.locations.map(formatSourceLocation).filter(Boolean))]
+    if (labels.length > 0) return labels.join(' / ')
+  }
+  return formatSourceLocation(location)
 }

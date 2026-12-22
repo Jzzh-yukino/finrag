@@ -199,6 +199,8 @@ def _docx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                     anchors[item._tc] = Cell(
                         _clean_cell(item.text),
                         {"kind": "word", "table": table_index, "row": r, "column": c},
+                        indent=float(item.paragraphs[0].paragraph_format.left_indent or 0)
+                        if item.paragraphs else 0,
                     )
                 cells.append(anchors[item._tc])
             rows.append(cells)
@@ -490,7 +492,8 @@ def _xlsx(data: bytes, *, external: bool, native_only: bool, passages: list[Cell
                             cell = _display_multiple(value, anchor.number_format) or cell
                     cells.append(Cell(cell, {
                         "kind": "excel", "sheet": sheet.title, "cell": anchor.coordinate,
-                    }, uncertain))
+                    }, indent=float(anchor.alignment.indent or 0),
+                        uncertainty_kind="ocr_uncertain" if uncertain else ""))
                     if (isinstance(value, str) and anchor.data_type != "f" and len(value) >= 12
                             and source.coordinate == anchor.coordinate):
                         passages.append(Cell(cell, {**cells[-1].location, "chunk_kind": "table"}))
